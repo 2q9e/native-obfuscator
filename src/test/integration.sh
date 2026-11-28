@@ -18,6 +18,15 @@ mkdir "$work/classes"
 "$java_home/bin/java" -Xverify:all -jar "$work/original.jar" > "$work/original.txt"
 
 "$tool" analyze --input "$work/original.jar" --include 'Arithmetic#calc*' --unsupported retain > "$work/analysis.jsonl"
+"$tool" harden --dry-run --input "$work/original.jar" --output "$work/dry-run.jar" \
+    --include 'Arithmetic#calc*' --include 'Arithmetic#<init>*' --unsupported retain \
+    --analysis-resistance balanced > "$work/dry-run.jsonl"
+test ! -e "$work/dry-run.jar"
+mkdir -p "$work/cache/build"
+touch "$work/cache/build/Previous-Compilation-Data.BIN"
+cp "$work/original.jar" "$work/dirty.jar"
+"$java_home/bin/jar" --update --file "$work/dirty.jar" -C "$work/cache" .
+"$tool" strip-metadata --input "$work/dirty.jar" --output "$work/clean.jar"
 "$tool" protect --input "$work/original.jar" --output "$work/protected.jar" --include 'Arithmetic#calc*' --include 'Arithmetic#<init>*' \
     --unsupported retain "$@" > "$work/report.jsonl"
 "$java_home/bin/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
@@ -44,6 +53,14 @@ python3 - "$work" <<'PY'
 import json, pathlib, struct, sys, warnings, zipfile
 
 work = pathlib.Path(sys.argv[1])
+dry_run = [json.loads(line) for line in (work / "dry-run.jsonl").read_text().splitlines()][-1]
+selection = dry_run["methodSelection"]
+assert selection["inputMethods"] == 21 and selection["generatedMethods"] > 0, dry_run
+assert dry_run["eligibleMethods"] == selection["inputMethods"] + selection["generatedMethods"], dry_run
+assert sum(selection["unsupportedReasons"].values()) == 1, dry_run
+with zipfile.ZipFile(work / "clean.jar") as clean:
+    assert "Arithmetic.class" in clean.namelist()
+    assert not any(name.casefold().endswith("previous-compilation-data.bin") for name in clean.namelist())
 decisions = [json.loads(line) for line in (work / "report.jsonl").read_text().splitlines()]
 assert len([decision for decision in decisions if decision["result"] == "selected"]) == 21, decisions
 assert {decision["method"].split("(")[0] for decision in decisions if decision["result"] == "retained"} == {

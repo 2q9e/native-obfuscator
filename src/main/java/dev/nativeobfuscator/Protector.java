@@ -65,13 +65,17 @@ final class Protector {
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
-                    Integer branches, String target, Long nativeBytes) {
+                    Integer branches, String target, Long nativeBytes, String origin) {
         Decision(String method, String result, String reason) {
-            this(method, result, reason, null, null, null, null);
+            this(method, result, reason, null, null, null, null, null);
         }
 
         Decision(String method, String result, String reason, MethodMetrics metrics) {
-            this(method, result, reason, metrics.instructions, metrics.branches, null, null);
+            this(method, result, reason, metrics, null);
+        }
+
+        Decision(String method, String result, String reason, MethodMetrics metrics, String origin) {
+            this(method, result, reason, metrics.instructions, metrics.branches, null, null, origin);
         }
     }
 
@@ -180,7 +184,8 @@ final class Protector {
                         if (!config.analyze) selectedSymbols.put(symbol, name);
                         ordinal++;
                         if (!required) applicationMethods++;
-                        report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics));
+                        report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
+                            required ? "generated" : "input"));
                         if (utilityFamily != null)
                             report.accept(new Decision(name, "analysis-utility", utilityFamily, metrics));
                     } catch (MethodCompiler.Unsupported failure) {
@@ -273,7 +278,7 @@ final class Protector {
                 Consumer<Map<String, Long>> sizes = config.reportNativeSizes
                     ? measured -> selectedSymbols.forEach((symbol, method) -> nativeSizes.add(
                         new Decision(method, "native-size", measured.containsKey(symbol) ? "" : "no linked symbol",
-                            null, null, target.key, measured.get(symbol))))
+                            null, null, target.key, measured.get(symbol), null)))
                     : null;
                 var build = target.compile(workspace, c, config, selectedSymbols, sizes);
                 byte[] binary = build.binary();

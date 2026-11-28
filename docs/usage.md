@@ -63,6 +63,13 @@ Use `--analysis-resistance balanced` to package executable utility methods, outl
 
 Use harden to create a protected staging JAR and run structural checks on its method coverage, runtime resources, native libraries, and SHA-256 sidecars. The --dry-run option reports eligible methods without writing output.
 
+The final JSON record includes `methodSelection`. It separates selected input
+methods from generated utility methods and counts exclusions and unsupported
+methods by reason. Methods outside `--include` do not enter these counts.
+Input methods can still be small wrappers. Use the per-method instruction counts
+and original source to decide which conversions protect application logic.
+A dry run measures eligibility. A staged result also passes archive verification.
+
     "$tool" harden --input input.jar --output staged.jar \
       --include 'my/mod/Math#mix(II)I'
     "$tool" verify --input input.jar --staged staged.jar \
@@ -141,6 +148,10 @@ Build the [LLVM pass plugin](../llvm/README.md) with the same LLVM version as `c
 ```
 
 Repeat `--llvm-include` and `--llvm-exclude` with `owner#name(descriptor)` globs to limit preset LLVM passes to particular converted methods. With exclusions alone, all other converted methods remain in scope. Methods outside the LLVM scope still compile to JNI. For an explicit `--llvm-passes` pipeline, use the plugin's own function selectors. JSON configs use arrays under `"llvm-include"` and `"llvm-exclude"`.
+
+The Clang frontend optimizes IR before running the selected passes. The backend
+uses optimized machine code generation and skips a second IR optimization
+pipeline. The comparison link uses the same backend settings as the protected link.
 
 `--max-growth` caps executable code growth relative to the LLVM baseline. `--max-native-bytes` caps each packaged native library, including its headers and non-executable sections. `--native-timeout-seconds` sets the timeout for each compiler, linker, or LLVM process. The default is 180 seconds. A violated limit fails the build before it replaces the output. For repeatable comparisons of build time, runtime, memory, and conversion coverage, see the [benchmark runner](../benchmarks/README.md).
 

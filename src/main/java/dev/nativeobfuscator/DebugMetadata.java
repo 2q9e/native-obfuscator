@@ -5,6 +5,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -24,7 +25,8 @@ final class DebugMetadata {
         var result = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
             String name = file.getKey();
-            if (name.equals(GRADLE_CACHE)) continue;
+            String leaf = name.substring(name.lastIndexOf('/') + 1);
+            if (leaf.toLowerCase(Locale.ROOT).equals(GRADLE_CACHE)) continue;
             byte[] bytes = file.getValue();
             if (name.endsWith(".class")) bytes = stripClass(name, bytes, fabric);
             result.put(name, bytes);

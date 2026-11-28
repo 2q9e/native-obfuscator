@@ -140,6 +140,25 @@ public final class Main {
 
     private record Coverage(Protector.Config config, Set<String> methods) {}
 
+    private static final class SelectionSummary {
+        int inputMethods;
+        int generatedMethods;
+        final Map<String, Integer> excludedReasons = new java.util.TreeMap<>();
+        final Map<String, Integer> unsupportedReasons = new java.util.TreeMap<>();
+
+        void record(Protector.Decision decision) {
+            switch (decision.result()) {
+                case "eligible", "selected" -> {
+                    if ("generated".equals(decision.origin())) generatedMethods++;
+                    else inputMethods++;
+                }
+                case "excluded" -> excludedReasons.merge(decision.reason(), 1, Integer::sum);
+                case "retained", "rejected" -> unsupportedReasons.merge(decision.reason(), 1, Integer::sum);
+                default -> { }  // Secondary diagnostics are not selection outcomes.
+            }
+        }
+    }
+
     private static int runHarden(String[] arguments, Gson gson) throws IOException, InterruptedException {
         arguments = expandConfig(arguments);
         Set<String> flags = actionFlags(arguments);
@@ -151,11 +170,12 @@ public final class Main {
         String[] protectArguments = arguments.clone();
         protectArguments[0] = "protect";
         var config = parse(protectArguments, dryRun);
+        var selection = new SelectionSummary();
         if (dryRun) {
-            int count = runProtection(config, gson, decision -> {});
+            int count = runProtection(config, gson, selection::record);
             System.err.println("Eligible methods: " + count);
             System.out.println(gson.toJson(Map.of("status", "dry-run-complete",
-                "eligibleMethods", count, "writesOutput", false,
+                "eligibleMethods", count, "methodSelection", selection, "writesOutput", false,
                 "nextSteps", "Run harden without --dry-run to create and verify a staged JAR.")));
             return 0;
         }
@@ -165,6 +185,7 @@ public final class Main {
         try {
             var expected = new java.util.TreeSet<String>();
             count = runProtection(config.withOutput(candidate), gson, decision -> {
+                selection.record(decision);
                 if (decision.result().equals("selected")) expected.add(decision.method());
             });
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
@@ -175,7 +196,7 @@ public final class Main {
             Files.deleteIfExists(candidate);
         }
         System.out.println(gson.toJson(Map.of("status", report.structurallyValid() ? "staged" : "verification-failed",
-            "generatedMethods", count, "verification", report,
+            "generatedMethods", count, "methodSelection", selection, "verification", report,
             "nextSteps", report.structurallyValid()
                 ? "Run verify, then apply the staged JAR to a release path."
                 : "Inspect the verification errors and keep the source JAR unchanged.")));
