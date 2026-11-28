@@ -222,7 +222,9 @@ enum NativeTarget {
                        Consumer<Map<String, Long>> sizes)
             throws IOException, InterruptedException {
         Path object = output.resolveSibling(output.getFileName() + ".o");
-        var backend = new ArrayList<>(List.of(config.clang(), "-O0"));
+        // The frontend already ran the IR optimizer. Optimize machine code
+        // without re-running the IR pipeline on the verified transformed module.
+        var backend = new ArrayList<>(List.of(config.clang(), "-O2", "-Xclang", "-disable-llvm-passes"));
         if (config.zig() != null) backend.addAll(List.of("-target", clangTriple));
         if (linux) backend.add("-fPIC");
         backend.addAll(List.of("-c", bitcode.toString(), "-o", object.toString()));
