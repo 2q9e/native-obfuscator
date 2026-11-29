@@ -9,6 +9,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.function.Predicate;
+import org.objectweb.asm.Attribute;
+import org.objectweb.asm.ByteVector;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -18,6 +20,7 @@ import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 final class MetadataPresentation {
+    static final String LAYOUT_ATTRIBUTE = "dev.nativeobfuscator.Layout";
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final byte[] DOMAIN = "dev.nativeobfuscator.presentation.v1\0".getBytes(StandardCharsets.US_ASCII);
 
@@ -30,12 +33,13 @@ final class MetadataPresentation {
             reader.accept(node, 0);
             if (!eligible(node)) return input;
 
-            var random = new SplittableRandom(ByteBuffer.wrap(classKey(entry, seed)).getLong());
-            boolean fieldsChanged = reorder(node.fields, MetadataPresentation::movableField,
+            byte[] key = classKey(entry, seed);
+            var random = new SplittableRandom(ByteBuffer.wrap(key).getLong());
+            reorder(node.fields, MetadataPresentation::movableField,
                 Comparator.comparing((FieldNode field) -> field.name).thenComparing(field -> field.desc), random.split());
-            boolean methodsChanged = reorder(node.methods, MetadataPresentation::movableMethod,
+            reorder(node.methods, MetadataPresentation::movableMethod,
                 Comparator.comparing((MethodNode method) -> method.name).thenComparing(method -> method.desc), random.split());
-            if (!fieldsChanged && !methodsChanged) return input;
+            node.attrs = List.of(new LayoutAttribute(key));
 
             var writer = new ClassWriter(reader, 0);
             node.accept(writer);
@@ -83,8 +87,8 @@ final class MetadataPresentation {
         return (access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC)) == Opcodes.ACC_PRIVATE;
     }
 
-    private static <T> boolean reorder(List<T> members, Predicate<T> movable, Comparator<T> order,
-                                       SplittableRandom random) {
+    private static <T> void reorder(List<T> members, Predicate<T> movable, Comparator<T> order,
+                                    SplittableRandom random) {
         var positions = new ArrayList<Integer>();
         var candidates = new ArrayList<T>();
         for (int i = 0; i < members.size(); i++) {
@@ -94,16 +98,26 @@ final class MetadataPresentation {
                 candidates.add(member);
             }
         }
-        if (candidates.size() < 2) return false;
+        if (candidates.size() < 2) return;
 
         candidates.sort(order);
         for (int i = candidates.size() - 1; i > 0; i--)
             Collections.swap(candidates, i, random.nextInt(i + 1));
-        boolean changed = false;
-        for (int i = 0; i < positions.size(); i++) {
-            T candidate = candidates.get(i);
-            if (members.set(positions.get(i), candidate) != candidate) changed = true;
+        for (int i = 0; i < positions.size(); i++) members.set(positions.get(i), candidates.get(i));
+    }
+
+    private static final class LayoutAttribute extends Attribute {
+        private final byte[] key;
+
+        LayoutAttribute(byte[] key) {
+            super(LAYOUT_ATTRIBUTE);
+            this.key = key;
         }
-        return changed;
+
+        @Override
+        protected ByteVector write(ClassWriter writer, byte[] code, int codeLength, int maxStack, int maxLocals) {
+            // One format byte and a fixed-length class tag. The JVM ignores this attribute.
+            return new ByteVector(17).putByte(1).putByteArray(key, Long.BYTES, 16);
+        }
     }
 }
