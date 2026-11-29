@@ -126,6 +126,11 @@ compilation. It applies the same debug metadata cleanup and keeps nested JAR com
 `native-obfuscator verify-jvm --input input.jar --staged protected.jar --jvm-layout-seed 42` with the same
 options to reconstruct the entries and detect missing, changed, or unexpected data.
 
+Use the **high-noise JVM profile** with `--jvm-noise-seed 42` (JSON `jvmNoiseSeed`) to enable
+all three passes together. It changes the layout and encoding of eligible bytecode while protecting
+loader metadata and known loader classes. The report gives each pass's application count. Use the
+same profile seed when you verify or promote the output.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric

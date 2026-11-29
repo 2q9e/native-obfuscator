@@ -44,8 +44,8 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
-                  native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-layout-seed UINT64
-                  native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-layout-seed UINT64
+                  native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
+                  native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
                   native-obfuscator attest --input RELEASE.jar --output ATTESTATION.json --private-key PRIVATE.pem
                   native-obfuscator verify-attestation --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
@@ -94,6 +94,7 @@ public final class Main {
                 --jvm-layout-seed UINT64  Shuffle eligible private members and add a JVM layout attribute.
                 --jvm-integer-seed UINT64 Mask eligible JVM integer and long literals.
                 --jvm-string-seed UINT64  Mask eligible JVM string literals.
+                --jvm-noise-seed UINT64   Enable the high-noise JVM profile with all three passes.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
                 --llvm-plugin PATH    Trusted local LLVM pass plugin.
@@ -155,10 +156,11 @@ public final class Main {
     }
 
     private static int runJvmArchive(String[] arguments, Gson gson) throws IOException {
+        arguments = expandConfig(arguments);
         boolean verify = arguments[0].equals("verify-jvm");
         String destination = verify ? "--staged" : "--output";
         var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
-            "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed"));
+            "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
         var transforms = jvmTransforms(options);
@@ -388,7 +390,7 @@ public final class Main {
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
             "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed",
-            "--jvm-string-seed");
+            "--jvm-string-seed", "--jvm-noise-seed");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -513,7 +515,8 @@ public final class Main {
                      "--padding-count", "--padding-seed", "--markers", "--marker-seed", "--analysis-resistance",
                      "--analysis-seed", "--analysis-resource-budget", "--analysis-entry-budget",
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
-                     "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed" -> {
+                     "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
+                     "--jvm-noise-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -612,8 +615,13 @@ public final class Main {
     }
 
     private static JvmTransforms jvmTransforms(Map<String, String> options) {
-        return new JvmTransforms(unsignedOption(options, "--jvm-layout-seed"),
+        var individual = new JvmTransforms(unsignedOption(options, "--jvm-layout-seed"),
             unsignedOption(options, "--jvm-integer-seed"), unsignedOption(options, "--jvm-string-seed"));
+        Long noiseSeed = unsignedOption(options, "--jvm-noise-seed");
+        if (noiseSeed == null) return individual;
+        if (individual.enabled())
+            throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
+        return new JvmTransforms(noiseSeed, noiseSeed, noiseSeed);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {
@@ -727,6 +735,7 @@ public final class Main {
                     case "jvmLayoutSeed" -> "jvm-layout-seed";
                     case "jvmIntegerSeed" -> "jvm-integer-seed";
                     case "jvmStringSeed" -> "jvm-string-seed";
+                    case "jvmNoiseSeed" -> "jvm-noise-seed";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";
