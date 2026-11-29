@@ -89,6 +89,7 @@ public final class Main {
                 --marker-seed UINT64  Reproducible marker seed (default 0).
                 --emit-c              Write generated C to --output for inspection.
                 --class-map PATH      Remap internal class paths before method selection.
+                --jvm-layout-seed UINT64  Shuffle eligible private members and add a JVM layout attribute.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
                 --llvm-plugin PATH    Trusted local LLVM pass plugin.
@@ -233,7 +234,7 @@ public final class Main {
             });
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
-                config.clang(), config.hierarchyJars(), config.classPaths());
+                config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -304,7 +305,7 @@ public final class Main {
         var config = coverage.config;
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
-            config.hierarchyJars(), config.classPaths());
+            config.hierarchyJars(), config.classPaths(), config.jvmTransforms());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)
@@ -360,7 +361,7 @@ public final class Main {
             "--min-instructions", "--padding", "--padding-count", "--padding-seed", "--markers",
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
-            "--analysis-decoy-methods", "--analysis-llvm-sites");
+            "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -485,7 +486,7 @@ public final class Main {
                      "--padding-count", "--padding-seed", "--markers", "--marker-seed", "--analysis-resistance",
                      "--analysis-seed", "--analysis-resource-budget", "--analysis-entry-budget",
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
-                     "--analysis-llvm-sites" -> {
+                     "--analysis-llvm-sites", "--jvm-layout-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -572,13 +573,25 @@ public final class Main {
         long paddingSeed;
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
+        Long layoutSeed = unsignedOption(options, "--jvm-layout-seed");
+        if (emitC && layoutSeed != null) throw new IllegalArgumentException("--jvm-layout-seed requires JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             options.get("--zig"), skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
             plugin, plugin == null ? null : passes, growth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
-            limits, llvmScope);
+            limits, llvmScope, new JvmTransforms(layoutSeed));
+    }
+
+    private static Long unsignedOption(Map<String, String> options, String option) {
+        String value = options.get(option);
+        if (value == null) return null;
+        try {
+            return Long.parseUnsignedLong(value);
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException(option + " requires an unsigned 64-bit integer");
+        }
     }
 
     private static NativeTarget.Limits nativeLimits(Map<String, String> options, boolean noNativeBuild) {
@@ -679,6 +692,7 @@ public final class Main {
                     case "paddingSeed" -> "padding-seed";
                     case "analysisResistance" -> "analysis-resistance";
                     case "analysisSeed" -> "analysis-seed";
+                    case "jvmLayoutSeed" -> "jvm-layout-seed";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";

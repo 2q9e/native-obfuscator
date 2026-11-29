@@ -40,7 +40,7 @@ final class Protector {
                   boolean analyze, boolean emitC, String clang, String llvmOpt, Path llvmPlugin, String llvmPasses, int maxGrowth, int markers, long markerSeed,
                   int paddingCount, long paddingSeed, int minInstructions, boolean reportNativeSizes,
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
-                  NativeTarget.Limits nativeLimits, LlvmScope llvmScope) {
+                  NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -54,14 +54,14 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF);
         }
 
         Config withOutput(Path replacement) {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope);
+                nativeLimits, llvmScope, jvmTransforms);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -114,6 +114,7 @@ final class Protector {
         if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
         var exclusions = FabricExclusions.from(files);
+        var jvmCandidates = config.jvmTransforms.candidates(files);
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
@@ -272,6 +273,15 @@ final class Protector {
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
             }
             var packaged = DebugMetadata.strip(files);
+            int presentedClasses = 0;
+            for (String entry : jvmCandidates) {
+                byte[] bytes = packaged.get(entry);
+                byte[] presented = config.jvmTransforms.apply(entry, bytes);
+                if (presented != bytes) {
+                    packaged.put(entry, presented);
+                    presentedClasses++;
+                }
+            }
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);
@@ -313,6 +323,9 @@ final class Protector {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
             var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.storedNestedJars());
+            if (config.jvmTransforms.layoutSeed() != null)
+                report.accept(new Decision(null, "jvm-layout", "Updated " + presentedClasses
+                    + " of " + jvmCandidates.size() + " candidate classes"));
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
@@ -489,7 +502,7 @@ final class Protector {
         return node;
     }
 
-    private static Set<String> versionedClasses(Set<String> paths) {
+    static Set<String> versionedClasses(Set<String> paths) {
         var versioned = new HashSet<String>();
         String prefix = "META-INF/versions/";
         for (String path : paths) {

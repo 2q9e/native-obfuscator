@@ -36,23 +36,6 @@ The JSON report counts class file versions, nested JARs and versioned classes, a
 signature files and manifest entry point types. Inspection reads the archive without loading its classes or
 writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
 
-### Check for known plaintext
-
-Run `native-obfuscator audit-release --input release.jar --rules literals.txt` before publishing. Supply one
-exact case sensitive literal per nonempty UTF-8 line and keep the rules file separate from the release. The
-report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
-The scan covers JVM string constants and recognized UTF-8 resources. Scan nested dependencies separately.
-
-### Sign a release attestation
-
-Run `native-obfuscator attest --input release.jar --output release.attestation.json --private-key private.pem`
-after all JAR changes, including any JAR signing. The detached sidecar binds the exact file length and SHA-256
-digest to an Ed25519 signature. Use an unencrypted PKCS#8 private key in PEM format and keep it outside the release.
-
-Recipients can run `native-obfuscator verify-attestation --input release.jar --attestation release.attestation.json --public-key public.pem`
-with a separately trusted X.509 Ed25519 public key in PEM format. A successful check authenticates the exact
-artifact bytes against that key. Structural verification and loader checks are separate release checks.
-
 Run `analyze` first to see which methods can be converted. Use the names and descriptors from the final input JAR, especially if a build step renamed or remapped the classes.
 
 ```sh
@@ -101,6 +84,30 @@ A dry run measures eligibility. A staged result also passes archive verification
     "$tool" restore --output release.jar
 
 When replacing an existing release, apply saves a backup under `~/.native-obfuscator/state` by default and restricts its permissions on POSIX systems. Use `--state-dir PATH` to choose another location. Restore checks the promoted file hash before replacing or removing it. Repeat target, selection, analysis, padding, and marker options from harden during verify and apply. The default target is the host. Run application checks separately to verify runtime equivalence.
+
+### Check for known plaintext
+
+Run `native-obfuscator audit-release --input release.jar --rules literals.txt` before publishing. Supply one
+exact case sensitive literal per nonempty UTF-8 line and keep the rules file separate from the release. The
+report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
+The scan covers JVM string constants and recognized UTF-8 resources. Scan nested dependencies separately.
+
+### Sign a release attestation
+
+Run `native-obfuscator attest --input release.jar --output release.attestation.json --private-key private.pem`
+after all JAR changes, including any JAR signing. The detached sidecar binds the exact file length and SHA-256
+digest to an Ed25519 signature. Use an unencrypted PKCS#8 private key in PEM format and keep it outside the release.
+
+Recipients can run `native-obfuscator verify-attestation --input release.jar --attestation release.attestation.json --public-key public.pem`
+with a separately trusted X.509 Ed25519 public key in PEM format. A successful check authenticates the exact
+artifact bytes against that key. Structural verification and loader checks are separate release checks.
+
+## Optional JVM layout changes
+
+Set `--jvm-layout-seed 42` (JSON `jvmLayoutSeed`) to reorder eligible private members and add a small
+layout attribute to eligible original classes. The JVM ignores the namespaced attribute. Loader metadata,
+generated runtime classes, versioned classes, and known loader entry points and Mixin references stay outside
+the pass. Repeat the seed with `verify` and `apply` so they can reconstruct the expected layout.
 
 ## Minecraft Fabric
 

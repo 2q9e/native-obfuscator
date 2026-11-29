@@ -119,6 +119,16 @@ final class Workflow {
                                      AnalysisConfig analysis, String clang, List<Path> hierarchyJars,
                                      Map<String, String> classPaths)
             throws IOException, InterruptedException {
+        return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
+            markers, markerSeed, analysis, clang, hierarchyJars, classPaths, JvmTransforms.OFF);
+    }
+
+    static VerificationReport verify(Path originalJar, Path stagedJar,
+                                     Set<String> expectedNativeMethods, Set<String> expectedTargets,
+                                     int paddingCount, long paddingSeed, int markers, long markerSeed,
+                                     AnalysisConfig analysis, String clang, List<Path> hierarchyJars,
+                                     Map<String, String> classPaths, JvmTransforms jvmTransforms)
+            throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
         Path staged = verificationFile(stagedJar, "Staged JAR");
@@ -133,12 +143,14 @@ final class Workflow {
         Set<String> storedOriginalNestedJars;
         Set<String> storedStagedNestedJars;
         Map<String, String> fabric;
+        Set<String> jvmCandidates;
         ReferenceHierarchy hierarchy;
         try {
             var archive = Archive.readWithLayout(original);
             originalEntries = ClassPaths.remap(archive.entries(), classPaths);
             storedOriginalNestedJars = archive.storedNestedJars();
             fabric = FabricExclusions.from(originalEntries);
+            jvmCandidates = jvmTransforms.candidates(originalEntries);
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
@@ -213,6 +225,7 @@ final class Workflow {
                 if (entry.getKey().endsWith(".class")) {
                     try {
                         trusted = DebugMetadata.stripClass(entry.getKey(), trusted, fabric);
+                        if (jvmCandidates.contains(entry.getKey())) trusted = jvmTransforms.apply(entry.getKey(), trusted);
                     } catch (IOException invalid) {
                         errors.add("Original JAR: " + invalid.getMessage());
                         continue;
@@ -369,7 +382,9 @@ final class Workflow {
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
                         "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy);
-                    if (!sameClass(DebugMetadata.stripClass(classEntry, rewritten, fabric), actual))
+                    byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
+                    if (jvmCandidates.contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass);
+                    if (!sameClass(expectedClass, actual))
                         errors.add("Selected class does not match trusted build inputs: " + classEntry);
                 } catch (IOException | RuntimeException invalid) {
                     errors.add("Selected class does not match trusted build inputs: " + classEntry);
