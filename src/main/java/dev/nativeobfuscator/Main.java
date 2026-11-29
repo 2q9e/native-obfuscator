@@ -97,6 +97,7 @@ public final class Main {
                 --jvm-string-seed UINT64  Mask eligible JVM string literals.
                 --jvm-noise-seed UINT64   Enable the high-noise JVM profile with all three passes.
                 --jvm-keep PATH          Keep listed JVM class names outside the optional JVM passes.
+                --jvm-private-method-seed UINT64  Rename eligible private JVM methods.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
                 --llvm-plugin PATH    Trusted local LLVM pass plugin.
@@ -188,7 +189,8 @@ public final class Main {
         boolean verify = arguments[0].equals("verify-jvm");
         String destination = verify ? "--staged" : "--output";
         var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
-            "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep"));
+            "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep",
+            "--jvm-private-method-seed"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
         var transforms = jvmTransforms(options);
@@ -418,7 +420,7 @@ public final class Main {
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
             "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed",
-            "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep");
+            "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -544,7 +546,7 @@ public final class Main {
                      "--analysis-seed", "--analysis-resource-budget", "--analysis-entry-budget",
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
                      "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
-                     "--jvm-noise-seed", "--jvm-keep" -> {
+                     "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -646,13 +648,14 @@ public final class Main {
         Long layout = unsignedOption(options, "--jvm-layout-seed");
         Long integers = unsignedOption(options, "--jvm-integer-seed");
         Long strings = unsignedOption(options, "--jvm-string-seed");
+        Long privateMethods = unsignedOption(options, "--jvm-private-method-seed");
         Long noiseSeed = unsignedOption(options, "--jvm-noise-seed");
         if (noiseSeed != null && (layout != null || integers != null || strings != null))
             throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
         var keep = options.containsKey("--jvm-keep") ? JvmTransforms.readKeep(path(options, "--jvm-keep"))
             : Set.<String>of();
-        return noiseSeed == null ? new JvmTransforms(layout, integers, strings, keep)
-            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, keep);
+        return noiseSeed == null ? new JvmTransforms(layout, integers, strings, privateMethods, keep)
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, keep);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {
@@ -768,6 +771,7 @@ public final class Main {
                     case "jvmStringSeed" -> "jvm-string-seed";
                     case "jvmNoiseSeed" -> "jvm-noise-seed";
                     case "jvmKeep" -> "jvm-keep";
+                    case "jvmPrivateMethodSeed" -> "jvm-private-method-seed";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";

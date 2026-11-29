@@ -9,13 +9,13 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Set<String> keep) {
-    static final JvmTransforms OFF = new JvmTransforms(null, null, null, Set.of());
+record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long privateMethodSeed, Set<String> keep) {
+    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, Set.of());
     private static final int KEEP_FILE_LIMIT = 64 * 1024;
 
     JvmTransforms {
         keep = Set.copyOf(keep);
-        if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null)
+        if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null && privateMethodSeed == null)
             throw new IllegalArgumentException("--jvm-keep requires a JVM transformation seed");
     }
 
@@ -41,12 +41,13 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Set<Str
         return Set.copyOf(names);
     }
 
-    record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings) {}
+    record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings, boolean privateMethods) {}
 
-    record Report(int candidateClasses, Integer layoutClasses, Integer integerClasses, Integer stringClasses) {}
+    record Report(int candidateClasses, Integer layoutClasses, Integer integerClasses, Integer stringClasses,
+                  Integer privateMethodClasses) {}
 
     boolean enabled() {
-        return layoutSeed != null || integerSeed != null || stringSeed != null;
+        return layoutSeed != null || integerSeed != null || stringSeed != null || privateMethodSeed != null;
     }
 
     Set<String> candidates(Map<String, byte[]> files) throws IOException {
@@ -66,16 +67,18 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Set<Str
     }
 
     Applied apply(String entry, byte[] bytes) throws IOException {
-        byte[] masked = integerSeed == null ? bytes : JvmConstantMask.apply(entry, bytes, integerSeed);
+        byte[] named = privateMethodSeed == null ? bytes : JvmPrivateNames.apply(entry, bytes, privateMethodSeed);
+        byte[] masked = integerSeed == null ? named : JvmConstantMask.apply(entry, named, integerSeed);
         byte[] strings = stringSeed == null ? masked : JvmStringMask.apply(entry, masked, stringSeed);
         byte[] presented = layoutSeed == null ? strings : MetadataPresentation.presentClass(entry, strings, layoutSeed);
-        return new Applied(presented, presented != strings, masked != bytes, strings != masked);
+        return new Applied(presented, presented != strings, masked != named, strings != masked, named != bytes);
     }
 
     Report applyTo(Map<String, byte[]> packaged, Set<String> candidates) throws IOException {
         int layout = 0;
         int integers = 0;
         int strings = 0;
+        int privateMethods = 0;
         for (String entry : candidates) {
             byte[] bytes = packaged.get(entry);
             var applied = apply(entry, bytes);
@@ -83,8 +86,10 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Set<Str
             if (applied.layout()) layout++;
             if (applied.integers()) integers++;
             if (applied.strings()) strings++;
+            if (applied.privateMethods()) privateMethods++;
         }
         return new Report(candidates.size(), layoutSeed == null ? null : layout,
-            integerSeed == null ? null : integers, stringSeed == null ? null : strings);
+            integerSeed == null ? null : integers, stringSeed == null ? null : strings,
+            privateMethodSeed == null ? null : privateMethods);
     }
 }

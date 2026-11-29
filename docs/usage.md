@@ -136,6 +136,12 @@ or custom loader metadata. Put one slash-separated internal class name per line,
 name after any class map. Lines beginning with `#` are comments. This list applies to the optional
 JVM passes. Use `--exclude` for JNI conversion and repeat the keep file when verifying the output.
 
+Set `--jvm-private-method-seed 42` (JSON `jvmPrivateMethodSeed`) to rename eligible private
+methods. The pass updates intra-class calls and supported lambda references. It skips classes
+with JNI methods, nests, reflection lookups, Kotlin metadata, and unsupported bootstrap methods.
+List classes that external tools discover by method name in the JVM keep file. The renamer can
+run with the high-noise profile and uses the same verification options.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric
