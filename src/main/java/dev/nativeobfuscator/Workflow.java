@@ -130,10 +130,14 @@ final class Workflow {
         var errors = new ArrayList<String>();
         Map<String, byte[]> originalEntries;
         Map<String, byte[]> stagedEntries;
+        Set<String> storedOriginalNestedJars;
+        Set<String> storedStagedNestedJars;
         Map<String, String> fabric;
         ReferenceHierarchy hierarchy;
         try {
-            originalEntries = ClassPaths.remap(Archive.read(original), classPaths);
+            var archive = Archive.readWithLayout(original);
+            originalEntries = ClassPaths.remap(archive.entries(), classPaths);
+            storedOriginalNestedJars = archive.storedNestedJars();
             fabric = FabricExclusions.from(originalEntries);
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
         } catch (IOException failure) {
@@ -141,9 +145,10 @@ final class Workflow {
                 List.of(), 0, List.of(), Set.of(), List.of("Original JAR: " + failure.getMessage()), null, List.of());
         }
         try {
-            Archive.checkFileSize(Files.size(staged));
-            stagedEntries = analysis.enabled() ? Archive.read(staged, AnalysisVerification.archiveLimits(analysis))
-                : Archive.read(staged);
+            var archive = analysis.enabled() ? Archive.readWithLayout(staged, AnalysisVerification.archiveLimits(analysis))
+                : Archive.readWithLayout(staged);
+            stagedEntries = archive.entries();
+            storedStagedNestedJars = archive.storedNestedJars();
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
                 List.of(), 0, List.of(), Set.of(), List.of("Staged JAR: " + failure.getMessage()), null, List.of());
@@ -152,6 +157,12 @@ final class Workflow {
             errors.add("Original JAR changed during verification");
         if (!sha256(staged).equals(stagedHash))
             errors.add("Staged JAR changed during verification");
+        var nestedJars = new TreeSet<>(storedOriginalNestedJars);
+        nestedJars.addAll(storedStagedNestedJars);
+        for (String name : nestedJars) {
+            if (storedOriginalNestedJars.contains(name) != storedStagedNestedJars.contains(name))
+                errors.add("Unexpected compression method for nested JAR " + name);
+        }
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy);
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),

@@ -163,12 +163,13 @@ public final class Main {
         Path output = path(options, "--output");
         if (input.equals(output) || Files.exists(output) && Files.isSameFile(input, output))
             throw new IOException("Input and output must be different files");
-        var files = Archive.read(input);
+        var source = Archive.readWithLayout(input);
+        var files = source.entries();
         if (files.containsKey("META-INF/wocky-build.json") || files.containsKey("META-INF/wocky/runtime.jar"))
             throw new IOException("Strip metadata on the loader template and runtime before signing and wrapping");
         if (options.containsKey("--class-map"))
             files = ClassPaths.remap(files, ClassPaths.read(path(options, "--class-map")));
-        Archive.write(DebugMetadata.strip(files), output);
+        Archive.write(DebugMetadata.strip(files), output, false, source.storedNestedJars());
         return 0;
     }
 

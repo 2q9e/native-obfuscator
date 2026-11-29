@@ -109,7 +109,8 @@ final class Protector {
 
     static int run(Config config, Consumer<Decision> report, Consumer<AnalysisReport> analysisReport)
             throws IOException, InterruptedException {
-        var files = ClassPaths.remap(Archive.read(config.input), config.classPaths);
+        var original = Archive.readWithLayout(config.input);
+        var files = ClassPaths.remap(original.entries(), config.classPaths);
         if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
         var exclusions = FabricExclusions.from(files);
@@ -311,7 +312,7 @@ final class Protector {
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
-            var artifact = Archive.write(packaged, config.output, analysisPlan != null);
+            var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.storedNestedJars());
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,

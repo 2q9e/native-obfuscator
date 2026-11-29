@@ -13,8 +13,10 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -36,21 +38,28 @@ final class Archive {
         void accept(String name, long expandedBytes) throws IOException;
     }
 
-    static Map<String, byte[]> read(Path path) throws IOException {
-        return read(path, (name, size) -> {});
-    }
+    record ReadJar(Map<String, byte[]> entries, Set<String> storedNestedJars) {}
 
-    static Map<String, byte[]> read(Path path, EntryCheck additionalCheck) throws IOException {
-        return read(path, additionalCheck, true);
+    static Map<String, byte[]> read(Path path) throws IOException {
+        return readWithLayout(path).entries();
     }
 
     static Map<String, byte[]> readLibrary(Path path) throws IOException {
-        return read(path, (name, size) -> {}, false);
+        return read(path, (name, size) -> {}, false).entries();
     }
 
-    private static Map<String, byte[]> read(Path path, EntryCheck additionalCheck, boolean rejectSigned) throws IOException {
+    static ReadJar readWithLayout(Path path) throws IOException {
+        return readWithLayout(path, (name, size) -> {});
+    }
+
+    static ReadJar readWithLayout(Path path, EntryCheck additionalCheck) throws IOException {
+        return read(path, additionalCheck, true);
+    }
+
+    private static ReadJar read(Path path, EntryCheck additionalCheck, boolean rejectSigned) throws IOException {
         checkFileSize(Files.size(path));
         var files = new LinkedHashMap<String, byte[]>();
+        var storedNestedJars = new LinkedHashSet<String>();
         long total = 0;
         try (var zip = new ZipFile(path.toFile())) {
             checkEntryCount(zip.size(), 0);
@@ -73,10 +82,12 @@ final class Archive {
                     if (crc.getValue() != entry.getCrc()) throw new IOException("Entry CRC mismatch: " + name);
                     total += data.length;
                     files.put(name, data);
+                    if (entry.getMethod() == ZipEntry.STORED && name.regionMatches(true, name.length() - 4, ".jar", 0, 4))
+                        storedNestedJars.add(name);
                 }
             }
         }
-        return files;
+        return new ReadJar(files, Set.copyOf(storedNestedJars));
     }
 
     private static void checkName(String name) throws IOException {
@@ -135,6 +146,11 @@ final class Archive {
     }
 
     static WrittenJar write(Map<String, byte[]> files, Path output, boolean recordDigest) throws IOException {
+        return write(files, output, recordDigest, Set.of());
+    }
+
+    static WrittenJar write(Map<String, byte[]> files, Path output, boolean recordDigest,
+                            Set<String> storedNestedJars) throws IOException {
         preflight(files, 0, 0);
         Path absolute = output.toAbsolutePath().normalize();
         Path temporary = Files.createTempFile(absolute.getParent(), ".native-obfuscator-", ".jar");
@@ -145,8 +161,16 @@ final class Archive {
                 for (var file : files.entrySet()) {
                     ZipEntry entry = new ZipEntry(file.getKey());
                     entry.setTimeLocal(LocalDateTime.of(1980, 1, 1, 0, 0));
+                    byte[] data = file.getValue();
+                    if (storedNestedJars.contains(file.getKey())) {
+                        var crc = new CRC32();
+                        crc.update(data);
+                        entry.setMethod(ZipEntry.STORED);
+                        entry.setSize(data.length);
+                        entry.setCrc(crc.getValue());
+                    }
                     zip.putNextEntry(entry);
-                    zip.write(file.getValue());
+                    zip.write(data);
                     zip.closeEntry();
                 }
             }
