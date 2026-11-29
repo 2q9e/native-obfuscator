@@ -44,6 +44,7 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
                   native-obfuscator attest --input RELEASE.jar --output ATTESTATION.json --private-key PRIVATE.pem
                   native-obfuscator verify-attestation --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
@@ -106,6 +107,13 @@ public final class Main {
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
                 return runAttestation(arguments, gson);
+            if (arguments[0].equals("audit-release")) {
+                var options = fileOptions(arguments, Set.of("--input", "--rules"));
+                var report = ReleaseAudit.scan(path(options, "--input"), path(options, "--rules"));
+                System.out.println(gson.toJson(Map.of("status", report.clean() ? "clean" : "review-required",
+                    "audit", report)));
+                return report.clean() ? 0 : 1;
+            }
             if (arguments[0].equals("harden")) return runHarden(arguments, gson);
             if (arguments[0].equals("verify")) return runVerify(arguments, gson);
             if (arguments[0].equals("apply")) return runApply(arguments, gson);

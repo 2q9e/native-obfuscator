@@ -36,6 +36,13 @@ The JSON report counts class file versions, nested JARs and versioned classes, a
 signature files and manifest entry point types. Inspection reads the archive without loading its classes or
 writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
 
+### Check for known plaintext
+
+Run `native-obfuscator audit-release --input release.jar --rules literals.txt` before publishing. Supply one
+exact case sensitive literal per nonempty UTF-8 line and keep the rules file separate from the release. The
+report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
+The scan covers JVM string constants and recognized UTF-8 resources. Scan nested dependencies separately.
+
 ### Sign a release attestation
 
 Run `native-obfuscator attest --input release.jar --output release.attestation.json --private-key private.pem`
