@@ -49,8 +49,10 @@ public final class Main {
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
-                  native-obfuscator attest --input RELEASE.jar --output ATTESTATION.json --private-key PRIVATE.pem
-                  native-obfuscator verify-attestation --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
+                  native-obfuscator manifest-release --artifact RELEASE.jar [--artifact OTHER.jar]
+                  native-obfuscator verify-release-manifest --manifest RELEASE.json --artifact RELEASE.jar [--artifact OTHER.jar]
+                  native-obfuscator attest --input ARTIFACT --output ATTESTATION.json --private-key PRIVATE.pem
+                  native-obfuscator verify-attestation --input ARTIFACT --attestation ATTESTATION.json --public-key PUBLIC.pem
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
@@ -126,6 +128,8 @@ public final class Main {
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
                 return runAttestation(arguments, gson);
+            if (arguments[0].equals("manifest-release") || arguments[0].equals("verify-release-manifest"))
+                return runReleaseManifest(arguments, gson);
             if (arguments[0].equals("protect-jvm") || arguments[0].equals("verify-jvm"))
                 return runJvmArchive(arguments, gson);
             if (arguments[0].equals("audit-release")) {
@@ -166,6 +170,28 @@ public final class Main {
             : ArtifactAttestation.verify(jar, path(options, sidecar), path(options, key));
         System.out.println(gson.toJson(Map.of("status", sign ? "attested" : "attestation-verified", "artifact", result)));
         return 0;
+    }
+
+    private static int runReleaseManifest(String[] arguments, Gson gson) throws IOException {
+        boolean verify = arguments[0].equals("verify-release-manifest");
+        var artifacts = new ArrayList<Path>();
+        Path manifest = null;
+        for (int index = 1; index < arguments.length; index += 2) {
+            String option = arguments[index];
+            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            Path value = Path.of(arguments[index + 1]).toAbsolutePath().normalize();
+            if (option.equals("--artifact")) artifacts.add(value);
+            else if (verify && option.equals("--manifest") && manifest == null) manifest = value;
+            else throw new IllegalArgumentException("Unexpected option " + option);
+        }
+        if (verify) {
+            if (manifest == null) throw new IllegalArgumentException("Required option --manifest");
+            ReleaseManifest.verify(manifest, artifacts);
+            System.out.println(gson.toJson(Map.of("status", "release-verified", "artifacts", artifacts.size())));
+        } else {
+            System.out.write(ReleaseManifest.create(artifacts).getBytes(StandardCharsets.UTF_8));
+        }
+        return System.out.checkError() ? 1 : 0;
     }
 
     private static int runClassMapPlan(String[] arguments) throws IOException {

@@ -104,7 +104,7 @@ final class ArtifactAttestation {
         return actual;
     }
 
-    private static Result digest(Path path) throws IOException {
+    static Result digest(Path path) throws IOException {
         var before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!before.isRegularFile()) throw new IOException("Artifact must be a regular file: " + path);
         Archive.checkFileSize(before.size());

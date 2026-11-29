@@ -111,6 +111,19 @@ Recipients can run `native-obfuscator verify-attestation --input release.jar --a
 with a separately trusted X.509 Ed25519 public key in PEM format. A successful check authenticates the exact
 artifact bytes against that key. Structural verification and loader checks are separate release checks.
 
+### Verify a release with multiple JARs
+
+Create the inventory after packaging. Each filename must be unique within the release.
+
+```sh
+native-obfuscator manifest-release --artifact app.jar --artifact api.jar > release.json
+native-obfuscator verify-release-manifest --manifest release.json --artifact app.jar --artifact api.jar
+```
+
+The check compares the exact set of basenames, file sizes, and SHA-256 hashes. To authenticate
+the inventory, run `attest` on `release.json` and verify its signature with a separately trusted
+public key before checking the JAR set.
+
 ## Optional JVM layout changes
 
 Set `--jvm-layout-seed 42` (JSON `jvmLayoutSeed`) to reorder eligible private members and add a small
