@@ -177,6 +177,11 @@ exchange the primitive literal arms. This covers simple ternaries and matching d
 The pass keeps the existing branch targets and stack effects. It runs before integer masking
 and can be used with the high-noise profile.
 
+Use `--jvm-all-seed 42` (JSON `jvmAllSeed`) to select every optional JVM pass in one build:
+layout changes, integer and string masking, private method and static field renaming, and
+branch inversion. Each pass still checks class eligibility. This profile accepts keep rules,
+a class map, and a release watermark. Repeat the seed and other options during verification.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric
