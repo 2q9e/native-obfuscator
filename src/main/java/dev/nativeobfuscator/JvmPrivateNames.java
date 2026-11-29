@@ -19,6 +19,7 @@ import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -28,11 +29,14 @@ import static org.objectweb.asm.Opcodes.*;
 
 final class JvmPrivateNames {
     private static final byte[] DOMAIN = "dev.nativeobfuscator.private-name.v1\0".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] FIELD_DOMAIN = "dev.nativeobfuscator.private-field.v1\0".getBytes(StandardCharsets.US_ASCII);
     private static final Set<String> RESERVED = Set.of("readObject", "writeObject", "readObjectNoData", "readResolve",
         "writeReplace", "readExternal", "writeExternal", "finalize");
-    private static final Set<String> CLASS_METHOD_LOOKUPS = Set.of("getMethod", "getDeclaredMethod", "getMethods",
-        "getDeclaredMethods");
+    private static final Set<String> FIELD_RESERVED = Set.of("serialVersionUID", "serialPersistentFields");
+    private static final Set<String> CLASS_MEMBER_LOOKUPS = Set.of("getMethod", "getDeclaredMethod", "getMethods",
+        "getDeclaredMethods", "getField", "getDeclaredField", "getFields", "getDeclaredFields");
     private static final int CONSTANT_STRING = 8;
+    private static final int CONSTANT_FIELD_REF = 9;
     private static final int CONSTANT_METHOD_REF = 10;
     private static final int CONSTANT_INTERFACE_METHOD_REF = 11;
     private static final int CONSTANT_NAME_AND_TYPE = 12;
@@ -41,6 +45,14 @@ final class JvmPrivateNames {
     private JvmPrivateNames() {}
 
     static byte[] apply(String entry, byte[] input, long seed) throws IOException {
+        return rename(entry, input, seed, false);
+    }
+
+    static byte[] applyFields(String entry, byte[] input, long seed) throws IOException {
+        return rename(entry, input, seed, true);
+    }
+
+    private static byte[] rename(String entry, byte[] input, long seed, boolean fields) throws IOException {
         try {
             var reader = new ClassReader(input);
             var node = new ClassNode();
@@ -48,17 +60,23 @@ final class JvmPrivateNames {
             if (!entry.equals(node.name + ".class") || !eligible(node)) return input;
 
             var occupied = new HashSet<String>();
-            node.methods.forEach(method -> occupied.add(method.name));
-            var retained = retainedNames(reader, node, occupied);
-            var random = random(entry, seed);
+            var random = random(entry, seed, fields ? FIELD_DOMAIN : DOMAIN);
             var mappings = new HashMap<String, String>();
-            for (var method : node.methods) {
-                if (!eligible(method) || retained.contains(method.name)) continue;
-                String alias;
-                do {
-                    alias = "m" + HexFormat.of().toHexDigits(random.nextLong());
-                } while (!occupied.add(alias));
-                mappings.put(node.name + "." + method.name + method.desc, alias);
+            if (fields) {
+                var overloaded = new HashSet<String>();
+                for (var field : node.fields) if (!occupied.add(field.name)) overloaded.add(field.name);
+                var retained = retainedNames(reader, node, occupied, true);
+                for (var field : node.fields) {
+                    if (eligible(field) && !retained.contains(field.name) && !overloaded.contains(field.name))
+                        mappings.put(node.name + "." + field.name, alias("f", occupied, random));
+                }
+            } else {
+                for (var method : node.methods) occupied.add(method.name);
+                var retained = retainedNames(reader, node, occupied, false);
+                for (var method : node.methods) {
+                    if (eligible(method) && !retained.contains(method.name))
+                        mappings.put(node.name + "." + method.name + method.desc, alias("m", occupied, random));
+                }
             }
             if (mappings.isEmpty()) return input;
             var writer = new ClassWriter(0);
@@ -67,13 +85,21 @@ final class JvmPrivateNames {
         } catch (ClassTooLargeException | MethodTooLargeException limit) {
             return input;
         } catch (RuntimeException invalid) {
-            throw new IOException("Cannot rename private JVM methods in " + entry, invalid);
+            throw new IOException("Cannot rename private JVM " + (fields ? "fields" : "methods") + " in " + entry, invalid);
         }
     }
 
-    private static SplittableRandom random(String entry, long seed) {
+    private static String alias(String prefix, Set<String> occupied, SplittableRandom random) {
+        String alias;
+        do {
+            alias = prefix + HexFormat.of().toHexDigits(random.nextLong());
+        } while (!occupied.add(alias));
+        return alias;
+    }
+
+    private static SplittableRandom random(String entry, long seed, byte[] domain) {
         var digest = Archive.sha256();
-        digest.update(DOMAIN);
+        digest.update(domain);
         digest.update(ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
         byte[] classKey = digest.digest(entry.getBytes(StandardCharsets.UTF_8));
         return new SplittableRandom(ByteBuffer.wrap(classKey).getLong());
@@ -97,6 +123,13 @@ final class JvmPrivateNames {
             && method.visibleAnnotations == null && method.invisibleAnnotations == null
             && method.visibleTypeAnnotations == null && method.invisibleTypeAnnotations == null
             && method.visibleParameterAnnotations == null && method.invisibleParameterAnnotations == null;
+    }
+
+    private static boolean eligible(FieldNode field) {
+        return (field.access & (ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC)) == (ACC_PRIVATE | ACC_STATIC)
+            && !FIELD_RESERVED.contains(field.name)
+            && field.visibleAnnotations == null && field.invisibleAnnotations == null
+            && field.visibleTypeAnnotations == null && field.invisibleTypeAnnotations == null;
     }
 
     private static boolean discoversMethods(MethodNode method) {
@@ -128,10 +161,10 @@ final class JvmPrivateNames {
     private static boolean reflective(String owner, String name) {
         return owner.startsWith("java/lang/reflect/") || owner.equals("java/lang/invoke/MethodHandles$Lookup")
             || owner.equals("java/lang/invoke/MethodHandles") && (name.equals("lookup") || name.equals("privateLookupIn"))
-            || owner.equals("java/lang/Class") && CLASS_METHOD_LOOKUPS.contains(name);
+            || owner.equals("java/lang/Class") && CLASS_MEMBER_LOOKUPS.contains(name);
     }
 
-    private static Set<String> retainedNames(ClassReader reader, ClassNode node, Set<String> occupied) {
+    private static Set<String> retainedNames(ClassReader reader, ClassNode node, Set<String> occupied, boolean fields) {
         var result = new HashSet<String>();
         char[] buffer = new char[reader.getMaxStringLength()];
         for (int index = 1; index < reader.getItemCount(); index++) {
@@ -140,7 +173,8 @@ final class JvmPrivateNames {
             switch (reader.readByte(entry - 1)) {
                 case CONSTANT_STRING -> literal(result, (String) reader.readConst(index, buffer));
                 case CONSTANT_NAME_AND_TYPE -> occupied.add(reader.readUTF8(entry, buffer));
-                case CONSTANT_METHOD_REF, CONSTANT_INTERFACE_METHOD_REF -> {
+                case CONSTANT_FIELD_REF, CONSTANT_METHOD_REF, CONSTANT_INTERFACE_METHOD_REF -> {
+                    if (fields != (reader.readByte(entry - 1) == CONSTANT_FIELD_REF)) continue;
                     // Without hierarchy analysis, a reference through another owner could resolve here.
                     if (!node.name.equals(reader.readClass(entry, buffer))) {
                         int member = reader.getItem(reader.readUnsignedShort(entry + 2));

@@ -142,6 +142,10 @@ with JNI methods, nests, reflection lookups, Kotlin metadata, and unsupported bo
 List classes that external tools discover by method name in the JVM keep file. The renamer can
 run with the high-noise profile and uses the same verification options.
 
+Set `--jvm-private-field-seed 42` (JSON `jvmPrivateFieldSeed`) to rename eligible private static
+fields and update their JVM references. The same class checks apply. Instance fields, known
+serialization fields, and fields with annotations or recognizable name references keep their names.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric

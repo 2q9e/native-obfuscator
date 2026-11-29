@@ -9,13 +9,15 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long privateMethodSeed, Set<String> keep) {
-    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, Set.of());
+record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long privateMethodSeed,
+                     Long privateFieldSeed, Set<String> keep) {
+    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, null, Set.of());
     private static final int KEEP_FILE_LIMIT = 64 * 1024;
 
     JvmTransforms {
         keep = Set.copyOf(keep);
-        if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null && privateMethodSeed == null)
+        if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null
+                && privateMethodSeed == null && privateFieldSeed == null)
             throw new IllegalArgumentException("--jvm-keep requires a JVM transformation seed");
     }
 
@@ -41,13 +43,15 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         return Set.copyOf(names);
     }
 
-    record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings, boolean privateMethods) {}
+    record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings, boolean privateMethods,
+                   boolean privateFields) {}
 
     record Report(int candidateClasses, Integer layoutClasses, Integer integerClasses, Integer stringClasses,
-                  Integer privateMethodClasses) {}
+                  Integer privateMethodClasses, Integer privateFieldClasses) {}
 
     boolean enabled() {
-        return layoutSeed != null || integerSeed != null || stringSeed != null || privateMethodSeed != null;
+        return layoutSeed != null || integerSeed != null || stringSeed != null
+            || privateMethodSeed != null || privateFieldSeed != null;
     }
 
     Set<String> candidates(Map<String, byte[]> files) throws IOException {
@@ -68,10 +72,12 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
 
     Applied apply(String entry, byte[] bytes) throws IOException {
         byte[] named = privateMethodSeed == null ? bytes : JvmPrivateNames.apply(entry, bytes, privateMethodSeed);
-        byte[] masked = integerSeed == null ? named : JvmConstantMask.apply(entry, named, integerSeed);
+        byte[] fields = privateFieldSeed == null ? named : JvmPrivateNames.applyFields(entry, named, privateFieldSeed);
+        byte[] masked = integerSeed == null ? fields : JvmConstantMask.apply(entry, fields, integerSeed);
         byte[] strings = stringSeed == null ? masked : JvmStringMask.apply(entry, masked, stringSeed);
         byte[] presented = layoutSeed == null ? strings : MetadataPresentation.presentClass(entry, strings, layoutSeed);
-        return new Applied(presented, presented != strings, masked != named, strings != masked, named != bytes);
+        return new Applied(presented, presented != strings, masked != fields, strings != masked, named != bytes,
+            fields != named);
     }
 
     Report applyTo(Map<String, byte[]> packaged, Set<String> candidates) throws IOException {
@@ -79,6 +85,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         int integers = 0;
         int strings = 0;
         int privateMethods = 0;
+        int privateFields = 0;
         for (String entry : candidates) {
             byte[] bytes = packaged.get(entry);
             var applied = apply(entry, bytes);
@@ -87,9 +94,10 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             if (applied.integers()) integers++;
             if (applied.strings()) strings++;
             if (applied.privateMethods()) privateMethods++;
+            if (applied.privateFields()) privateFields++;
         }
         return new Report(candidates.size(), layoutSeed == null ? null : layout,
             integerSeed == null ? null : integers, stringSeed == null ? null : strings,
-            privateMethodSeed == null ? null : privateMethods);
+            privateMethodSeed == null ? null : privateMethods, privateFieldSeed == null ? null : privateFields);
     }
 }
