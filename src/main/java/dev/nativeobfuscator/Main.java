@@ -44,6 +44,8 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-layout-seed UINT64
+                  native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-layout-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
                   native-obfuscator attest --input RELEASE.jar --output ATTESTATION.json --private-key PRIVATE.pem
                   native-obfuscator verify-attestation --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
@@ -110,6 +112,8 @@ public final class Main {
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
                 return runAttestation(arguments, gson);
+            if (arguments[0].equals("protect-jvm") || arguments[0].equals("verify-jvm"))
+                return runJvmArchive(arguments, gson);
             if (arguments[0].equals("audit-release")) {
                 var options = fileOptions(arguments, Set.of("--input", "--rules"));
                 var report = ReleaseAudit.scan(path(options, "--input"), path(options, "--rules"));
@@ -148,6 +152,26 @@ public final class Main {
             : ArtifactAttestation.verify(jar, path(options, sidecar), path(options, key));
         System.out.println(gson.toJson(Map.of("status", sign ? "attested" : "attestation-verified", "artifact", result)));
         return 0;
+    }
+
+    private static int runJvmArchive(String[] arguments, Gson gson) throws IOException {
+        boolean verify = arguments[0].equals("verify-jvm");
+        String destination = verify ? "--staged" : "--output";
+        var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
+            "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed"));
+        Path input = path(options, "--input");
+        Path output = path(options, destination);
+        var transforms = jvmTransforms(options);
+        var aliases = options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map"))
+            : Map.<String, String>of();
+        if (!transforms.enabled() && aliases.isEmpty())
+            throw new IllegalArgumentException("Select a JVM transformation seed or supply --class-map");
+        var result = verify ? JvmArchive.verify(input, output, aliases, transforms)
+            : JvmArchive.protect(input, output, aliases, transforms);
+        String status = verify ? result.verified() ? "verified" : "verification-failed" : "protected";
+        System.out.println(gson.toJson(Map.of("status", status, "transformations", result.transformations(),
+            "classAliases", aliases.size(), "differences", result.differences())));
+        return result.verified() ? 0 : 1;
     }
 
     private static Map<String, String> fileOptions(String[] arguments, Set<String> allowed) {
@@ -576,8 +600,7 @@ public final class Main {
         long paddingSeed;
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
-        var jvmTransforms = new JvmTransforms(unsignedOption(options, "--jvm-layout-seed"),
-            unsignedOption(options, "--jvm-integer-seed"), unsignedOption(options, "--jvm-string-seed"));
+        var jvmTransforms = jvmTransforms(options);
         if (emitC && jvmTransforms.enabled()) throw new IllegalArgumentException("JVM transformations require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
@@ -586,6 +609,11 @@ public final class Main {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
             limits, llvmScope, jvmTransforms);
+    }
+
+    private static JvmTransforms jvmTransforms(Map<String, String> options) {
+        return new JvmTransforms(unsignedOption(options, "--jvm-layout-seed"),
+            unsignedOption(options, "--jvm-integer-seed"), unsignedOption(options, "--jvm-string-seed"));
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {

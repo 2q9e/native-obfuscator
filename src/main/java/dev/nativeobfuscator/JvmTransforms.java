@@ -10,6 +10,8 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed) {
 
     record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings) {}
 
+    record Report(int candidateClasses, Integer layoutClasses, Integer integerClasses, Integer stringClasses) {}
+
     boolean enabled() {
         return layoutSeed != null || integerSeed != null || stringSeed != null;
     }
@@ -34,5 +36,21 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed) {
         byte[] strings = stringSeed == null ? masked : JvmStringMask.apply(entry, masked, stringSeed);
         byte[] presented = layoutSeed == null ? strings : MetadataPresentation.presentClass(entry, strings, layoutSeed);
         return new Applied(presented, presented != strings, masked != bytes, strings != masked);
+    }
+
+    Report applyTo(Map<String, byte[]> packaged, Set<String> candidates) throws IOException {
+        int layout = 0;
+        int integers = 0;
+        int strings = 0;
+        for (String entry : candidates) {
+            byte[] bytes = packaged.get(entry);
+            var applied = apply(entry, bytes);
+            if (applied.bytes() != bytes) packaged.put(entry, applied.bytes());
+            if (applied.layout()) layout++;
+            if (applied.integers()) integers++;
+            if (applied.strings()) strings++;
+        }
+        return new Report(candidates.size(), layoutSeed == null ? null : layout,
+            integerSeed == null ? null : integers, stringSeed == null ? null : strings);
     }
 }

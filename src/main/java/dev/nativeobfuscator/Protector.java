@@ -103,6 +103,11 @@ final class Protector {
     private record MethodMetrics(int instructions, int branches) {}
     private record Binding(MethodNode method, String symbol, String c, List<MethodNode> bridges) {}
 
+    private static void reportJvmPass(Consumer<Decision> report, String pass, Integer updated, int candidates) {
+        if (updated != null)
+            report.accept(new Decision(null, pass, "Updated " + updated + " of " + candidates + " candidate classes"));
+    }
+
     static int run(Config config, Consumer<Decision> report) throws IOException, InterruptedException {
         return run(config, report, analysis -> {});
     }
@@ -273,17 +278,7 @@ final class Protector {
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
             }
             var packaged = DebugMetadata.strip(files);
-            int presentedClasses = 0;
-            int integerClasses = 0;
-            int stringClasses = 0;
-            for (String entry : jvmCandidates) {
-                byte[] bytes = packaged.get(entry);
-                var applied = config.jvmTransforms.apply(entry, bytes);
-                if (applied.bytes() != bytes) packaged.put(entry, applied.bytes());
-                if (applied.layout()) presentedClasses++;
-                if (applied.integers()) integerClasses++;
-                if (applied.strings()) stringClasses++;
-            }
+            var jvmReport = config.jvmTransforms.applyTo(packaged, jvmCandidates);
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);
@@ -325,15 +320,9 @@ final class Protector {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
             var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.storedNestedJars());
-            if (config.jvmTransforms.layoutSeed() != null)
-                report.accept(new Decision(null, "jvm-layout", "Updated " + presentedClasses
-                    + " of " + jvmCandidates.size() + " candidate classes"));
-            if (config.jvmTransforms.integerSeed() != null)
-                report.accept(new Decision(null, "jvm-integers", "Updated " + integerClasses
-                    + " of " + jvmCandidates.size() + " candidate classes"));
-            if (config.jvmTransforms.stringSeed() != null)
-                report.accept(new Decision(null, "jvm-strings", "Updated " + stringClasses
-                    + " of " + jvmCandidates.size() + " candidate classes"));
+            reportJvmPass(report, "jvm-layout", jvmReport.layoutClasses(), jvmReport.candidateClasses());
+            reportJvmPass(report, "jvm-integers", jvmReport.integerClasses(), jvmReport.candidateClasses());
+            reportJvmPass(report, "jvm-strings", jvmReport.stringClasses(), jvmReport.candidateClasses());
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,

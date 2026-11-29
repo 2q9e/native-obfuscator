@@ -120,6 +120,12 @@ annotation values, bootstrap arguments, constructors and class initializers stay
 The mask is reversible and adds allocation and decoding work on each use. Keep secrets out of
 the release and use the same seed for verification.
 
+For a workflow without native code, run `native-obfuscator protect-jvm --input input.jar --output protected.jar --jvm-layout-seed 42`.
+Select any combination of JVM seeds and an optional `--class-map`. This path needs a JDK and skips native
+compilation. It applies the same debug metadata cleanup and keeps nested JAR compression. Run
+`native-obfuscator verify-jvm --input input.jar --staged protected.jar --jvm-layout-seed 42` with the same
+options to reconstruct the entries and detect missing, changed, or unexpected data.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric
