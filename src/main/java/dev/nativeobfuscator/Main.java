@@ -44,6 +44,7 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
@@ -104,6 +105,7 @@ public final class Main {
         }
         try {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
+            if (arguments[0].equals("generate-class-map")) return runClassMapPlan(arguments);
             var gson = new Gson();
             if (arguments[0].equals("inspect-jar")) {
                 if (arguments.length != 3 || !arguments[1].equals("--input"))
@@ -153,6 +155,31 @@ public final class Main {
             : ArtifactAttestation.verify(jar, path(options, sidecar), path(options, key));
         System.out.println(gson.toJson(Map.of("status", sign ? "attested" : "attestation-verified", "artifact", result)));
         return 0;
+    }
+
+    private static int runClassMapPlan(String[] arguments) throws IOException {
+        var options = new HashMap<String, String>();
+        var includes = new ArrayList<Pattern>();
+        for (int index = 1; index < arguments.length; index += 2) {
+            String option = arguments[index];
+            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            String value = arguments[index + 1];
+            switch (option) {
+                case "--include" -> includes.add(glob(value));
+                case "--input", "--seed" -> {
+                    if (options.putIfAbsent(option, value) != null)
+                        throw new IllegalArgumentException("Repeated option " + option);
+                }
+                default -> throw new IllegalArgumentException("Unknown option " + option);
+            }
+        }
+        Long seed = unsignedOption(options, "--seed");
+        if (seed == null) throw new IllegalArgumentException("Required option --seed");
+        var aliases = ClassAliasPlan.plan(Archive.read(path(options, "--input")), includes, seed);
+        var mapping = new StringBuilder();
+        aliases.forEach((owner, alias) -> mapping.append(owner).append('=').append(alias).append('\n'));
+        System.out.write(mapping.toString().getBytes(StandardCharsets.UTF_8));
+        return System.out.checkError() ? 1 : 0;
     }
 
     private static int runJvmArchive(String[] arguments, Gson gson) throws IOException {

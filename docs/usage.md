@@ -160,6 +160,12 @@ app/internal/Kernel=q7/A8
 app/internal/Kernel$Worker=q7/A8$C6
 ```
 
+Use `native-obfuscator generate-class-map --input input.jar --include 'my/mod/Internal' --seed 42 > classes.map`
+to generate a reproducible map for explicitly selected top level internal classes. Repeat `--include`
+to select more owners. The generator keeps classes in their packages and checks the map against the
+same compatibility rules used in protection. Choose classes whose callers ship with the JAR and
+whose names are free of external reflection, serialization, and plugin dependencies.
+
 Select methods by their new names, for example `--include 'q7/A8#mix(II)I'`. Use the same map for `analyze`, `protect`, `harden`, `verify`, and `apply`. Keep the map outside the release JAR.
 
 The tool rewrites JAR entries, bytecode references, descriptors, generic signatures, and class metadata together. Nested classes must map under their new enclosing class name. Member, local, and anonymous class metadata stays intact. To relocate a package, map all its classes into one unused package. Select internal classes whose callers ship in the same JAR, and keep names used by reflection, serialization, other mods, or custom resources. Fabric metadata targets, manifest entrypoints, and service providers keep their names. The class map supports ordinary Java JARs. Use a metadata-aware external remapper for Kotlin, modular, or multi-release JARs.
