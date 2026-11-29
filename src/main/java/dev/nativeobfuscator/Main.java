@@ -44,6 +44,8 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator attest --input RELEASE.jar --output ATTESTATION.json --private-key PRIVATE.pem
+                  native-obfuscator verify-attestation --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
@@ -102,6 +104,8 @@ public final class Main {
                 System.out.println(gson.toJson(JarInspection.inspect(Path.of(arguments[2]))));
                 return 0;
             }
+            if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
+                return runAttestation(arguments, gson);
             if (arguments[0].equals("harden")) return runHarden(arguments, gson);
             if (arguments[0].equals("verify")) return runVerify(arguments, gson);
             if (arguments[0].equals("apply")) return runApply(arguments, gson);
@@ -121,6 +125,29 @@ public final class Main {
             System.err.println("Native compilation interrupted");
             return 1;
         }
+    }
+
+    private static int runAttestation(String[] arguments, Gson gson) throws IOException {
+        boolean sign = arguments[0].equals("attest");
+        String sidecar = sign ? "--output" : "--attestation";
+        String key = sign ? "--private-key" : "--public-key";
+        var options = fileOptions(arguments, Set.of("--input", sidecar, key));
+        Path jar = path(options, "--input");
+        var result = sign ? ArtifactAttestation.sign(jar, path(options, sidecar), path(options, key))
+            : ArtifactAttestation.verify(jar, path(options, sidecar), path(options, key));
+        System.out.println(gson.toJson(Map.of("status", sign ? "attested" : "attestation-verified", "artifact", result)));
+        return 0;
+    }
+
+    private static Map<String, String> fileOptions(String[] arguments, Set<String> allowed) {
+        var options = new HashMap<String, String>();
+        for (int i = 1; i < arguments.length; i += 2) {
+            String key = arguments[i];
+            if (!allowed.contains(key)) throw new IllegalArgumentException("Unknown option " + key);
+            if (i + 1 == arguments.length || options.putIfAbsent(key, arguments[i + 1]) != null)
+                throw new IllegalArgumentException("Expected one value for " + key);
+        }
+        return options;
     }
 
     private static int runStripMetadata(String[] arguments) throws IOException {

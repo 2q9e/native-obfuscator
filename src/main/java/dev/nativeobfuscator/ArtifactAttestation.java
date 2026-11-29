@@ -1,0 +1,222 @@
+package dev.nativeobfuscator;
+
+import com.google.gson.Gson;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+final class ArtifactAttestation {
+    private static final int FORMAT_VERSION = 1;
+    private static final int SIDECAR_LIMIT = 4096;
+    private static final int PEM_LIMIT = 8192;
+    private static final byte[] DOMAIN = "native-obfuscator:artifact-attestation:v1\0"
+        .getBytes(StandardCharsets.US_ASCII);
+    private static final String ALGORITHM = "Ed25519";
+    private static final HexFormat HEX = HexFormat.of();
+
+    private ArtifactAttestation() {}
+
+    record Result(long bytes, String sha256) {}
+
+    private record Document(int formatVersion, long bytes, String sha256, String signature) {}
+
+    static Result sign(Path jar, Path output, Path privateKey) throws IOException {
+        jar = regularFile(jar, "Artifact");
+        privateKey = regularFile(privateKey, "Private key");
+        output = output.toAbsolutePath().normalize();
+        checkDistinct(jar, privateKey);
+        checkOutput(output, jar, privateKey);
+
+        byte[] key = readPem(privateKey, "PRIVATE KEY");
+        Result artifact;
+        byte[] signature;
+        try {
+            var signer = Signature.getInstance(ALGORITHM);
+            signer.initSign(KeyFactory.getInstance(ALGORITHM).generatePrivate(new PKCS8EncodedKeySpec(key)));
+            artifact = digest(jar);
+            signer.update(payload(artifact));
+            signature = signer.sign();
+        } catch (GeneralSecurityException failure) {
+            throw new IOException("Could not sign with the Ed25519 private key", failure);
+        } finally {
+            Arrays.fill(key, (byte) 0);
+        }
+
+        var sidecar = new Document(FORMAT_VERSION, artifact.bytes(), artifact.sha256(),
+            Base64.getEncoder().encodeToString(signature));
+        Path temporary = Files.createTempFile(output.getParent(), ".native-obfuscator-attest-", ".json");
+        try {
+            Files.writeString(temporary, new Gson().toJson(sidecar) + "\n", StandardCharsets.UTF_8);
+            checkOutput(output, jar, privateKey);
+            Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+        return artifact;
+    }
+
+    static Result verify(Path jar, Path attestation, Path publicKey) throws IOException {
+        jar = regularFile(jar, "Artifact");
+        attestation = regularFile(attestation, "Attestation");
+        publicKey = regularFile(publicKey, "Public key");
+        checkDistinct(jar, attestation);
+        checkDistinct(jar, publicKey);
+        checkDistinct(attestation, publicKey);
+
+        var document = readDocument(attestation);
+        var expected = new Result(document.bytes(), document.sha256());
+        byte[] key = readPem(publicKey, "PUBLIC KEY");
+        try {
+            var verifier = Signature.getInstance(ALGORITHM);
+            verifier.initVerify(KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(key)));
+            verifier.update(payload(expected));
+            if (!verifier.verify(decodeBase64(document.signature())))
+                throw new IOException("Attestation signature does not match the trusted public key");
+        } catch (GeneralSecurityException failure) {
+            throw new IOException("Could not verify the Ed25519 attestation signature", failure);
+        }
+
+        Result actual = digest(jar);
+        if (actual.bytes() != expected.bytes() || !MessageDigest.isEqual(
+                HEX.parseHex(actual.sha256()), HEX.parseHex(expected.sha256())))
+            throw new IOException("Artifact SHA-256 or length does not match its attestation");
+        return actual;
+    }
+
+    private static Result digest(Path path) throws IOException {
+        var before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!before.isRegularFile()) throw new IOException("Artifact must be a regular file: " + path);
+        Archive.checkFileSize(before.size());
+        var digest = Archive.sha256();
+        long size = 0;
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[65536];
+            for (int count; (count = input.read(buffer)) != -1;) {
+                size += count;
+                if (size > before.size()) throw new IOException("Artifact changed while hashing: " + path);
+                digest.update(buffer, 0, count);
+            }
+        }
+        var after = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!after.isRegularFile() || size != before.size() || size != after.size()
+            || !before.lastModifiedTime().equals(after.lastModifiedTime())
+            || !Objects.equals(before.fileKey(), after.fileKey()))
+            throw new IOException("Artifact changed while hashing: " + path);
+        return new Result(size, HEX.formatHex(digest.digest()));
+    }
+
+    private static byte[] payload(Result artifact) {
+        // Versioned domain, big-endian length, and raw SHA-256. Sidecar formatting is immaterial.
+        return ByteBuffer.allocate(DOMAIN.length + Long.BYTES + 32)
+            .put(DOMAIN).putLong(artifact.bytes()).put(HEX.parseHex(artifact.sha256())).array();
+    }
+
+    private static Document readDocument(Path path) throws IOException {
+        var fields = new HashMap<String, String>();
+        String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readSmall(path, SIDECAR_LIMIT))).toString();
+        try (var reader = new JsonReader(new StringReader(json))) {
+            reader.setStrictness(Strictness.STRICT);
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String field = reader.nextName();
+                JsonToken type = switch (field) {
+                    case "formatVersion", "bytes" -> JsonToken.NUMBER;
+                    case "sha256", "signature" -> JsonToken.STRING;
+                    default -> throw new IOException("Unknown attestation field");
+                };
+                if (reader.peek() != type || fields.putIfAbsent(field, reader.nextString()) != null)
+                    throw new IOException("Invalid or duplicate attestation field: " + field);
+            }
+            reader.endObject();
+            if (reader.peek() != JsonToken.END_DOCUMENT || fields.size() != 4)
+                throw new IOException("Attestation must contain exactly four fields and no trailing data");
+        } catch (IllegalStateException failure) {
+            throw new IOException("Invalid attestation JSON", failure);
+        }
+        if (!Integer.toString(FORMAT_VERSION).equals(fields.get("formatVersion")))
+            throw new IOException("Unsupported attestation format version");
+        String size = fields.get("bytes");
+        String hash = fields.get("sha256");
+        String signature = fields.get("signature");
+        if (!size.matches("0|[1-9][0-9]{0,18}") || !hash.matches("[0-9a-f]{64}"))
+            throw new IOException("Invalid attestation length or SHA-256");
+        try {
+            long bytes = Long.parseLong(size);
+            Archive.checkFileSize(bytes);
+            if (decodeBase64(signature).length != 64) throw new IOException("Invalid Ed25519 signature length");
+            return new Document(FORMAT_VERSION, bytes, hash, signature);
+        } catch (IllegalArgumentException failure) {
+            throw new IOException("Invalid attestation length or signature encoding", failure);
+        }
+    }
+
+    private static byte[] readPem(Path path, String label) throws IOException {
+        String pem = new String(readSmall(path, PEM_LIMIT), StandardCharsets.US_ASCII).strip();
+        var envelope = Pattern.compile("-----BEGIN " + label + "-----\\r?\\n"
+            + "([A-Za-z0-9+/=\\r\\n]+)\\r?\\n-----END " + label + "-----").matcher(pem);
+        if (!envelope.matches()) throw new IOException("Expected an unencrypted Ed25519 " + label + " PEM file");
+        try {
+            return decodeBase64(envelope.group(1).replace("\r", "").replace("\n", ""));
+        } catch (IllegalArgumentException failure) {
+            throw new IOException("Invalid Base64 in " + label + " PEM file", failure);
+        }
+    }
+
+    private static byte[] decodeBase64(String text) {
+        byte[] bytes = Base64.getDecoder().decode(text);
+        if (!Base64.getEncoder().encodeToString(bytes).equals(text))
+            throw new IllegalArgumentException("Noncanonical Base64");
+        return bytes;
+    }
+
+    private static byte[] readSmall(Path path, int limit) throws IOException {
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("File exceeds attestation input limit: " + path);
+            return bytes;
+        }
+    }
+
+    private static Path regularFile(Path path, String name) throws IOException {
+        Path absolute = path.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException(name + " must be a regular, non-symlink file: " + absolute);
+        return absolute;
+    }
+
+    private static void checkDistinct(Path first, Path second) throws IOException {
+        if (first.equals(second) || Files.isSameFile(first, second))
+            throw new IOException("Artifact, attestation, and key must be distinct files");
+    }
+
+    private static void checkOutput(Path output, Path jar, Path key) throws IOException {
+        if (output.getParent() == null || output.equals(jar) || output.equals(key))
+            throw new IOException("Attestation output must be separate from the artifact and key");
+        if (!Files.notExists(output, LinkOption.NOFOLLOW_LINKS)) {
+            regularFile(output, "Attestation output");
+            checkDistinct(output, jar);
+            checkDistinct(output, key);
+        }
+    }
+}

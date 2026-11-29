@@ -36,6 +36,16 @@ The JSON report counts class file versions, nested JARs and versioned classes, a
 signature files and manifest entry point types. Inspection reads the archive without loading its classes or
 writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
 
+### Sign a release attestation
+
+Run `native-obfuscator attest --input release.jar --output release.attestation.json --private-key private.pem`
+after all JAR changes, including any JAR signing. The detached sidecar binds the exact file length and SHA-256
+digest to an Ed25519 signature. Use an unencrypted PKCS#8 private key in PEM format and keep it outside the release.
+
+Recipients can run `native-obfuscator verify-attestation --input release.jar --attestation release.attestation.json --public-key public.pem`
+with a separately trusted X.509 Ed25519 public key in PEM format. A successful check authenticates the exact
+artifact bytes against that key. Structural verification and loader checks are separate release checks.
+
 Run `analyze` first to see which methods can be converted. Use the names and descriptors from the final input JAR, especially if a build step renamed or remapped the classes.
 
 ```sh
