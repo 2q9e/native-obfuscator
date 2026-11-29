@@ -34,6 +34,8 @@ final class FabricExclusions {
         readManifest(jar, classes, classMapping);
         if (jar.containsKey("META-INF/accesstransformer.cfg"))
             readTransformer(jar, classes, "META-INF/accesstransformer.cfg", classMapping);
+        if (jar.containsKey("mcmod.info") || jar.containsKey("META-INF/mods.toml")
+            || jar.containsKey("META-INF/neoforge.mods.toml")) ForgeEntryPoints.collect(jar, classes);
         return classes;
     }
 

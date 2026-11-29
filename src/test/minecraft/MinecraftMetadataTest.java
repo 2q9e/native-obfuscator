@@ -4,11 +4,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 public final class MinecraftMetadataTest {
     public static void main(String[] args) throws IOException {
         quiltMetadata();
         forgeManifest();
+        forgeAnnotations();
     }
 
     private static void quiltMetadata() throws IOException {
@@ -67,6 +70,41 @@ public final class MinecraftMetadataTest {
         var kept = FabricExclusions.forClassMapping(jar);
         require(kept, "example/Argument", "Forge access transformer descriptor");
         require(kept, "example/Result", "Forge access transformer descriptor");
+    }
+
+    private static void forgeAnnotations() throws IOException {
+        var jar = new LinkedHashMap<String, byte[]>();
+        put(jar, "mcmod.info", "[]");
+        for (var example : Map.of(
+            "example/Legacy", "Lcpw/mods/fml/common/Mod;",
+            "example/Modern", "Lnet/minecraftforge/fml/common/Mod;",
+            "example/Neo", "Lnet/neoforged/fml/common/Mod;",
+            "example/Subscriber", "Lnet/neoforged/fml/common/EventBusSubscriber;"
+        ).entrySet()) {
+            var writer = new ClassWriter(0);
+            writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, example.getKey(), null, "java/lang/Object", null);
+            writer.visitAnnotation(example.getValue(), true).visitEnd();
+            writer.visitEnd();
+            jar.put(example.getKey() + ".class", writer.toByteArray());
+        }
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/Proxies", null, "java/lang/Object", null);
+        var field = writer.visitField(Opcodes.ACC_STATIC, "proxy", "Ljava/lang/Object;", null, null);
+        var sided = field.visitAnnotation("Lnet/minecraftforge/fml/common/SidedProxy;", true);
+        sided.visit("clientSide", "example.ClientProxy");
+        sided.visit("serverSide", "example.ServerProxy");
+        sided.visitEnd();
+        field.visitEnd();
+        writer.visitEnd();
+        jar.put("example/Proxies.class", writer.toByteArray());
+        var excluded = FabricExclusions.from(jar);
+        require(excluded, "example/Legacy", "Forge annotated entrypoint");
+        require(excluded, "example/Modern", "Forge annotated entrypoint");
+        require(excluded, "example/Neo", "Forge annotated entrypoint");
+        require(excluded, "example/Subscriber", "Forge annotated entrypoint");
+        require(excluded, "example/Proxies", "Forge sided proxy field owner");
+        require(excluded, "example/ClientProxy", "Forge sided proxy");
+        require(excluded, "example/ServerProxy", "Forge sided proxy");
     }
 
     private static void put(Map<String, byte[]> jar, String path, String text) {
