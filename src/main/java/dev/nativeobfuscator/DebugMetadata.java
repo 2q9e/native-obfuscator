@@ -14,7 +14,7 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
 final class DebugMetadata {
-    static final String GRADLE_CACHE = "previous-compilation-data.bin";
+    private static final String GRADLE_CACHE = "previous-compilation-data.bin";
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final String KOTLIN_SOURCE_MAP = "Lkotlin/jvm/internal/SourceDebugExtension;";
 
@@ -25,13 +25,17 @@ final class DebugMetadata {
         var result = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
             String name = file.getKey();
-            String leaf = name.substring(name.lastIndexOf('/') + 1);
-            if (leaf.toLowerCase(Locale.ROOT).equals(GRADLE_CACHE)) continue;
+            if (isGradleCache(name)) continue;
             byte[] bytes = file.getValue();
             if (name.endsWith(".class")) bytes = stripClass(name, bytes, fabric);
             result.put(name, bytes);
         }
         return result;
+    }
+
+    static boolean isGradleCache(String name) {
+        String leaf = name.substring(name.lastIndexOf('/') + 1);
+        return leaf.toLowerCase(Locale.ROOT).equals(GRADLE_CACHE);
     }
 
     static byte[] stripClass(String name, byte[] bytes, Map<String, String> fabric) throws IOException {

@@ -216,8 +216,8 @@ final class Workflow {
         }
         for (var entry : originalEntries.entrySet()) {
             byte[] updated = stagedEntries.get(entry.getKey());
-            if (entry.getKey().equals(DebugMetadata.GRADLE_CACHE)) {
-                if (updated != null) errors.add("Unexpected Gradle compiler cache in staged JAR");
+            if (DebugMetadata.isGradleCache(entry.getKey())) {
+                if (updated != null) errors.add("Unexpected Gradle compiler cache: " + entry.getKey());
             } else if (updated == null) {
                 errors.add("Missing original JAR entry " + entry.getKey());
             } else if (!expectedByClass.containsKey(entry.getKey())) {
