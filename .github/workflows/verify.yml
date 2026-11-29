@@ -161,6 +161,13 @@ jobs:
         env:
           JAVA_RELEASE: ${{ matrix.java }}
       - run: bash src/test/class-paths/verify.sh "$PWD/build/install/native-obfuscator/bin/native-obfuscator"
+      - name: Verify Minecraft loader metadata keeps
+        run: |
+          mkdir -p build/minecraft-metadata-tests
+          libs="$PWD/build/install/native-obfuscator/lib/*"
+          javac --release 21 -Xlint:all -Werror -cp "$libs" -d build/minecraft-metadata-tests \
+            src/test/minecraft/MinecraftMetadataTest.java
+          java -Xverify:all -cp "$PWD/build/minecraft-metadata-tests:$libs" dev.nativeobfuscator.MinecraftMetadataTest
       - run: bash src/test/modern/verify.sh "$PWD/build/install/native-obfuscator/bin/native-obfuscator"
         env:
           JAVA_RELEASE: ${{ matrix.java }}
