@@ -199,6 +199,7 @@ public final class Main {
             : Map.<String, String>of();
         if (!transforms.enabled() && aliases.isEmpty())
             throw new IllegalArgumentException("Select a JVM transformation seed or supply --class-map");
+        if (!verify) warnJvmCompatibility();
         var result = verify ? JvmArchive.verify(input, output, aliases, transforms)
             : JvmArchive.protect(input, output, aliases, transforms);
         String status = verify ? result.verified() ? "verified" : "verification-failed" : "protected";
@@ -369,10 +370,17 @@ public final class Main {
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)
             throws IOException, InterruptedException {
+        if (!config.analyze() && !config.emitC() && (config.jvmTransforms().enabled() || !config.classPaths().isEmpty()))
+            warnJvmCompatibility();
         return Protector.run(config, decision -> {
             collect.accept(decision);
             System.out.println(gson.toJson(decision));
         }, analysis -> System.out.println(gson.toJson(analysis)));
+    }
+
+    private static void warnJvmCompatibility() {
+        System.err.println("Warning: JVM protection can affect reflection and custom loader hooks. "
+            + "Keep dynamically accessed classes and test the protected JAR on its target loader before release.");
     }
 
     private static Coverage analyzeCoverage(String[] arguments, Gson gson)

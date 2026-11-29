@@ -133,6 +133,10 @@ all three passes together. It changes the layout and encoding of eligible byteco
 loader metadata and known loader classes. The report gives each pass's application count. Use the
 same profile seed when you verify or promote the output.
 
+Commands that write JARs with these passes or a class map print a compatibility warning
+to stderr. Protect classes that use dynamic names with keep rules and run the protected
+artifact under the intended loader before release.
+
 Use `--jvm-keep keep.txt` (JSON `jvmKeep`) for classes referenced by reflection, runtime plugins,
 or custom loader metadata. Put one slash-separated internal class name per line, using its final
 name after any class map. Lines beginning with `#` are comments. This list applies to the optional
