@@ -102,6 +102,7 @@ public final class Main {
                 --jvm-keep PATH          Keep listed JVM class names outside the optional JVM passes.
                 --jvm-private-method-seed UINT64  Rename eligible private JVM methods.
                 --jvm-private-field-seed UINT64   Rename eligible private static JVM fields.
+                --jvm-branch-seed UINT64  Invert equivalent conditional branches with primitive literal arms.
                 --watermark ID           Embed an application or build ID in the output JAR.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
@@ -225,7 +226,7 @@ public final class Main {
         String destination = verify ? "--staged" : "--output";
         var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
             "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep",
-            "--jvm-private-method-seed", "--jvm-private-field-seed", "--watermark"));
+            "--jvm-private-method-seed", "--jvm-private-field-seed", "--jvm-branch-seed", "--watermark"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
         var transforms = jvmTransforms(options);
@@ -465,7 +466,7 @@ public final class Main {
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
             "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed",
             "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed",
-            "--jvm-private-field-seed", "--watermark");
+            "--jvm-private-field-seed", "--jvm-branch-seed", "--watermark");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -592,7 +593,7 @@ public final class Main {
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
                      "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
                      "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed",
-                     "--watermark" -> {
+                     "--jvm-branch-seed", "--watermark" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -697,14 +698,16 @@ public final class Main {
         Long strings = unsignedOption(options, "--jvm-string-seed");
         Long privateMethods = unsignedOption(options, "--jvm-private-method-seed");
         Long privateFields = unsignedOption(options, "--jvm-private-field-seed");
+        Long branches = unsignedOption(options, "--jvm-branch-seed");
         Long noiseSeed = unsignedOption(options, "--jvm-noise-seed");
         if (noiseSeed != null && (layout != null || integers != null || strings != null))
             throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
         var keep = options.containsKey("--jvm-keep") ? JvmTransforms.readKeep(path(options, "--jvm-keep"))
             : Set.<String>of();
         String watermark = options.get("--watermark");
-        return noiseSeed == null ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, keep, watermark)
-            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, keep, watermark);
+        return noiseSeed == null
+            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, keep, watermark)
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, keep, watermark);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {
@@ -822,6 +825,7 @@ public final class Main {
                     case "jvmKeep" -> "jvm-keep";
                     case "jvmPrivateMethodSeed" -> "jvm-private-method-seed";
                     case "jvmPrivateFieldSeed" -> "jvm-private-field-seed";
+                    case "jvmBranchSeed" -> "jvm-branch-seed";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";

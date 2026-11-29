@@ -172,6 +172,11 @@ Set `--jvm-private-field-seed 42` (JSON `jvmPrivateFieldSeed`) to rename eligibl
 fields and update their JVM references. The same class checks apply. Instance fields, known
 serialization fields, and fields with annotations or recognizable name references keep their names.
 
+Set `--jvm-branch-seed 42` (JSON `jvmBranchSeed`) to invert eligible conditional branches and
+exchange the primitive literal arms. This covers simple ternaries and matching direct returns.
+The pass keeps the existing branch targets and stack effects. It runs before integer masking
+and can be used with the high-noise profile.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric

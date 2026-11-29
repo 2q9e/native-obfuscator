@@ -327,6 +327,7 @@ final class Protector {
             reportJvmPass(report, "jvm-strings", jvmReport.stringClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-private-methods", jvmReport.privateMethodClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-private-fields", jvmReport.privateFieldClasses(), jvmReport.candidateClasses());
+            reportJvmPass(report, "jvm-branches", jvmReport.branchClasses(), jvmReport.candidateClasses());
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
