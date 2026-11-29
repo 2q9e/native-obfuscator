@@ -49,6 +49,7 @@ final class Archive {
     }
 
     private static Map<String, byte[]> read(Path path, EntryCheck additionalCheck, boolean rejectSigned) throws IOException {
+        checkFileSize(Files.size(path));
         var files = new LinkedHashMap<String, byte[]>();
         long total = 0;
         try (var zip = new ZipFile(path.toFile())) {
@@ -124,7 +125,7 @@ final class Archive {
     }
 
     static void checkFileSize(long size) throws IOException {
-        if (size > FILE_SIZE_LIMIT) throw new IOException("Written JAR exceeds on-disk size limit");
+        if (size > FILE_SIZE_LIMIT) throw new IOException("JAR exceeds on-disk size limit");
     }
 
     record WrittenJar(long bytes, String sha256) {}
