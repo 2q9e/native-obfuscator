@@ -120,8 +120,8 @@ final class Workflow {
                                      Map<String, String> classPaths)
             throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
-        Path original = regularFile(originalJar, "Original JAR");
-        Path staged = regularFile(stagedJar, "Staged JAR");
+        Path original = verificationFile(originalJar, "Original JAR");
+        Path staged = verificationFile(stagedJar, "Staged JAR");
         if (original.equals(staged))
             throw new IOException("Original and staged JAR must be different files");
 
@@ -811,6 +811,16 @@ final class Workflow {
         Path absolute = path.toAbsolutePath().normalize();
         if (Files.isSymbolicLink(absolute) || !Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS))
             throw new IOException(label + " must be a regular, non-symlink file: " + absolute);
+        return absolute;
+    }
+
+    private static Path verificationFile(Path path, String label) throws IOException {
+        Path absolute = regularFile(path, label);
+        try {
+            Archive.checkFileSize(Files.size(absolute));
+        } catch (IOException failure) {
+            throw new IOException(label + " cannot be verified: " + failure.getMessage(), failure);
+        }
         return absolute;
     }
 
