@@ -35,6 +35,8 @@ Use `native-obfuscator inspect-jar --input input.jar` to inspect archive layout 
 The JSON report counts class file versions, nested JARs and versioned classes, and signals mod descriptors,
 signature files and manifest entry point types. Inspection reads the archive without loading its classes or
 writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
+The `minecraftNativeKeeps` and `minecraftClassKeeps` maps show which class names the mod metadata
+reserves and why. The class map can include external targets named by the mod.
 
 Run `analyze` first to see which methods can be converted. Use the names and descriptors from the final input JAR, especially if a build step renamed or remapped the classes.
 

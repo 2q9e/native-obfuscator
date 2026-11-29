@@ -19,7 +19,8 @@ final class JarInspection {
     record Report(int entries, long expandedBytes, Map<Integer, Integer> classFileVersions,
                   int versionedClasses, int nestedJars, boolean bootLayout, boolean warLayout,
                   boolean multiRelease, boolean moduleDescriptor, boolean signatureEntries,
-                  List<String> manifestEntryPoints, List<String> modDescriptors) {}
+                  List<String> manifestEntryPoints, List<String> modDescriptors,
+                  Map<String, String> minecraftNativeKeeps, Map<String, String> minecraftClassKeeps) {}
 
     private JarInspection() {}
 
@@ -52,9 +53,11 @@ final class JarInspection {
             : new Manifest(new ByteArrayInputStream(manifest)).getMainAttributes();
         var entryPoints = List.of("Main-Class", "Start-Class", "Premain-Class", "Agent-Class",
             "Launcher-Agent-Class", "Bundle-Activator").stream().filter(name -> attributes.getValue(name) != null).toList();
+        var nativeKeeps = new TreeMap<>(FabricExclusions.from(files));
+        var classKeeps = new TreeMap<>(FabricExclusions.forClassMapping(files));
         return new Report(files.size(), expandedBytes, classVersions, versioned, nested, boot, war,
             "true".equalsIgnoreCase(attributes.getValue(Attributes.Name.MULTI_RELEASE)), modular, signed,
-            entryPoints, MOD_DESCRIPTORS.stream().filter(files::containsKey).toList());
+            entryPoints, MOD_DESCRIPTORS.stream().filter(files::containsKey).toList(), nativeKeeps, classKeeps);
     }
 
     private static int classVersion(String name, byte[] data) throws IOException {
