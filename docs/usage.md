@@ -120,11 +120,25 @@ annotation values, bootstrap arguments, constructors and class initializers stay
 The mask is reversible and adds allocation and decoding work on each use. Keep secrets out of
 the release and use the same seed for verification.
 
-## Minecraft Fabric
+## Minecraft mods
 
-Run Native Obfuscator on the JAR after Fabric Loom's `remapJar` task. If you also use a Java bytecode obfuscator, pass its remapped output to Native Obfuscator and select methods by their final names. Start with internal numeric methods. Fabric entrypoints and classes declared in Mixin, language-adapter, and access-widener metadata are excluded from conversion.
+Give Native Obfuscator the packaged mod in its production mappings. For Fabric
+Loom this is the `remapJar` output. Select methods by their final names and use
+`analyze` to see which classes the loader metadata keeps in Java.
+
+The tool reads Fabric and Quilt entrypoints, language adapters, declared Mixin
+configs, and access wideners. For Forge and NeoForge it checks annotated mod
+classes, manifest core plugins and tweakers, access transformers, and Mixin
+configs declared in the manifest or mod TOML. In-archive `@Mixin` targets keep
+their Java bodies and local variable tables. Class maps also preserve types named
+in selectors, refmaps, and access descriptors. Keep code referenced by dynamic
+loader plugins, coremod scripts, or custom metadata with explicit exclusions.
 
 The [Fabric 1.21.11 example](../examples/fabric/README.md) includes a `protectFabricJar` Gradle task and a bootstrap test that exercises the generated JNI code, a Mixin accessor, and an access widener. Place the protected JAR in your Fabric instance's `mods` directory.
+
+The Quilt, Forge, and NeoForge checks cover metadata and exclusion decisions.
+Test the protected JAR with your mod's actual loader and dependencies before
+releasing it.
 
 ## Rename internal class paths
 
