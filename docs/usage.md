@@ -198,10 +198,12 @@ loader plugins, coremod scripts, or custom metadata with explicit exclusions.
 
 The [Fabric 1.21.11 example](../examples/fabric/README.md) includes a `protectFabricJar` Gradle task and a bootstrap test that exercises the generated JNI code, a Mixin accessor, and an access widener. Place the protected JAR in your Fabric instance's `mods` directory.
 
-Production bootstrap checks exercised Minecraft 1.21.11 with Fabric Loader 0.18.4
-and Quilt Loader 0.30.2, including JNI calls, a Mixin accessor, and an access widener.
-Forge and NeoForge checks cover metadata and exclusion decisions. Run your mod
-on its actual loader with its dependencies before releasing it.
+Production bootstrap checks exercised Minecraft 1.21.11 with Fabric Loader 0.18.4,
+Quilt Loader 0.30.2, Forge 61.2.5, and NeoForge 21.11.48 on Java 21.
+Fabric and Quilt exercised JNI, a Mixin accessor, and an access widener.
+Forge and NeoForge discovered and initialized the protected mod and matched its
+original JNI and retained JVM fixture results. These checks stop before world
+startup. Run your mod on its actual loader with its dependencies before releasing it.
 
 ## Rename internal class paths
 
