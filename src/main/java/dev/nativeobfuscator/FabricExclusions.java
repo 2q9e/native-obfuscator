@@ -3,11 +3,13 @@ package dev.nativeobfuscator;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.Manifest;
 import java.util.regex.Pattern;
 
 final class FabricExclusions {
@@ -29,7 +31,52 @@ final class FabricExclusions {
             readMod(jar, classes, "fabric.mod.json", "Fabric", classMapping);
         if (jar.containsKey("quilt.mod.json"))
             readMod(jar, classes, "quilt.mod.json", "Quilt", classMapping);
+        readManifest(jar, classes, classMapping);
+        if (jar.containsKey("META-INF/accesstransformer.cfg"))
+            readTransformer(jar, classes, "META-INF/accesstransformer.cfg", classMapping);
         return classes;
+    }
+
+    private static void readManifest(Map<String, byte[]> jar, Map<String, String> classes, boolean classMapping)
+            throws IOException {
+        byte[] data = jar.get("META-INF/MANIFEST.MF");
+        if (data == null) return;
+        var attributes = new Manifest(new ByteArrayInputStream(data)).getMainAttributes();
+        for (String key : List.of("FMLCorePlugin", "TweakClass")) {
+            String owner = attributes.getValue(key);
+            if (owner != null && !owner.isBlank())
+                classes.putIfAbsent(owner.strip().replace('.', '/'), "Forge manifest " + key);
+        }
+        String configs = attributes.getValue("MixinConfigs");
+        if (configs != null && !configs.isBlank())
+            for (String path : configs.strip().split("[,\\s]+")) readMixin(jar, classes, path);
+        String access = attributes.getValue("FMLAT");
+        if (access != null && !access.isBlank()) {
+            for (String name : access.strip().split("[,\\s]+")) {
+                String metaInf = "META-INF/" + name;
+                String path = jar.containsKey(metaInf) || !jar.containsKey(name) ? metaInf : name;
+                readTransformer(jar, classes, path, classMapping);
+            }
+        }
+    }
+
+    private static void readTransformer(Map<String, byte[]> jar, Map<String, String> classes, String path,
+                                        boolean classMapping) throws IOException {
+        byte[] data = jar.get(path);
+        if (data == null) throw new IOException("Missing Forge access transformer " + path);
+        if (data.length > 1024 * 1024) throw new IOException("Oversized Forge access transformer " + path);
+        for (String line : new String(data, StandardCharsets.UTF_8).split("\\R")) {
+            String[] words = line.split("#", 2)[0].strip().split("\\s+");
+            if (words.length < 2) continue;
+            classes.putIfAbsent(words[1].replace('.', '/'), "Forge access transformer target");
+            if (classMapping && words.length >= 3) {
+                int descriptorStart = words[2].indexOf('(');
+                if (descriptorStart >= 0)
+                    keepDescriptorClasses(classes, words[2].substring(descriptorStart), "Forge access transformer descriptor");
+                else if (words.length >= 4 && words[3].startsWith("("))
+                    keepDescriptorClasses(classes, words[3], "Forge access transformer descriptor");
+            }
+        }
     }
 
     private static void readMod(Map<String, byte[]> jar, Map<String, String> classes, String path, String loader,

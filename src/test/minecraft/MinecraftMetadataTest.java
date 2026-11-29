@@ -8,6 +8,7 @@ import java.util.Map;
 public final class MinecraftMetadataTest {
     public static void main(String[] args) throws IOException {
         quiltMetadata();
+        forgeManifest();
     }
 
     private static void quiltMetadata() throws IOException {
@@ -37,6 +38,35 @@ public final class MinecraftMetadataTest {
         if (excluded.containsKey("example/mod/Argument"))
             throw new AssertionError("Widener descriptor unnecessarily excludes conversion");
         require(FabricExclusions.forClassMapping(jar), "example/mod/Argument", "Quilt access widener descriptor");
+    }
+
+    private static void forgeManifest() throws IOException {
+        var jar = new LinkedHashMap<String, byte[]>();
+        put(jar, "META-INF/MANIFEST.MF", """
+            Manifest-Version: 1.0
+            FMLCorePlugin: example.CoreMod
+            TweakClass: example.Tweaker
+            MixinConfigs: alpha.json, beta.json
+            FMLAT: example_at.cfg
+
+            """);
+        put(jar, "alpha.json", "{\"package\":\"example\",\"mixins\":[\"Alpha\"]}");
+        put(jar, "beta.json", "{\"package\":\"example\",\"server\":[\"Beta\"]}");
+        put(jar, "META-INF/example_at.cfg", """
+            # comment
+            public-f example.Owner run(Lexample/Argument;)Lexample/Result; # member
+            """);
+        put(jar, "META-INF/accesstransformer.cfg", "public example.Conventional *\n");
+        var excluded = FabricExclusions.from(jar);
+        require(excluded, "example/CoreMod", "Forge manifest FMLCorePlugin");
+        require(excluded, "example/Tweaker", "Forge manifest TweakClass");
+        require(excluded, "example/Alpha", "Mixin class");
+        require(excluded, "example/Beta", "Mixin class");
+        require(excluded, "example/Owner", "Forge access transformer target");
+        require(excluded, "example/Conventional", "Forge access transformer target");
+        var kept = FabricExclusions.forClassMapping(jar);
+        require(kept, "example/Argument", "Forge access transformer descriptor");
+        require(kept, "example/Result", "Forge access transformer descriptor");
     }
 
     private static void put(Map<String, byte[]> jar, String path, String text) {
