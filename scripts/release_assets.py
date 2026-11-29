@@ -25,6 +25,7 @@ LICENSES = {
     "com.google.code.gson": "Apache-2.0",
     "com.google.errorprone": "Apache-2.0",
     "org.ow2.asm": "BSD-3-Clause",
+    "org.tomlj": "Apache-2.0 AND BSD-3-Clause",
 }
 GRADLE_XML = {"gradle": "https://schema.gradle.org/dependency-verification"}
 ROOT_JAR = "native-obfuscator.jar"

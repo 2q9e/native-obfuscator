@@ -12,6 +12,7 @@ public final class MinecraftMetadataTest {
         quiltMetadata();
         forgeManifest();
         forgeAnnotations();
+        modernForgeToml();
     }
 
     private static void quiltMetadata() throws IOException {
@@ -105,6 +106,33 @@ public final class MinecraftMetadataTest {
         require(excluded, "example/Proxies", "Forge sided proxy field owner");
         require(excluded, "example/ClientProxy", "Forge sided proxy");
         require(excluded, "example/ServerProxy", "Forge sided proxy");
+    }
+
+    private static void modernForgeToml() throws IOException {
+        for (String path : new String[]{"META-INF/mods.toml", "META-INF/neoforge.mods.toml"}) {
+            var jar = new LinkedHashMap<String, byte[]>();
+            put(jar, path, """
+                [[mods]]
+                modId = 'test'
+                description = '''
+                [[mixins]]
+                config = 'pretend.json'
+                '''
+
+                [[mixins]]
+                config = "modern.mixins.json" # loader config
+                requiredMods = ["loader-test"]
+
+                [[accessTransformers]]
+                file = 'custom.cfg'
+                """);
+            put(jar, "modern.mixins.json", "{\"package\":\"example\",\"mixins\":[\"Modern\"]}");
+            put(jar, "custom.cfg", "public example.Target execute(Lexample/Argument;)V\n");
+            var excluded = FabricExclusions.from(jar);
+            require(excluded, "example/Modern", "Mixin class");
+            require(excluded, "example/Target", "Forge access transformer target");
+            require(FabricExclusions.forClassMapping(jar), "example/Argument", "Forge access transformer descriptor");
+        }
     }
 
     private static void put(Map<String, byte[]> jar, String path, String text) {

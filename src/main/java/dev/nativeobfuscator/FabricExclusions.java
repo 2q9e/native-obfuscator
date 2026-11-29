@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.Manifest;
 import java.util.regex.Pattern;
+import org.tomlj.Toml;
+import org.tomlj.TomlInvalidTypeException;
 
 final class FabricExclusions {
     private static final Pattern DESCRIPTOR_CLASS = Pattern.compile("L([^;]+);");
@@ -34,9 +36,39 @@ final class FabricExclusions {
         readManifest(jar, classes, classMapping);
         if (jar.containsKey("META-INF/accesstransformer.cfg"))
             readTransformer(jar, classes, "META-INF/accesstransformer.cfg", classMapping);
+        for (String path : List.of("META-INF/mods.toml", "META-INF/neoforge.mods.toml"))
+            if (jar.containsKey(path)) readTomlMetadata(jar, classes, path, classMapping);
         if (jar.containsKey("mcmod.info") || jar.containsKey("META-INF/mods.toml")
             || jar.containsKey("META-INF/neoforge.mods.toml")) ForgeEntryPoints.collect(jar, classes);
         return classes;
+    }
+
+    private static void readTomlMetadata(Map<String, byte[]> jar, Map<String, String> classes, String path,
+                                         boolean classMapping) throws IOException {
+        byte[] data = jar.get(path);
+        if (data.length > 1024 * 1024) throw new IOException("Oversized Minecraft metadata " + path);
+        var mod = Toml.parse(new String(data, StandardCharsets.UTF_8));
+        if (mod.hasErrors()) throw new IOException("Invalid Minecraft metadata " + path + ": " + mod.errors().getFirst());
+        try {
+            var mixins = mod.getArray("mixins");
+            if (mixins != null) {
+                for (int i = 0; i < mixins.size(); i++) {
+                    String config = mixins.getTable(i).getString("config");
+                    if (config == null || config.isBlank()) throw new IOException("Missing mixin config in " + path);
+                    readMixin(jar, classes, config);
+                }
+            }
+            var transformers = mod.getArray("accessTransformers");
+            if (transformers != null) {
+                for (int i = 0; i < transformers.size(); i++) {
+                    String file = transformers.getTable(i).getString("file");
+                    if (file == null || file.isBlank()) throw new IOException("Missing access transformer file in " + path);
+                    readTransformer(jar, classes, file, classMapping);
+                }
+            }
+        } catch (TomlInvalidTypeException failure) {
+            throw new IOException("Invalid Minecraft metadata " + path + ": " + failure.getMessage(), failure);
+        }
     }
 
     private static void readManifest(Map<String, byte[]> jar, Map<String, String> classes, boolean classMapping)

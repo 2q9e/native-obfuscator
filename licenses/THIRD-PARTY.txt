@@ -3,3 +3,9 @@ BSD 3-Clause license in ASM.txt
 
 Gson 2.13.2 and Error Prone Annotations 2.41.0
 Apache License 2.0 in Apache-2.0.txt
+
+Tomlj 2.2.0
+Apache License 2.0 in Apache-2.0.txt
+
+ANTLR 4 Runtime 4.13.2 (bundled in Tomlj)
+BSD 3-Clause license in ANTLR.txt
