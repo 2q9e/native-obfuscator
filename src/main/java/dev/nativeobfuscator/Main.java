@@ -90,6 +90,7 @@ public final class Main {
                 --emit-c              Write generated C to --output for inspection.
                 --class-map PATH      Remap internal class paths before method selection.
                 --jvm-layout-seed UINT64  Shuffle eligible private members and add a JVM layout attribute.
+                --jvm-integer-seed UINT64 Mask eligible JVM integer and long literals.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
                 --llvm-plugin PATH    Trusted local LLVM pass plugin.
@@ -361,7 +362,7 @@ public final class Main {
             "--min-instructions", "--padding", "--padding-count", "--padding-seed", "--markers",
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
-            "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed");
+            "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -486,7 +487,7 @@ public final class Main {
                      "--padding-count", "--padding-seed", "--markers", "--marker-seed", "--analysis-resistance",
                      "--analysis-seed", "--analysis-resource-budget", "--analysis-entry-budget",
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
-                     "--analysis-llvm-sites", "--jvm-layout-seed" -> {
+                     "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -573,15 +574,16 @@ public final class Main {
         long paddingSeed;
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
-        Long layoutSeed = unsignedOption(options, "--jvm-layout-seed");
-        if (emitC && layoutSeed != null) throw new IllegalArgumentException("--jvm-layout-seed requires JAR output");
+        var jvmTransforms = new JvmTransforms(unsignedOption(options, "--jvm-layout-seed"),
+            unsignedOption(options, "--jvm-integer-seed"));
+        if (emitC && jvmTransforms.enabled()) throw new IllegalArgumentException("JVM transformations require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             options.get("--zig"), skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
             plugin, plugin == null ? null : passes, growth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
-            limits, llvmScope, new JvmTransforms(layoutSeed));
+            limits, llvmScope, jvmTransforms);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {
@@ -693,6 +695,7 @@ public final class Main {
                     case "analysisResistance" -> "analysis-resistance";
                     case "analysisSeed" -> "analysis-seed";
                     case "jvmLayoutSeed" -> "jvm-layout-seed";
+                    case "jvmIntegerSeed" -> "jvm-integer-seed";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";

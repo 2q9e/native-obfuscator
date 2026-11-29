@@ -109,6 +109,11 @@ layout attribute to eligible original classes. The JVM ignores the namespaced at
 generated runtime classes, versioned classes, and known loader entry points and Mixin references stay outside
 the pass. Repeat the seed with `verify` and `apply` so they can reconstruct the expected layout.
 
+Set `--jvm-integer-seed 42` (JSON `jvmIntegerSeed`) to encode integer and long literal loads in
+eligible retained JVM method bodies. Method eligibility excludes initializers, native methods,
+synthetic methods and annotated methods. Switch keys and field constants retain their original values
+and encoding. Use the same seed for verification.
+
 ## Minecraft Fabric
 
 Run Native Obfuscator on the JAR after Fabric Loom's `remapJar` task. If you also use a Java bytecode obfuscator, pass its remapped output to Native Obfuscator and select methods by their final names. Start with internal numeric methods. Fabric entrypoints and classes declared in Mixin, language-adapter, and access-widener metadata are excluded from conversion.
