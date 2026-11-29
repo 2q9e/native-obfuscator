@@ -31,6 +31,11 @@ The protected fixture prints `55cfd63f18498e67`, the same checksum as the origin
 
 ## Protect your own JAR
 
+Use `native-obfuscator inspect-jar --input input.jar` to inspect archive layout before selecting methods.
+The JSON report counts class file versions, nested JARs and versioned classes, and signals mod descriptors,
+signature files and manifest entry point types. Inspection reads the archive without loading its classes or
+writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
+
 Run `analyze` first to see which methods can be converted. Use the names and descriptors from the final input JAR, especially if a build step renamed or remapped the classes.
 
 ```sh

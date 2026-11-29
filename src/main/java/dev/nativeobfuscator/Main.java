@@ -43,6 +43,7 @@ public final class Main {
             System.out.print("""
                 Usage:
                   native-obfuscator --version
+                  native-obfuscator inspect-jar --input IN.jar
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
@@ -95,6 +96,12 @@ public final class Main {
         try {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
             var gson = new Gson();
+            if (arguments[0].equals("inspect-jar")) {
+                if (arguments.length != 3 || !arguments[1].equals("--input"))
+                    throw new IllegalArgumentException("Usage: native-obfuscator inspect-jar --input IN.jar");
+                System.out.println(gson.toJson(JarInspection.inspect(Path.of(arguments[2]))));
+                return 0;
+            }
             if (arguments[0].equals("harden")) return runHarden(arguments, gson);
             if (arguments[0].equals("verify")) return runVerify(arguments, gson);
             if (arguments[0].equals("apply")) return runApply(arguments, gson);
