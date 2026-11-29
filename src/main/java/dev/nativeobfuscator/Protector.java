@@ -275,12 +275,14 @@ final class Protector {
             var packaged = DebugMetadata.strip(files);
             int presentedClasses = 0;
             int integerClasses = 0;
+            int stringClasses = 0;
             for (String entry : jvmCandidates) {
                 byte[] bytes = packaged.get(entry);
                 var applied = config.jvmTransforms.apply(entry, bytes);
                 if (applied.bytes() != bytes) packaged.put(entry, applied.bytes());
                 if (applied.layout()) presentedClasses++;
                 if (applied.integers()) integerClasses++;
+                if (applied.strings()) stringClasses++;
             }
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
@@ -328,6 +330,9 @@ final class Protector {
                     + " of " + jvmCandidates.size() + " candidate classes"));
             if (config.jvmTransforms.integerSeed() != null)
                 report.accept(new Decision(null, "jvm-integers", "Updated " + integerClasses
+                    + " of " + jvmCandidates.size() + " candidate classes"));
+            if (config.jvmTransforms.stringSeed() != null)
+                report.accept(new Decision(null, "jvm-strings", "Updated " + stringClasses
                     + " of " + jvmCandidates.size() + " candidate classes"));
             nativeSizes.forEach(report);
             if (analysisPlan != null)

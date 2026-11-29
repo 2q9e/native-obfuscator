@@ -114,6 +114,12 @@ eligible retained JVM method bodies. Method eligibility excludes initializers, n
 synthetic methods and annotated methods. Switch keys and field constants retain their original values
 and encoding. Use the same seed for verification.
 
+Set `--jvm-string-seed 42` (JSON `jvmStringSeed`) to mask eligible JVM string loads.
+The generated decoder restores an interned string when the instruction runs. Field constants,
+annotation values, bootstrap arguments, constructors and class initializers stay outside the pass.
+The mask is reversible and adds allocation and decoding work on each use. Keep secrets out of
+the release and use the same seed for verification.
+
 ## Minecraft Fabric
 
 Run Native Obfuscator on the JAR after Fabric Loom's `remapJar` task. If you also use a Java bytecode obfuscator, pass its remapped output to Native Obfuscator and select methods by their final names. Start with internal numeric methods. Fabric entrypoints and classes declared in Mixin, language-adapter, and access-widener metadata are excluded from conversion.
