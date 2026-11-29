@@ -94,6 +94,13 @@ exact case sensitive literal per nonempty UTF-8 line and keep the rules file sep
 report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
 The scan covers JVM string constants and recognized UTF-8 resources. Scan nested dependencies separately.
 
+### Embed a release watermark
+
+Pass `--watermark project:build-42` (JSON `watermark`) to a JAR build to add a visible,
+reproducible ID under `META-INF/`. Read it with `native-obfuscator read-watermark --input release.jar`.
+Repeat the ID when verifying or applying the staged output. The mark is a label. Use a
+signed attestation to authenticate the release bytes and keep confidential data out of the ID.
+
 ### Sign a release attestation
 
 Run `native-obfuscator attest --input release.jar --output release.attestation.json --private-key private.pem`

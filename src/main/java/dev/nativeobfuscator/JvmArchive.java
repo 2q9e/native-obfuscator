@@ -52,8 +52,10 @@ final class JvmArchive {
             throws IOException {
         var archive = Archive.readWithLayout(input);
         var entries = ClassPaths.remap(archive.entries(), aliases);
+        byte[] watermark = JarWatermark.plan(entries, transforms.watermark());
         var packaged = DebugMetadata.strip(entries);
         var report = transforms.applyTo(packaged, transforms.candidates(entries));
+        if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
         return new Plan(packaged, archive.storedNestedJars(), report);
     }
 

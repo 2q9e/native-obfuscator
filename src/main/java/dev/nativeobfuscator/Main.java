@@ -44,6 +44,7 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator read-watermark --input RELEASE.jar
                   native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
@@ -99,6 +100,7 @@ public final class Main {
                 --jvm-keep PATH          Keep listed JVM class names outside the optional JVM passes.
                 --jvm-private-method-seed UINT64  Rename eligible private JVM methods.
                 --jvm-private-field-seed UINT64   Rename eligible private static JVM fields.
+                --watermark ID           Embed an application or build ID in the output JAR.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
                 --llvm-plugin PATH    Trusted local LLVM pass plugin.
@@ -110,6 +112,12 @@ public final class Main {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
             if (arguments[0].equals("generate-class-map")) return runClassMapPlan(arguments);
             var gson = new Gson();
+            if (arguments[0].equals("read-watermark")) {
+                var options = fileOptions(arguments, Set.of("--input"));
+                var files = Archive.readLibrary(path(options, "--input"));
+                System.out.println(gson.toJson(Map.of("watermark", JarWatermark.decode(files.get(JarWatermark.ENTRY)))));
+                return 0;
+            }
             if (arguments[0].equals("inspect-jar")) {
                 if (arguments.length != 3 || !arguments[1].equals("--input"))
                     throw new IllegalArgumentException("Usage: native-obfuscator inspect-jar --input IN.jar");
@@ -191,20 +199,21 @@ public final class Main {
         String destination = verify ? "--staged" : "--output";
         var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
             "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep",
-            "--jvm-private-method-seed", "--jvm-private-field-seed"));
+            "--jvm-private-method-seed", "--jvm-private-field-seed", "--watermark"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
         var transforms = jvmTransforms(options);
         var aliases = options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map"))
             : Map.<String, String>of();
-        if (!transforms.enabled() && aliases.isEmpty())
-            throw new IllegalArgumentException("Select a JVM transformation seed or supply --class-map");
-        if (!verify) warnJvmCompatibility();
+        if (!transforms.enabled() && aliases.isEmpty() && transforms.watermark() == null)
+            throw new IllegalArgumentException("Select a JVM transformation, --class-map, or --watermark");
+        if (!verify && (transforms.enabled() || !aliases.isEmpty())) warnJvmCompatibility();
         var result = verify ? JvmArchive.verify(input, output, aliases, transforms)
             : JvmArchive.protect(input, output, aliases, transforms);
         String status = verify ? result.verified() ? "verified" : "verification-failed" : "protected";
         System.out.println(gson.toJson(Map.of("status", status, "transformations", result.transformations(),
-            "classAliases", aliases.size(), "differences", result.differences())));
+            "classAliases", aliases.size(), "watermarkRequested", transforms.watermark() != null,
+            "differences", result.differences())));
         return result.verified() ? 0 : 1;
     }
 
@@ -429,7 +438,8 @@ public final class Main {
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
             "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed",
-            "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed");
+            "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed",
+            "--jvm-private-field-seed", "--watermark");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -555,7 +565,8 @@ public final class Main {
                      "--analysis-seed", "--analysis-resource-budget", "--analysis-entry-budget",
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
                      "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
-                     "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed" -> {
+                     "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed",
+                     "--watermark" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -643,7 +654,8 @@ public final class Main {
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
         var jvmTransforms = jvmTransforms(options);
-        if (emitC && jvmTransforms.enabled()) throw new IllegalArgumentException("JVM transformations require JAR output");
+        if (emitC && (jvmTransforms.enabled() || jvmTransforms.watermark() != null))
+            throw new IllegalArgumentException("JVM transformations and watermarks require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             options.get("--zig"), skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
@@ -664,8 +676,9 @@ public final class Main {
             throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
         var keep = options.containsKey("--jvm-keep") ? JvmTransforms.readKeep(path(options, "--jvm-keep"))
             : Set.<String>of();
-        return noiseSeed == null ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, keep)
-            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, keep);
+        String watermark = options.get("--watermark");
+        return noiseSeed == null ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, keep, watermark)
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, keep, watermark);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {

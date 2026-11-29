@@ -120,6 +120,7 @@ final class Protector {
             throw new IOException("Input already uses the native-obfuscator resource namespace");
         var exclusions = FabricExclusions.from(files);
         var jvmCandidates = config.jvmTransforms.candidates(files);
+        byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
@@ -279,6 +280,7 @@ final class Protector {
             }
             var packaged = DebugMetadata.strip(files);
             var jvmReport = config.jvmTransforms.applyTo(packaged, jvmCandidates);
+            if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);

@@ -10,8 +10,8 @@ import java.util.Map;
 import java.util.Set;
 
 record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long privateMethodSeed,
-                     Long privateFieldSeed, Set<String> keep) {
-    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, null, Set.of());
+                     Long privateFieldSeed, Set<String> keep, String watermark) {
+    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, null, Set.of(), null);
     private static final int KEEP_FILE_LIMIT = 64 * 1024;
 
     JvmTransforms {

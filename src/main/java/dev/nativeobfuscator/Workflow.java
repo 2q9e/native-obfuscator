@@ -144,6 +144,7 @@ final class Workflow {
         Set<String> storedStagedNestedJars;
         Map<String, String> fabric;
         Set<String> jvmCandidates;
+        byte[] watermark;
         ReferenceHierarchy hierarchy;
         try {
             var archive = Archive.readWithLayout(original);
@@ -151,6 +152,7 @@ final class Workflow {
             storedOriginalNestedJars = archive.storedNestedJars();
             fabric = FabricExclusions.from(originalEntries);
             jvmCandidates = jvmTransforms.candidates(originalEntries);
+            watermark = JarWatermark.plan(originalEntries, jvmTransforms.watermark());
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
@@ -169,6 +171,8 @@ final class Workflow {
             errors.add("Original JAR changed during verification");
         if (!sha256(staged).equals(stagedHash))
             errors.add("Staged JAR changed during verification");
+        if (watermark != null && !Arrays.equals(watermark, stagedEntries.get(JarWatermark.ENTRY)))
+            errors.add("Missing or unexpected release watermark");
         var nestedJars = new TreeSet<>(storedOriginalNestedJars);
         nestedJars.addAll(storedStagedNestedJars);
         for (String name : nestedJars) {
@@ -392,6 +396,7 @@ final class Workflow {
             }
             for (String name : stagedEntries.keySet()) {
                 if (originalEntries.containsKey(name) || generatedEntries.containsKey(name)) continue;
+                if (watermark != null && name.equals(JarWatermark.ENTRY)) continue;
                 Matcher runtimeClass = RUNTIME_CLASS.matcher(name);
                 if (runtimeClass.matches() && runtimeClass.group(1).equals(runtimeId)) continue;
                 if (analysis.enabled() && name.equals(manifestClass)) continue;
