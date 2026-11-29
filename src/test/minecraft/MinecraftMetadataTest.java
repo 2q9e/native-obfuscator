@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 public final class MinecraftMetadataTest {
     public static void main(String[] args) throws IOException {
@@ -13,6 +14,7 @@ public final class MinecraftMetadataTest {
         forgeManifest();
         forgeAnnotations();
         modernForgeToml();
+        mixinTargets();
     }
 
     private static void quiltMetadata() throws IOException {
@@ -133,6 +135,43 @@ public final class MinecraftMetadataTest {
             require(excluded, "example/Target", "Forge access transformer target");
             require(FabricExclusions.forClassMapping(jar), "example/Argument", "Forge access transformer descriptor");
         }
+    }
+
+    private static void mixinTargets() throws IOException {
+        var jar = new LinkedHashMap<String, byte[]>();
+        put(jar, "fabric.mod.json", "{}");
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/Mixed", null, "java/lang/Object", null);
+        var mixin = writer.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
+        var classes = mixin.visitArray("value");
+        classes.visit(null, Type.getObjectType("example/TypedTarget"));
+        classes.visitEnd();
+        var strings = mixin.visitArray("targets");
+        strings.visit(null, "example.StringTarget");
+        strings.visitEnd();
+        mixin.visitEnd();
+        var method = writer.visitMethod(Opcodes.ACC_NATIVE, "hook", "()V", null, null);
+        var inject = method.visitAnnotation("Lorg/spongepowered/asm/mixin/injection/Inject;", true);
+        var selectors = inject.visitArray("method");
+        selectors.visit(null, "tick(Lexample/Parameter;)V");
+        selectors.visitEnd();
+        var at = inject.visitAnnotation("at", "Lorg/spongepowered/asm/mixin/injection/At;");
+        at.visit("target", "Lexample/CallOwner;run()Lexample/Answer;");
+        at.visitEnd();
+        inject.visitEnd();
+        method.visitEnd();
+        writer.visitEnd();
+        jar.put("example/Mixed.class", writer.toByteArray());
+        var excluded = FabricExclusions.from(jar);
+        require(excluded, "example/Mixed", "Mixin class");
+        require(excluded, "example/TypedTarget", "Mixin target");
+        require(excluded, "example/StringTarget", "Mixin target");
+        if (excluded.containsKey("example/CallOwner"))
+            throw new AssertionError("A method called by the target need not be excluded");
+        var kept = FabricExclusions.forClassMapping(jar);
+        require(kept, "example/Parameter", "Mixin selector type");
+        require(kept, "example/CallOwner", "Mixin selector type");
+        require(kept, "example/Answer", "Mixin selector type");
     }
 
     private static void put(Map<String, byte[]> jar, String path, String text) {

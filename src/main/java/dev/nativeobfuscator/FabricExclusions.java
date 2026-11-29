@@ -38,8 +38,13 @@ final class FabricExclusions {
             readTransformer(jar, classes, "META-INF/accesstransformer.cfg", classMapping);
         for (String path : List.of("META-INF/mods.toml", "META-INF/neoforge.mods.toml"))
             if (jar.containsKey(path)) readTomlMetadata(jar, classes, path, classMapping);
-        if (jar.containsKey("mcmod.info") || jar.containsKey("META-INF/mods.toml")
-            || jar.containsKey("META-INF/neoforge.mods.toml")) ForgeEntryPoints.collect(jar, classes);
+        boolean forge = jar.containsKey("mcmod.info") || jar.containsKey("META-INF/mods.toml")
+            || jar.containsKey("META-INF/neoforge.mods.toml");
+        if (forge) ForgeEntryPoints.collect(jar, classes);
+        if (forge || jar.containsKey("fabric.mod.json") || jar.containsKey("quilt.mod.json")
+            || classes.containsValue("Mixin class") || classes.containsValue("Mixin plugin")) {
+            MixinTargets.collect(jar, classes, classMapping);
+        }
         return classes;
     }
 
