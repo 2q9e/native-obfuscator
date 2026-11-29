@@ -47,6 +47,7 @@ if (nativeHierarchyJar.isPresent()) {
 def nativeMethods = providers.gradleProperty('nativeMethod').map { [it] }.orElse(defaultNativeMethods)
 def nativeTarget = providers.gradleProperty('nativeTarget')
 def nativeZig = providers.gradleProperty('nativeZig')
+def nativeJvmNoiseSeed = providers.gradleProperty('nativeJvmNoiseSeed')
 
 tasks.register('protectFabricJar', Exec) {
     group = 'build'
@@ -64,6 +65,7 @@ tasks.register('protectFabricJar', Exec) {
     inputs.file(nativeHierarchyJar).optional()
     inputs.property('nativeTarget', nativeTarget.orElse(''))
     inputs.property('nativeZig', nativeZig.orElse(''))
+    inputs.property('nativeJvmNoiseSeed', nativeJvmNoiseSeed.orElse(''))
     outputs.file(protectedJar)
     // The result also depends on the local compiler and the CLI's installed libraries.
     outputs.upToDateWhen { false }
@@ -84,8 +86,12 @@ tasks.register('protectFabricJar', Exec) {
         args 'protect', '--input', nativeInput.get().absolutePath,
             '--output', output.absolutePath,
             '--exclude', 'example/nativefixture/NativeFixture#*',
+            '--exclude', 'example/nativefixture/JvmFixture#*',
             '--exclude', 'example/nativefixture/mixin/*#*'
         nativeMethods.get().each { selector -> args '--include', selector }
+        if (nativeJvmNoiseSeed.isPresent()) {
+            args '--jvm-noise-seed', nativeJvmNoiseSeed.get()
+        }
         if (nativeHierarchyJar.isPresent()) {
             args '--hierarchy-jar', nativeHierarchyJar.get().absolutePath
         }

@@ -32,8 +32,13 @@ public final class NativeFixture implements ModInitializer {
             || !"widened_path".equals(identifier.path)) {
             throw new IllegalStateException("Native fixture verification failed");
         }
+        long jvmChecksum = JvmFixture.checksum(41);
+        if (jvmChecksum != 0xB2A1_90A6_DD7D_1598L || !"fabric-jvm-fixture-\uD83C\uDF0C".equals(JvmFixture.label())) {
+            throw new IllegalStateException("Retained JVM fixture verification failed");
+        }
         LoggerFactory.getLogger("native-fixture").info(
             "Native fixture passed (kernel = {}, identifier score = {}, priority = {}, fallback = {}, registry = {}, callback = {}, Mixin and access widener active)",
             result, score, priority, fallback, registry, alternateScore);
+        LoggerFactory.getLogger("native-fixture").info("Retained JVM fixture passed (checksum = {})", jvmChecksum);
     }
 }

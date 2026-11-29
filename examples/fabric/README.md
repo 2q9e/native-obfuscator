@@ -11,7 +11,7 @@ From the native-obfuscator repository root, use JDK 21 or 25 and install Gradle 
 ./gradlew -p examples/fabric protectFabricJar
 ```
 
-The example is a standalone Gradle project. `protectFabricJar` uses Loom's `remapJar` output by default and converts `Kernel.mix`, `Kernel.identifierScore`, `Kernel.identifierPriorityOrDefault`, `Kernel.rankRegistryCandidates`, the `Kernel.registryScorer` factory and its generated lambda body, and `RegistryView.rankPresent`. Supply `-PnativeHierarchyJar=/absolute/path/to/server-intermediary.jar` to also convert `Kernel.identifierPriority`. The selection keeps the entrypoint and Mixin in Java. The output is `examples/fabric/build/libs/native-fabric-fixture-1.0.0-protected.jar`. Gradle logs the CLI's method decisions and compiler errors.
+The example is a standalone Gradle project. `protectFabricJar` uses Loom's `remapJar` output by default and converts `Kernel.mix`, `Kernel.identifierScore`, `Kernel.identifierPriorityOrDefault`, `Kernel.rankRegistryCandidates`, the `Kernel.registryScorer` factory and its generated lambda body, and `RegistryView.rankPresent`. Supply `-PnativeHierarchyJar=/absolute/path/to/server-intermediary.jar` to also convert `Kernel.identifierPriority`. The selection keeps the entrypoint, Mixin, and `JvmFixture` helper in Java. The mod entrypoint calls the helper and checks its integer, long, and string values. The output is `examples/fabric/build/libs/native-fabric-fixture-1.0.0-protected.jar`. Gradle logs the CLI's method decisions and compiler errors.
 
 Use these Gradle properties when the corresponding input differs:
 
@@ -21,6 +21,7 @@ Use these Gradle properties when the corresponding input differs:
 | `nativeMethod` | Optional final-name selector. Use the Java obfuscator's mapping to select renamed methods. |
 | `nativeHierarchyJar` | Absolute path to Minecraft's intermediary server JAR. Its class headers prove that the runtime `Identifier` implements `Comparable`. |
 | `nativeCli` | Absolute path to an alternate native-obfuscator executable. The default uses the root `installDist` Java libraries. |
+| `nativeJvmNoiseSeed` | Unsigned seed for JVM metadata layout, integer masking, and string masking. For example, `-PnativeJvmNoiseSeed=42`. |
 | `nativeTarget`, `nativeZig` | A target such as `aarch64-linux` or `all`, and the absolute path to a Zig executable for cross-compilation. |
 
 ```sh
@@ -69,7 +70,7 @@ Look for `Native fixture passed (kernel = 997305193, identifier score = 28443952
 
 ## Offline bootstrap smoke test
 
-The smoke script exercises the real publisher server JAR in Fabric's production mappings. Its first process starts the Minecraft command-line entrypoint through Fabric Loader with `--help`. Its second process initializes the production Fabric class loader and invokes Fabric's dedicated-server mod initialization callback under `-Xcheck:jni`. This checks actual native execution, mixin application, and access widening before world startup.
+The smoke script exercises the real publisher server JAR in Fabric's production mappings. Its first process starts the Minecraft command-line entrypoint through Fabric Loader with `--help`. Its second process initializes the production Fabric class loader and invokes Fabric's dedicated-server mod initialization callback under `-Xcheck:jni`. This checks native execution, the retained JVM helper, Mixin application, and access widening before world startup.
 
 On Linux, supply the original Minecraft 1.21.11 server bundle and a colon-separated classpath of absolute paths to the Fabric Loader `0.18.4`, `intermediary:1.21.11:v2`, `sponge-mixin:0.17.0+mixin.0.8.7`, and ASM `9.9` JARs. The ASM modules are `asm`, `asm-analysis`, `asm-commons`, `asm-tree`, and `asm-util`. Use the original bundle `minecraft-server.jar` from the Loom cache or the server download from Minecraft.
 
@@ -79,3 +80,12 @@ examples/fabric/smoke/check-bootstrap.sh "$fixture_jar" \
 ```
 
 Set `NATIVE_FIXTURE_EXPECT_HIERARCHY=1` when testing the unrenamed fixture built with `nativeHierarchyJar` to require a native `identifierPriority` declaration as well. The script uses a temporary working directory and does not start a world. Neither smoke process creates or changes an EULA file.
+
+To check the high-noise JVM profile on the same mod, retain the Gradle build log and pass its absolute path to the smoke script. This adds a check that all three JVM passes changed at least one class, that `JvmFixture` stayed in Java and has layout metadata and a string decoder, and that its runtime checksum still matches. This check uses Python 3.
+
+```sh
+./gradlew -p examples/fabric protectFabricJar -PnativeJvmNoiseSeed=42 | tee fabric-noise.log
+NATIVE_FIXTURE_JVM_NOISE_LOG="$PWD/fabric-noise.log" \
+  examples/fabric/smoke/check-bootstrap.sh "$fixture_jar" \
+  /absolute/path/to/minecraft-server.jar "$fabric_classpath"
+```

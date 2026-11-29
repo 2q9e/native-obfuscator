@@ -37,6 +37,36 @@ if [ "${NATIVE_FIXTURE_EXPECT_HIERARCHY:-0}" = 1 ] &&
     exit 1
 fi
 
+if [ -n "${NATIVE_FIXTURE_JVM_NOISE_LOG:-}" ]; then
+    python3 - "$NATIVE_FIXTURE_JVM_NOISE_LOG" <<'PYTHON'
+import json
+import re
+import sys
+from pathlib import Path
+
+expected = {"jvm-layout", "jvm-integers", "jvm-strings"}
+found = set()
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if not line.startswith("{"):
+        continue
+    record = json.loads(line)
+    if record.get("result") not in expected:
+        continue
+    counts = re.fullmatch(r"Updated ([0-9]+) of ([0-9]+) candidate classes", record["reason"])
+    if counts and 0 < int(counts[1]) <= int(counts[2]):
+        found.add(record["result"])
+if missing := expected - found:
+    sys.exit("Missing nonzero JVM pass reports for " + ", ".join(sorted(missing)))
+PYTHON
+    jvm_helper=$("$fixture_jdk/bin/javap" -v -p -classpath "$fixture_jar" example.nativefixture.JvmFixture)
+    if ! grep -F 'dev.nativeobfuscator.Layout' <<< "$jvm_helper" > /dev/null ||
+        ! grep -F '$nativeobfuscator$string' <<< "$jvm_helper" > /dev/null ||
+        grep -F 'ACC_NATIVE' <<< "$jvm_helper" > /dev/null; then
+        printf 'Expected a retained JVM helper with layout metadata and a string decoder.\n' >&2
+        exit 1
+    fi
+fi
+
 mkdir -p "$fixture_run/mods"
 cp -- "$fixture_jar" "$fixture_run/mods/native-fabric-fixture.jar"
 cd -- "$fixture_run"
@@ -62,6 +92,7 @@ timeout 60s "$fixture_jdk/bin/java" --enable-native-access=ALL-UNNAMED -Xverify:
     exit 1
 }
 if ! grep -F 'Native fixture passed (kernel = 997305193, identifier score = 28443952, priority = 1030, fallback = -1, registry = 1115680, callback = -28507579, Mixin and access widener active)' bootstrap.log ||
+    ! grep -F 'Retained JVM fixture passed (checksum = -5575015817353030248)' bootstrap.log ||
     grep -Eq 'WARNING in native method|FATAL ERROR in native method' bootstrap.log; then
     cat bootstrap.log >&2
     exit 1
