@@ -15,6 +15,7 @@ public final class MinecraftMetadataTest {
         forgeAnnotations();
         modernForgeToml();
         mixinTargets();
+        mixinRefmap();
     }
 
     private static void quiltMetadata() throws IOException {
@@ -172,6 +173,26 @@ public final class MinecraftMetadataTest {
         require(kept, "example/Parameter", "Mixin selector type");
         require(kept, "example/CallOwner", "Mixin selector type");
         require(kept, "example/Answer", "Mixin selector type");
+    }
+
+    private static void mixinRefmap() throws IOException {
+        var jar = new LinkedHashMap<String, byte[]>();
+        put(jar, "fabric.mod.json", "{\"mixins\":[\"mod.mixins.json\"]}");
+        put(jar, "mod.mixins.json", "{\"package\":\"example\",\"mixins\":[\"Example\"],\"refmap\":\"mod.refmap.json\"}");
+        put(jar, "mod.refmap.json", """
+            {"mappings":{"example/Example":{"foo(Lexample/Source;)V":"Lexample/Target;m()V"}},
+             "data":{"named:intermediary":{"example/Optional":{"name":"alias:Lexample/Field;"}}}}
+            """);
+        if (FabricExclusions.from(jar).containsKey("example/Field"))
+            throw new AssertionError("A refmap descriptor need not block conversion");
+        var kept = FabricExclusions.forClassMapping(jar);
+        require(kept, "example/Example", "Mixin class");
+        require(kept, "example/Optional", "Mixin refmap class");
+        require(kept, "example/Source", "Mixin refmap selector");
+        require(kept, "example/Target", "Mixin refmap selector");
+        require(kept, "example/Field", "Mixin refmap selector");
+        jar.remove("mod.refmap.json");
+        require(FabricExclusions.forClassMapping(jar), "example/Example", "Mixin class");
     }
 
     private static void put(Map<String, byte[]> jar, String path, String text) {

@@ -60,7 +60,7 @@ final class FabricExclusions {
                 for (int i = 0; i < mixins.size(); i++) {
                     String config = mixins.getTable(i).getString("config");
                     if (config == null || config.isBlank()) throw new IOException("Missing mixin config in " + path);
-                    readMixin(jar, classes, config);
+                    readMixin(jar, classes, config, classMapping);
                 }
             }
             var transformers = mod.getArray("accessTransformers");
@@ -88,7 +88,7 @@ final class FabricExclusions {
         }
         String configs = attributes.getValue("MixinConfigs");
         if (configs != null && !configs.isBlank())
-            for (String path : configs.strip().split("[,\\s]+")) readMixin(jar, classes, path);
+            for (String path : configs.strip().split("[,\\s]+")) readMixin(jar, classes, path, classMapping);
         String access = attributes.getValue("FMLAT");
         if (access != null && !access.isBlank()) {
             for (String name : access.strip().split("[,\\s]+")) {
@@ -151,9 +151,9 @@ final class FabricExclusions {
             if (!mod.has(key)) continue;
             var configs = mod.get(key);
             if (configs.isJsonArray()) {
-                for (var config : configs.getAsJsonArray()) readMixin(jar, classes, mixinPath(config));
+                for (var config : configs.getAsJsonArray()) readMixin(jar, classes, mixinPath(config), classMapping);
             } else {
-                readMixin(jar, classes, mixinPath(configs));
+                readMixin(jar, classes, mixinPath(configs), classMapping);
             }
         }
         for (String key : List.of("accessWidener", "access_widener")) {
@@ -178,15 +178,43 @@ final class FabricExclusions {
         return config.isJsonObject() ? config.getAsJsonObject().get("config").getAsString() : config.getAsString();
     }
 
-    private static void readMixin(Map<String, byte[]> jar, Map<String, String> classes, String path) throws IOException {
+    private static void readMixin(Map<String, byte[]> jar, Map<String, String> classes, String path,
+                                  boolean classMapping) throws IOException {
         JsonObject mixin = object(jar, path);
         if (mixin.has("plugin"))
             classes.put(mixin.get("plugin").getAsString().replace('.', '/'), "Mixin plugin");
+        if (classMapping && mixin.has("refmap")) {
+            String refmap = mixin.get("refmap").getAsString();
+            if (jar.containsKey(refmap)) readRefmap(jar, classes, refmap);
+        }
         String prefix = mixin.has("package") ? mixin.get("package").getAsString() + "." : "";
         for (String group : List.of("mixins", "client", "server")) {
             if (!mixin.has(group)) continue;
             for (JsonElement name : mixin.getAsJsonArray(group))
                 classes.put((prefix + name.getAsString()).replace('.', '/'), "Mixin class");
+        }
+    }
+
+    private static void readRefmap(Map<String, byte[]> jar, Map<String, String> classes, String path) throws IOException {
+        try {
+            var refmap = object(jar, path);
+            if (refmap.has("mappings")) readRefmapEntries(refmap.getAsJsonObject("mappings"), classes);
+            if (refmap.has("data")) {
+                for (var namespace : refmap.getAsJsonObject("data").entrySet())
+                    readRefmapEntries(namespace.getValue().getAsJsonObject(), classes);
+            }
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid Mixin refmap " + path + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    private static void readRefmapEntries(JsonObject mappings, Map<String, String> classes) {
+        for (var group : mappings.entrySet()) {
+            classes.putIfAbsent(group.getKey().replace('.', '/'), "Mixin refmap class");
+            for (var entry : group.getValue().getAsJsonObject().entrySet()) {
+                MixinTargets.keepSelectorTypes(classes, entry.getKey(), "Mixin refmap selector");
+                MixinTargets.keepSelectorTypes(classes, entry.getValue().getAsString(), "Mixin refmap selector");
+            }
         }
     }
 
