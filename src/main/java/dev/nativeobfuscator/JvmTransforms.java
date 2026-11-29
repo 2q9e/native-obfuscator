@@ -1,12 +1,45 @@
 package dev.nativeobfuscator;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed) {
-    static final JvmTransforms OFF = new JvmTransforms(null, null, null);
+record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Set<String> keep) {
+    static final JvmTransforms OFF = new JvmTransforms(null, null, null, Set.of());
+    private static final int KEEP_FILE_LIMIT = 64 * 1024;
+
+    JvmTransforms {
+        keep = Set.copyOf(keep);
+        if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null)
+            throw new IllegalArgumentException("--jvm-keep requires a JVM transformation seed");
+    }
+
+    static Set<String> readKeep(Path path) throws IOException {
+        String content;
+        try (var input = Files.newInputStream(path)) {
+            byte[] data = input.readNBytes(KEEP_FILE_LIMIT + 1);
+            if (data.length > KEEP_FILE_LIMIT) throw new IOException("JVM keep file exceeds size limit");
+            content = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
+        }
+        var names = new HashSet<String>();
+        int line = 0;
+        for (String row : content.split("\\R")) {
+            line++;
+            String name = row.strip();
+            if (name.isEmpty() || name.startsWith("#")) continue;
+            if (name.startsWith("/") || name.endsWith("/") || name.contains("//")
+                || name.chars().anyMatch(c -> c == '.' || c == '\\' || c == ':' || c == '[' || c == ';'
+                    || Character.isWhitespace(c) || Character.isISOControl(c)))
+                throw new IOException("Expected a slash-separated JVM class name on keep file line " + line);
+            names.add(name);
+        }
+        return Set.copyOf(names);
+    }
 
     record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings) {}
 
@@ -18,7 +51,8 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed) {
 
     Set<String> candidates(Map<String, byte[]> files) throws IOException {
         if (!enabled()) return Set.of();
-        var kept = FabricExclusions.forClassMapping(files).keySet();
+        var kept = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
+        kept.addAll(keep);
         var versioned = Protector.versionedClasses(files.keySet());
         var candidates = new HashSet<String>();
         for (String entry : files.keySet()) {

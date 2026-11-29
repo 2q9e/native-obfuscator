@@ -131,6 +131,11 @@ all three passes together. It changes the layout and encoding of eligible byteco
 loader metadata and known loader classes. The report gives each pass's application count. Use the
 same profile seed when you verify or promote the output.
 
+Use `--jvm-keep keep.txt` (JSON `jvmKeep`) for classes referenced by reflection, runtime plugins,
+or custom loader metadata. Put one slash-separated internal class name per line, using its final
+name after any class map. Lines beginning with `#` are comments. This list applies to the optional
+JVM passes. Use `--exclude` for JNI conversion and repeat the keep file when verifying the output.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric
