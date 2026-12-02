@@ -266,12 +266,14 @@ jobs:
       - name: Locate LLVM disassembly and Mach-O linking tools
         shell: bash
         run: |
-          if ! command -v llvm-objdump >/dev/null || ! command -v ld64.lld >/dev/null; then
+          llvm_bin=/usr/lib/llvm-18/bin
+          if [[ ! -x "$llvm_bin/llvm-objdump" || ! -x "$llvm_bin/ld64.lld" ]]; then
             sudo apt-get update
-            sudo apt-get install -y llvm lld
+            sudo apt-get install -y llvm-18 lld-18
           fi
-          command -v ld64.lld
-          printf 'LLVM_OBJDUMP=%s\n' "$(command -v llvm-objdump)" >> "$GITHUB_ENV"
+          test -x "$llvm_bin/llvm-objdump"
+          test -x "$llvm_bin/ld64.lld"
+          printf 'LLVM_OBJDUMP=%s\nLD64_LLD=%s\n' "$llvm_bin/llvm-objdump" "$llvm_bin/ld64.lld" >> "$GITHUB_ENV"
       - name: Download the pinned Zig release
         shell: bash
         run: |
