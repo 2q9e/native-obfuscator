@@ -50,7 +50,7 @@ for variant in sys.argv[2:]:
     jar = root / f"{variant}.jar"
     with zipfile.ZipFile(jar) as archive:
         native = {info.filename.split("/")[-2]: info.file_size for info in archive.infolist()
-                  if info.filename.endswith((".so", ".dll"))}
+                  if info.filename.endswith((".so", ".dll", ".dylib"))}
     print(json.dumps({"variant": variant, "jar_bytes": jar.stat().st_size, "native_bytes": native, "workloads": metrics}))
     if variant == "llvm" and "MAX_ARITHMETIC_OVERHEAD_PERCENT" in os.environ:
         if metrics["arithmetic"]["overhead_percent"] > float(os.environ["MAX_ARITHMETIC_OVERHEAD_PERCENT"]):

@@ -190,7 +190,7 @@ def artifact_metrics(runner, artifact, lane, directory, objdump=None):
         with zipfile.ZipFile(artifact) as archive:
             payload = [
                 {"entry": entry.filename, "bytes": entry.file_size, "compressedBytes": entry.compress_size}
-                for entry in archive.infolist() if entry.filename.endswith((".so", ".dll"))
+                for entry in archive.infolist() if entry.filename.endswith((".so", ".dll", ".dylib"))
             ]
         report.update(nativePayload=payload, nativePayloadBytes=sum(item["bytes"] for item in payload),
                       coverage=coverage(runner, artifact, directory))
