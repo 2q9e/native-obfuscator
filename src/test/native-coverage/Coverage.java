@@ -302,6 +302,17 @@ public class Coverage {
 
     public static Object rejectAllocation(int size) { return new StringBuilder(size < 0 ? -size : size); }
 
+    private static boolean covReferenceMonitor(Object lock, Object[] values, Object token) {
+        synchronized (lock) {
+            return Thread.holdsLock(lock)
+                && values[0] == token && values[1] == token && values[2] == token && values[3] == token
+                && values[4] == token && values[5] == token && values[6] == token && values[7] == token
+                && values[8] == token && values[9] == token && values[10] == token && values[11] == token
+                && values[12] == token && values[13] == token && values[14] == token && values[15] == token
+                && values[16] == token;
+        }
+    }
+
     private static boolean rejectNestedMonitor(Object first, Object second) {
         synchronized (first) {
             synchronized (second) {
@@ -555,6 +566,16 @@ public class Coverage {
         show(() -> RawOps.covReferenceCapacity(new Object[]{token}));
         show(() -> RawOps.covReferenceCapacity(null));
         show(() -> RawOps.covReferenceCapacity(new Object[0]));
+        Object[] monitorValues = new Object[17];
+        java.util.Arrays.fill(monitorValues, token);
+        show(() -> {
+            boolean matched = covReferenceMonitor(token, monitorValues, token);
+            try { covReferenceMonitor(token, new Object[]{token}, token); }
+            catch (ArrayIndexOutOfBoundsException failure) {
+                return "reference-monitor:" + matched + "/" + !Thread.holdsLock(token);
+            }
+            throw new AssertionError("Expected a bounds failure in the monitor");
+        });
         show(() -> new RawOps().covSpecial(Integer.MIN_VALUE));
         show(() -> RawOps.rejectRawCall(257));
         show(() -> covCallArray(new int[]{-17}, 0));

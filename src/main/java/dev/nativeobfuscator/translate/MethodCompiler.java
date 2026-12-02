@@ -135,7 +135,8 @@ public final class MethodCompiler {
         line(code, "jclass declaring = " + (isStatic ? "self;" : "NULL;"));
         line(code, "(void)declaring;");
         int capacityOffset = code.length();
-        String returnOnFailure = zeroReturn(type.getReturnType());
+        String entryFailure = zeroReturn(type.getReturnType());
+        String returnOnFailure = entryFailure;
         if (hasMonitor) {
             line(code, "jobject held_monitor = NULL;");
             returnOnFailure = "if (held_monitor != NULL) release_failed_monitor(env, held_monitor); " + returnOnFailure;
@@ -226,7 +227,7 @@ public final class MethodCompiler {
         int capacity = baseCapacity + handlers.localReferences() + locals.liveCapacity();
         var setup = new StringBuilder();
         if (capacity > 16)
-            line(setup, "if ((*env)->EnsureLocalCapacity(env, " + capacity + ") < 0) { " + returnOnFailure + " }");
+            line(setup, "if ((*env)->EnsureLocalCapacity(env, " + capacity + ") < 0) { " + entryFailure + " }");
         if (tracking)
             line(setup, "jobject owned[" + capacity + "]; jint owned_count = 0;");
         setup.append(lookups.declarations);

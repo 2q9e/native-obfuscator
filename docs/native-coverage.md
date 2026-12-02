@@ -36,8 +36,9 @@ Structured synchronized blocks can use paired JNI monitor operations. The transl
 requires a stable local holding the identical lock, a proven ownership state at
 each control-flow join, and a cleanup handler for throwing operations while the
 lock is held. It supports one explicit monitor at a time within a translated
-method. Tests cover contention, null acquisition, exception propagation, and
-reentry when the Java caller already holds the lock. Native execution may pin
+method. Tests cover contention, null acquisition, exception propagation,
+reentry when the Java caller already holds the lock, and entry reservation
+for a synchronized block that loads 17 local references. Native execution may pin
 a virtual thread's carrier while it waits or calls back into Java.
 
 The constructor bridge evaluates the original instructions in order under the
