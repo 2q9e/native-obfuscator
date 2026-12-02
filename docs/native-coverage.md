@@ -37,11 +37,15 @@ conversion follows the unsupported policy when it would change the default
 `serialVersionUID`. The UID calculation includes the modifiers of non-private
 methods and the presence of a class initializer. A private method remains
 eligible when the class already has an initializer for native registration to
-reuse. The check follows input and supplied dependency headers, recognizes both
-serialization interfaces directly, and stops at missing or ambiguous headers.
-Classes with a declared `static final long serialVersionUID`, records, and enums
-remain eligible. The fixture exchanges streams in both directions between the
-original and protected builds and compares their bytes.
+reuse. The check follows input and supplied dependency headers, can continue
+through trusted `java.base` classfile headers, and recognizes both serialization
+interfaces directly. It visits up to 4,096 ancestor types per class and stops a
+path at a missing or ambiguous header. The suite tests direct and indirect
+subclasses of `RuntimeException` under strict and retain policies, including a
+parent supplied through a dependency JAR. Classes with a declared `static final
+long serialVersionUID`, records, and enums remain eligible under this check.
+The fixture exchanges streams in both directions between the original and
+protected builds and compares their bytes.
 [Java Serialization Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/serialization/class.html#stream-unique-identifiers)
 
 Structured synchronized blocks can use paired JNI monitor operations. The translator

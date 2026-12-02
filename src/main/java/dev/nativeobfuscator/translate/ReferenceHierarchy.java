@@ -1,27 +1,33 @@
 package dev.nativeobfuscator.translate;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
 
 /** Nominal relationships from selected archive headers, without loading application classes. */
 public final class ReferenceHierarchy {
     public static final ReferenceHierarchy EMPTY = new ReferenceHierarchy(Map.of());
-    private static final Type SERIALIZABLE = Type.getObjectType("java/io/Serializable");
-    private static final Type EXTERNALIZABLE = Type.getObjectType("java/io/Externalizable");
+    private static final Module JAVA_BASE = Object.class.getModule();
+    private static final Set<String> JAVA_BASE_PACKAGES = JAVA_BASE.getPackages();
+    private static final int SERIALIZATION_ANCESTOR_LIMIT = 4096;
     private static final int CACHED_ASSIGNMENT_LIMIT = 4096;
 
     private record Assignment(String actual, String expected) {}
 
     private final Map<String, List<String>> parents;
     private final Map<Assignment, Boolean> answers = new HashMap<>();
+    private final Map<String, List<String>> platformParents = new HashMap<>();
 
     public ReferenceHierarchy(Map<String, List<String>> parents) {
         var copy = new HashMap<String, List<String>>();
@@ -48,14 +54,44 @@ public final class ReferenceHierarchy {
     }
 
     public boolean provesSerializable(String superName, List<String> interfaces) {
-        return (superName != null && provesSerializable(superName))
-            || interfaces.stream().anyMatch(this::provesSerializable);
+        var pending = new ArrayDeque<String>();
+        var visited = new HashSet<String>();
+        List<String> ancestors = new ArrayList<>(interfaces);
+        if (superName != null) ancestors.addFirst(superName);
+        while (true) {
+            for (String ancestor : ancestors) {
+                if (ancestor.equals("java/io/Serializable") || ancestor.equals("java/io/Externalizable")) return true;
+                if (!ancestor.equals("java/lang/Object") && visited.size() < SERIALIZATION_ANCESTOR_LIMIT
+                    && visited.add(ancestor)) pending.addLast(ancestor);
+            }
+            if (pending.isEmpty()) return false;
+            ancestors = serializationParents(pending.removeFirst());
+        }
     }
 
-    private boolean provesSerializable(String name) {
-        Type type = Type.getObjectType(name);
-        return type.equals(SERIALIZABLE) || type.equals(EXTERNALIZABLE)
-            || proves(type, SERIALIZABLE) || proves(type, EXTERNALIZABLE);
+    private List<String> serializationParents(String name) {
+        List<String> known = parents.get(name);
+        if (known != null) return known;
+        int slash = name.lastIndexOf('/');
+        if (slash < 0 || !JAVA_BASE_PACKAGES.contains(name.substring(0, slash).replace('/', '.'))) return List.of();
+        if (platformParents.size() < SERIALIZATION_ANCESTOR_LIMIT)
+            return platformParents.computeIfAbsent(name, ReferenceHierarchy::readPlatformParents);
+        List<String> cached = platformParents.get(name);
+        return cached != null ? cached : readPlatformParents(name);
+    }
+
+    private static List<String> readPlatformParents(String name) {
+        // A resource lookup on java.base reads the JDK classfile without loading an application class.
+        try (var input = JAVA_BASE.getResourceAsStream(name + ".class")) {
+            if (input == null) return List.of();
+            var header = new ClassReader(input);
+            if (!name.equals(header.getClassName())) return List.of();
+            var supers = new ArrayList<>(List.of(header.getInterfaces()));
+            if (header.getSuperName() != null) supers.addFirst(header.getSuperName());
+            return List.copyOf(supers);
+        } catch (IOException | IllegalArgumentException unavailable) {
+            return List.of();
+        }
     }
 
     boolean proves(Type actual, Type expected) {

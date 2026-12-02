@@ -48,6 +48,42 @@ public final class SerializationCoverage {
         public int covExplicitUid() { return value; }
     }
 
+    @SuppressWarnings("serial")
+    private static class PlatformDefault extends RuntimeException {
+        private final int value;
+
+        PlatformDefault(int value) {
+            super(null, null, false, false);
+            this.value = value;
+        }
+
+        public int rejectDefaultPlatformDirect() { return value; }
+    }
+
+    @SuppressWarnings("serial")
+    private static final class PlatformInherited extends PlatformDefault {
+        private static final int STEP = Integer.parseInt("4");
+        private final int value;
+
+        PlatformInherited(int value) { super(value); this.value = value; }
+
+        public int rejectDefaultPlatformIndirect() { return value; }
+
+        private int covPlatformPrivateInitializer() { return value + STEP; }
+    }
+
+    private static final class PlatformExplicit extends RuntimeException {
+        @Serial private static final long serialVersionUID = 31L;
+        private final int value;
+
+        PlatformExplicit(int value) {
+            super(null, null, false, false);
+            this.value = value;
+        }
+
+        public int covPlatformExplicitUid() { return value; }
+    }
+
     private record RecordValue(int value) implements Serializable {
         public int covRecordValue() { return value; }
     }
@@ -77,18 +113,23 @@ public final class SerializationCoverage {
             case "write" -> {
                 try (var out = new ObjectOutputStream(Files.newOutputStream(stream))) {
                     out.writeObject(new Object[]{new DefaultPrivate(9), new Inherited(12), new Explicit(17),
-                        new RecordValue(22), new ExternalValue(30)});
+                        new RecordValue(22), new ExternalValue(30), new PlatformDefault(33),
+                        new PlatformInherited(37), new PlatformExplicit(41)});
                 }
             }
             case "read" -> {
                 try (var in = new ObjectInputStream(Files.newInputStream(stream))) {
                     Object[] values = (Object[]) in.readObject();
                     var inherited = (Inherited) values[1];
+                    var platformInherited = (PlatformInherited) values[6];
                     int[] restored = {((DefaultPrivate) values[0]).rejectDefaultPrivate(),
                         inherited.rejectDefaultInherited(), inherited.covPrivateInitializer(),
                         ((Explicit) values[2]).covExplicitUid(), ((RecordValue) values[3]).covRecordValue(),
-                        ((ExternalValue) values[4]).rejectDefaultExternal()};
-                    if (!Arrays.equals(restored, new int[]{9, 12, 15, 17, 22, 30}))
+                        ((ExternalValue) values[4]).rejectDefaultExternal(),
+                        ((PlatformDefault) values[5]).rejectDefaultPlatformDirect(),
+                        platformInherited.rejectDefaultPlatformIndirect(), platformInherited.covPlatformPrivateInitializer(),
+                        ((PlatformExplicit) values[7]).covPlatformExplicitUid()};
+                    if (!Arrays.equals(restored, new int[]{9, 12, 15, 17, 22, 30, 33, 37, 41, 41}))
                         throw new AssertionError("Incorrect restored values " + Arrays.toString(restored));
                 }
             }

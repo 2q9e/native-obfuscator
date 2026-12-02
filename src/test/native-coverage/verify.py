@@ -41,7 +41,8 @@ protected = work / "protected.jar"
 run([executable("jar"), "--create", "--file", original, "--main-class", "Coverage", "-C", classes, "."])
 tool = [executable("java"), "-cp", args.distribution.resolve() / "lib" / "*", "dev.nativeobfuscator.Main"]
 serialization_owners = tuple("SerializationCoverage$" + name
-                             for name in ("DefaultPrivate", "Inherited", "Explicit", "RecordValue", "ExternalValue"))
+                             for name in ("DefaultPrivate", "Inherited", "Explicit", "RecordValue", "ExternalValue",
+                                          "PlatformDefault", "PlatformInherited", "PlatformExplicit"))
 owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "ConcurrentCoverage", *serialization_owners)
 selection = ["--input", original]
 for owner in owners:
@@ -70,17 +71,20 @@ synchronized_declarations = set(re.findall(r"\bsynchronized native int (cov\w+)\
 assert synchronized_declarations == {"covStaticMonitor", "covInstanceMonitor", "covReentrantMonitor"}, declarations
 (work / "declarations.txt").write_text(declarations)
 retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisions if d.get("result") == "retained"}
-serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal"}
+serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal",
+                          "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
 assert set(retained) == {"rejectAllocation", "rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
                          "rejectNestedMonitor"} | serialization_retained, retained
 for method in serialization_retained:
     assert retained[method] == "native rewrite would change the default serialVersionUID", retained
-strict = run(tool + ["analyze", "--input", original, "--include", "SerializationCoverage$DefaultPrivate#reject*",
-                     "--padding", "off"], expected=1)
-strict_decision = json.loads(strict.stdout)
-assert strict_decision["result"] == "rejected", strict.stdout
-assert strict_decision["reason"] == retained["rejectDefaultPrivate"], strict.stdout
+for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefault", "rejectDefaultPlatformDirect"),
+                      ("PlatformInherited", "rejectDefaultPlatformIndirect")):
+    strict = run(tool + ["analyze", "--input", original, "--include", f"SerializationCoverage${owner}#{method}()I",
+                         "--padding", "off"], expected=1)
+    strict_decision = json.loads(strict.stdout)
+    assert strict_decision["result"] == "rejected", strict.stdout
+    assert strict_decision["reason"] == retained[method], strict.stdout
 assert "explicit monitor ownership is not proven" in retained["rejectNestedMonitor"]
 assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
@@ -115,10 +119,11 @@ conflicting = work / "hierarchy-conflict.jar"
 split_input = work / "hierarchy-input.jar"
 split_protected = work / "hierarchy-protected.jar"
 serialization_marker = "SerializationCoverage$Marker.class"
+serialization_platform_parent = "SerializationCoverage$PlatformDefault.class"
 with ZipFile(original) as source, ZipFile(split_input, "w") as destination, ZipFile(dependency, "w") as library:
     for name in source.namelist():
         content = source.read(name)
-        if name in {versioned_base, serialization_marker}:
+        if name in {versioned_base, serialization_marker, serialization_platform_parent}:
             library.writestr(name, content)
             continue
         if name == "META-INF/MANIFEST.MF":
@@ -139,13 +144,14 @@ dependency_config.write_text(json.dumps({
 resolved = run(tool + ["analyze", "--config", dependency_config])
 assert [json.loads(line)["result"] for line in resolved.stdout.splitlines()] == ["eligible"] * 3, resolved.stdout
 split_linkage = ["--hierarchy-jar", dependency]
-serialization_options = ["--input", split_input, "--include", "SerializationCoverage$Inherited#reject*",
-                         "--unsupported", "retain", "--padding", "off"]
-unresolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options).stdout)
-resolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options + split_linkage).stdout)
-assert unresolved_serialization["result"] == "eligible", unresolved_serialization
-assert resolved_serialization["result"] == "retained", resolved_serialization
-assert resolved_serialization["reason"] == retained["rejectDefaultInherited"], resolved_serialization
+for owner, method in (("Inherited", "rejectDefaultInherited"), ("PlatformInherited", "rejectDefaultPlatformIndirect")):
+    serialization_options = ["--input", split_input, "--include", f"SerializationCoverage${owner}#{method}()I",
+                             "--unsupported", "retain", "--padding", "off"]
+    unresolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options).stdout)
+    resolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options + split_linkage).stdout)
+    assert unresolved_serialization["result"] == "eligible", unresolved_serialization
+    assert resolved_serialization["result"] == "retained", resolved_serialization
+    assert resolved_serialization["reason"] == retained[method], resolved_serialization
 run(tool + ["harden", "--output", split_protected] + split_options + split_linkage + flags)
 run(tool + ["verify", "--staged", split_protected] + split_options + split_linkage + flags)
 run(tool + ["verify", "--staged", split_protected] + split_options + flags, expected=1)
