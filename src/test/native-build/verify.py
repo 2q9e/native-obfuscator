@@ -121,6 +121,29 @@ def scoped(tool, original_jar, original, java, work, options):
     assert records[-1]["verification"]["structurallyValid"], records[-1]
 
 
+def dispatch_switches(tool, java_bin, work, options):
+    source = Path(__file__).with_name("SwitchRun.java")
+    classes = work / "switch-classes"
+    classes.mkdir()
+    original = work / "switch-original.jar"
+    protected = work / "switch-protected.jar"
+    run([java_bin / "javac", "--release", "21", "-d", classes, source])
+    run([java_bin / "jar", "--create", "--file", original, "--main-class", "SwitchRun", "-C", classes, "."])
+    command = [tool, "protect", "--input", original, "--output", protected, "--include", "SwitchRun#dense*",
+               "--include", "SwitchRun#sparse*", "--padding", "off", "--profile", "maximum", "--seed", "42"]
+    for key, value in options.items():
+        command.extend((f"--{key}", value))
+    result = run(command)
+    pattern = re.compile(r"native-obfuscator-function: pass=native-dispatch .* candidates=(\d+) eligible=(\d+)"
+                         r" transformed=(\d+) .* method=(SwitchRun#\S+)")
+    counts = {method: tuple(map(int, (candidates, eligible, transformed)))
+              for candidates, eligible, transformed, method in pattern.findall(result.stderr)}
+    assert set(counts) == {"SwitchRun#dense(II)I", "SwitchRun#sparse(II)I"}, counts
+    for candidates, eligible, transformed in counts.values():
+        assert candidates == eligible == transformed > 0, counts
+    assert execute(java_bin / "java", protected) == execute(java_bin / "java", original)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tool", type=Path)
@@ -145,10 +168,12 @@ def main():
         common = ["--input", jar, "--include", "Arithmetic#calcInt(III)I", "--padding", "off"]
         limits(tool, common, work, original, java_bin / "java")
         if all(llvm):
-            scoped(tool, jar, original, java_bin / "java", work, {
+            options = {
                 "clang": args.clang, "llvm-opt": args.llvm_opt, "llvm-plugin": str(args.llvm_plugin.resolve())
-            })
-    print("Native build limits passed" + (" with deterministic LLVM scoping" if all(llvm) else ""))
+            }
+            scoped(tool, jar, original, java_bin / "java", work, options)
+            dispatch_switches(tool, java_bin, work, options)
+    print("Native build limits passed" + (" with deterministic LLVM scoping and switch dispatch" if all(llvm) else ""))
 
 
 if __name__ == "__main__":
