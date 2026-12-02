@@ -32,6 +32,18 @@ Every JNI lookup or potentially throwing operation checks for a pending exceptio
 
 The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, general `ConstantDynamic` bootstraps, and dynamic calls outside the supported bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
 
+For classes with a proven `Serializable` or `Externalizable` ancestor, native
+conversion follows the unsupported policy when it would change the default
+`serialVersionUID`. The UID calculation includes the modifiers of non-private
+methods and the presence of a class initializer. A private method remains
+eligible when the class already has an initializer for native registration to
+reuse. The check follows input and supplied dependency headers, recognizes both
+serialization interfaces directly, and stops at missing or ambiguous headers.
+Classes with a declared `static final long serialVersionUID`, records, and enums
+remain eligible. The fixture exchanges streams in both directions between the
+original and protected builds and compares their bytes.
+[Java Serialization Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/serialization/class.html#stream-unique-identifiers)
+
 Structured synchronized blocks can use paired JNI monitor operations. The translator
 requires a stable local holding the identical lock, a proven ownership state at
 each control-flow join, and a cleanup handler for throwing operations while the

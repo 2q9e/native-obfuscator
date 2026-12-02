@@ -14,6 +14,8 @@ import org.objectweb.asm.Type;
 /** Nominal relationships from selected archive headers, without loading application classes. */
 public final class ReferenceHierarchy {
     public static final ReferenceHierarchy EMPTY = new ReferenceHierarchy(Map.of());
+    private static final Type SERIALIZABLE = Type.getObjectType("java/io/Serializable");
+    private static final Type EXTERNALIZABLE = Type.getObjectType("java/io/Externalizable");
     private static final int CACHED_ASSIGNMENT_LIMIT = 4096;
 
     private record Assignment(String actual, String expected) {}
@@ -43,6 +45,17 @@ public final class ReferenceHierarchy {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         digest.update(length.putInt(0, bytes.length).array());
         digest.update(bytes);
+    }
+
+    public boolean provesSerializable(String superName, List<String> interfaces) {
+        return (superName != null && provesSerializable(superName))
+            || interfaces.stream().anyMatch(this::provesSerializable);
+    }
+
+    private boolean provesSerializable(String name) {
+        Type type = Type.getObjectType(name);
+        return type.equals(SERIALIZABLE) || type.equals(EXTERNALIZABLE)
+            || proves(type, SERIALIZABLE) || proves(type, EXTERNALIZABLE);
     }
 
     boolean proves(Type actual, Type expected) {

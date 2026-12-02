@@ -164,6 +164,7 @@ final class Protector {
             ClassNode node = readClass(entry, file.getValue());
             String owner = node.name;
             String exclusion = classExclusion(node, exclusions, versioned);
+            SerialVersionPolicy serialization = null;
             var bindings = new ArrayList<Binding>();
             int bridgeCount = 0;
             boolean generatedClass = generated.classes().containsKey(entry) || utilities.classes().containsKey(entry);
@@ -187,6 +188,8 @@ final class Protector {
                                 "below minimum JVM instruction count " + config.minInstructions, metrics));
                             continue;
                         }
+                        if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
+                        serialization.requireCompatible(method);
                         if (!compiled.bridges().isEmpty() && node.methods.size() + bridgeCount + compiled.bridges().size() >= 65535)
                             throw new MethodCompiler.Unsupported("generated JVM bridges exceed the class method limit");
                         if (site != null) {
@@ -439,12 +442,16 @@ final class Protector {
             if (!applicationClass(path)) continue;
             ClassNode node = readClass(path, file.getValue());
             if (classExclusion(node, exclusions, versioned) != null) continue;
+            SerialVersionPolicy serialization = null;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (!matches(config.includes, signature) || matches(config.excludes, signature)) continue;
                 try {
                     compile(node, method, "reference_plan", null, null, hierarchy);
-                    if (measure(method).instructions >= config.minInstructions) selected.add(signature);
+                    if (measure(method).instructions < config.minInstructions) continue;
+                    if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
+                    serialization.requireCompatible(method);
+                    selected.add(signature);
                 } catch (MethodCompiler.Unsupported ignored) {
                     // The main plan reports the precise unsupported-policy decision.
                 }
@@ -542,6 +549,32 @@ final class Protector {
         return exclusions.get(node.name);
     }
 
+    private enum SerialVersionPolicy {
+        ANY_METHOD, PRIVATE_METHODS, NO_METHODS;
+
+        void requireCompatible(MethodNode method) throws MethodCompiler.Unsupported {
+            if (this == NO_METHODS || (this == PRIVATE_METHODS && (method.access & ACC_PRIVATE) == 0))
+                throw new MethodCompiler.Unsupported("native rewrite would change the default serialVersionUID");
+        }
+    }
+
+    private static SerialVersionPolicy serialVersionPolicy(ClassNode node, ReferenceHierarchy hierarchy) {
+        if ((node.access & (ACC_ENUM | ACC_RECORD)) != 0
+            || !hierarchy.provesSerializable(node.superName, node.interfaces))
+            return SerialVersionPolicy.ANY_METHOD;
+        var uidFields = node.fields.stream().filter(field -> field.name.equals("serialVersionUID")).toList();
+        if (uidFields.size() == 1) {
+            var uid = uidFields.getFirst();
+            int explicitUid = ACC_STATIC | ACC_FINAL;
+            if (uid.desc.equals("J") && (uid.access & explicitUid) == explicitUid)
+                return SerialVersionPolicy.ANY_METHOD;
+        }
+        // The default UID includes a class initializer and the modifiers of non-private methods.
+        // Generated JVM bridges are private.
+        boolean hasInitializer = node.methods.stream().anyMatch(method -> method.name.equals("<clinit>"));
+        return hasInitializer ? SerialVersionPolicy.PRIVATE_METHODS : SerialVersionPolicy.NO_METHODS;
+    }
+
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
                 AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy) throws MethodCompiler.Unsupported {
         if (utilitySection != null)
@@ -598,13 +631,15 @@ final class Protector {
                                   Set<String> methodSignatures, ReferenceHierarchy hierarchy) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(original).accept(node, 0);
+        var serialization = serialVersionPolicy(node, hierarchy);
         var bindings = new ArrayList<Binding>();
         for (MethodNode method : node.methods) {
             if (!methodSignatures.contains(method.name + method.desc)) continue;
             try {
+                serialization.requireCompatible(method);
                 bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy)));
             } catch (MethodCompiler.Unsupported failure) {
-                throw new IOException("Cannot reconstruct JVM bridges for " + node.name + "#" + method.name + method.desc, failure);
+                throw new IOException("Cannot reconstruct native rewrite for " + node.name + "#" + method.name + method.desc, failure);
             }
         }
         if (bindings.size() != methodSignatures.size())

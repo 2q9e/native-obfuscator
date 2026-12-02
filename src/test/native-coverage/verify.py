@@ -34,17 +34,21 @@ run([executable("javac"), "--release", "21", "-Xlint:all", "-Werror", "-cp", cla
 checks = run([executable("java"), "-cp", str(classes) + os.pathsep + str(classpath), "GenerateChecks", classes])
 (work / "operand-checks.txt").write_text(checks.stdout)
 (classes / "GenerateChecks.class").unlink()
-java_sources = [root / "Coverage.java", root / "ConcurrentCoverage.java"]
+java_sources = [root / "Coverage.java", root / "ConcurrentCoverage.java", root / "SerializationCoverage.java"]
 run([executable("javac"), "--release", "21", "-Xlint:all", "-Werror", "-cp", classes, "-d", classes, *java_sources])
 original = work / "original.jar"
 protected = work / "protected.jar"
 run([executable("jar"), "--create", "--file", original, "--main-class", "Coverage", "-C", classes, "."])
 tool = [executable("java"), "-cp", args.distribution.resolve() / "lib" / "*", "dev.nativeobfuscator.Main"]
-owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "ConcurrentCoverage")
+serialization_owners = tuple("SerializationCoverage$" + name
+                             for name in ("DefaultPrivate", "Inherited", "Explicit", "RecordValue", "ExternalValue"))
+owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "ConcurrentCoverage", *serialization_owners)
 selection = ["--input", original]
 for owner in owners:
     selection.extend(["--include", f"{owner}#cov*"])
-selection.extend(["--include", "Coverage#reject*", "--include", "RawOps#reject*", "--unsupported", "retain", "--padding", "off"])
+for owner in ("Coverage", "RawOps", *serialization_owners):
+    selection.extend(["--include", f"{owner}#reject*"])
+selection.extend(["--unsupported", "retain", "--padding", "off"])
 report = run(tool + ["protect", "--output", protected] + selection + flags)
 (work / "report.jsonl").write_text(report.stdout)
 (work / "build.log").write_text(report.stderr)
@@ -66,9 +70,17 @@ synchronized_declarations = set(re.findall(r"\bsynchronized native int (cov\w+)\
 assert synchronized_declarations == {"covStaticMonitor", "covInstanceMonitor", "covReentrantMonitor"}, declarations
 (work / "declarations.txt").write_text(declarations)
 retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisions if d.get("result") == "retained"}
+serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal"}
 assert set(retained) == {"rejectAllocation", "rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
-                         "rejectNestedMonitor"}, retained
+                         "rejectNestedMonitor"} | serialization_retained, retained
+for method in serialization_retained:
+    assert retained[method] == "native rewrite would change the default serialVersionUID", retained
+strict = run(tool + ["analyze", "--input", original, "--include", "SerializationCoverage$DefaultPrivate#reject*",
+                     "--padding", "off"], expected=1)
+strict_decision = json.loads(strict.stdout)
+assert strict_decision["result"] == "rejected", strict.stdout
+assert strict_decision["reason"] == retained["rejectDefaultPrivate"], strict.stdout
 assert "explicit monitor ownership is not proven" in retained["rejectNestedMonitor"]
 assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
@@ -102,10 +114,11 @@ dependency = work / "hierarchy-library.jar"
 conflicting = work / "hierarchy-conflict.jar"
 split_input = work / "hierarchy-input.jar"
 split_protected = work / "hierarchy-protected.jar"
+serialization_marker = "SerializationCoverage$Marker.class"
 with ZipFile(original) as source, ZipFile(split_input, "w") as destination, ZipFile(dependency, "w") as library:
     for name in source.namelist():
         content = source.read(name)
-        if name == versioned_base:
+        if name in {versioned_base, serialization_marker}:
             library.writestr(name, content)
             continue
         if name == "META-INF/MANIFEST.MF":
@@ -126,6 +139,13 @@ dependency_config.write_text(json.dumps({
 resolved = run(tool + ["analyze", "--config", dependency_config])
 assert [json.loads(line)["result"] for line in resolved.stdout.splitlines()] == ["eligible"] * 3, resolved.stdout
 split_linkage = ["--hierarchy-jar", dependency]
+serialization_options = ["--input", split_input, "--include", "SerializationCoverage$Inherited#reject*",
+                         "--unsupported", "retain", "--padding", "off"]
+unresolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options).stdout)
+resolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options + split_linkage).stdout)
+assert unresolved_serialization["result"] == "eligible", unresolved_serialization
+assert resolved_serialization["result"] == "retained", resolved_serialization
+assert resolved_serialization["reason"] == retained["rejectDefaultInherited"], resolved_serialization
 run(tool + ["harden", "--output", split_protected] + split_options + split_linkage + flags)
 run(tool + ["verify", "--staged", split_protected] + split_options + split_linkage + flags)
 run(tool + ["verify", "--staged", split_protected] + split_options + flags, expected=1)
@@ -156,6 +176,19 @@ protected_result = run([executable("java"), "-Xverify:all", "-Xcheck:jni", "--en
 assert protected_result.stdout == original_result.stdout, "Differential mismatch; compare original.txt and protected.txt"
 assert "WARNING in native method" not in protected_result.stderr, protected_result.stderr
 assert "WARNING in native method" not in protected_result.stdout, protected_result.stdout
+
+def run_serialization(archive, operation, stream):
+    result = run([executable("java"), "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+                  "-cp", archive, "SerializationCoverage", operation, stream], timeout=90)
+    assert "WARNING in native method" not in result.stderr + result.stdout, result.stderr + result.stdout
+
+original_stream = work / "original-serialization.bin"
+protected_stream = work / "protected-serialization.bin"
+run_serialization(original, "write", original_stream)
+run_serialization(protected, "read", original_stream)
+run_serialization(protected, "write", protected_stream)
+run_serialization(original, "read", protected_stream)
+assert protected_stream.read_bytes() == original_stream.read_bytes(), "Cross-build serialization bytes differ"
 summary = {"malformedOperandChecks": 13, "randomizedNativeCalls": 20000, "selectedMethods": len(selected), "retainedMethods": retained, "outcomesCompared": len(original_result.stdout.splitlines()), "result": "pass", "compilerArguments": flags}
 (work / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary, indent=2))

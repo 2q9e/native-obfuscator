@@ -1,0 +1,98 @@
+import java.io.Externalizable;
+import java.io.IOException;
+import java.io.ObjectInput;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutput;
+import java.io.ObjectOutputStream;
+import java.io.Serial;
+import java.io.Serializable;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+
+/** Reads streams written by the other build of the same classes. */
+public final class SerializationCoverage {
+    private interface Marker extends Serializable {}
+
+    @SuppressWarnings("serial")
+    private static final class DefaultPrivate implements Serializable {
+        private final int value;
+
+        DefaultPrivate(int value) { this.value = value; }
+
+        private int rejectDefaultPrivate() { return value; }
+    }
+
+    private static class Parent implements Marker {
+        @Serial private static final long serialVersionUID = 5L;
+    }
+
+    @SuppressWarnings("serial")
+    private static final class Inherited extends Parent {
+        private static final int STEP = Integer.parseInt("3");
+        private final int value;
+
+        Inherited(int value) { this.value = value; }
+
+        public int rejectDefaultInherited() { return value; }
+
+        private int covPrivateInitializer() { return value + STEP; }
+    }
+
+    private static final class Explicit implements Serializable {
+        @Serial private static final long serialVersionUID = 23L;
+        private final int value;
+
+        Explicit(int value) { this.value = value; }
+
+        public int covExplicitUid() { return value; }
+    }
+
+    private record RecordValue(int value) implements Serializable {
+        public int covRecordValue() { return value; }
+    }
+
+    @SuppressWarnings("serial")
+    public static final class ExternalValue implements Externalizable {
+        private int value;
+
+        public ExternalValue() {}
+
+        ExternalValue(int value) { this.value = value; }
+
+        @Override public void writeExternal(ObjectOutput out) throws IOException {
+            out.writeInt(value);
+        }
+
+        @Override public void readExternal(ObjectInput in) throws IOException {
+            value = in.readInt();
+        }
+
+        public int rejectDefaultExternal() { return value; }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path stream = Path.of(args[1]);
+        switch (args[0]) {
+            case "write" -> {
+                try (var out = new ObjectOutputStream(Files.newOutputStream(stream))) {
+                    out.writeObject(new Object[]{new DefaultPrivate(9), new Inherited(12), new Explicit(17),
+                        new RecordValue(22), new ExternalValue(30)});
+                }
+            }
+            case "read" -> {
+                try (var in = new ObjectInputStream(Files.newInputStream(stream))) {
+                    Object[] values = (Object[]) in.readObject();
+                    var inherited = (Inherited) values[1];
+                    int[] restored = {((DefaultPrivate) values[0]).rejectDefaultPrivate(),
+                        inherited.rejectDefaultInherited(), inherited.covPrivateInitializer(),
+                        ((Explicit) values[2]).covExplicitUid(), ((RecordValue) values[3]).covRecordValue(),
+                        ((ExternalValue) values[4]).rejectDefaultExternal()};
+                    if (!Arrays.equals(restored, new int[]{9, 12, 15, 17, 22, 30}))
+                        throw new AssertionError("Incorrect restored values " + Arrays.toString(restored));
+                }
+            }
+            default -> throw new IllegalArgumentException("Unknown serialization operation " + args[0]);
+        }
+    }
+}
