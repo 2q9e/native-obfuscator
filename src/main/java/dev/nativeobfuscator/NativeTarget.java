@@ -1,6 +1,8 @@
 package dev.nativeobfuscator;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,8 +19,13 @@ enum NativeTarget {
     LINUX_X64("x86_64-linux", "x86_64-linux-gnu.2.28", "libprotected.so"),
     LINUX_ARM64("aarch64-linux", "aarch64-linux-gnu.2.28", "libprotected.so"),
     WINDOWS_X64("x86_64-windows", "x86_64-windows-gnu", "protected.dll"),
-    WINDOWS_ARM64("aarch64-windows", "aarch64-windows-gnu", "protected.dll");
+    WINDOWS_ARM64("aarch64-windows", "aarch64-windows-gnu", "protected.dll"),
+    MACOS_X64("x86_64-macos", "x86_64-macos.11.0", "libprotected.dylib"),
+    MACOS_ARM64("aarch64-macos", "aarch64-macos.11.0", "libprotected.dylib");
 
+    private static final String MACOS_MINIMUM = "11.0";
+    private static final Pattern ZIG_LIB_DIR = Pattern.compile("(?m)^\\h*\\.lib_dir\\h*=\\h*\"([^\\r\\n]*)\",\\h*$");
+    private static final Pattern ZIG_PATH_ESCAPE = Pattern.compile("\\\\(?:x([0-9a-fA-F]{2})|([\\\\\"nrt]))");
     private static final Pattern TRANSFORM_FUNCTION =
         Pattern.compile("^native-obfuscator-function: pass=\\S+ function=(\\S+) ");
     private static final Pattern TRANSFORM_SUMMARY = Pattern.compile(
@@ -50,7 +57,16 @@ enum NativeTarget {
         };
         if (os.equals("linux")) return parse(arch + "-linux");
         if (os.startsWith("windows")) return parse(arch + "-windows");
+        if (os.equals("mac os x") || os.equals("macos") || os.equals("darwin")) return parse(arch + "-macos");
         throw new IllegalArgumentException("Unsupported host OS, specify --target");
+    }
+
+    private boolean macos() {
+        return this == MACOS_X64 || this == MACOS_ARM64;
+    }
+
+    private String macosArchitecture() {
+        return this == MACOS_ARM64 ? "arm64" : "x86_64";
     }
 
     Path linkedLibrary(Path workspace) {
@@ -69,6 +85,8 @@ enum NativeTarget {
                           Map<String, Long> rejections) {}
 
     private record LinkedBaseline(long executableBytes, int libraryBytes, String executableSha256) {}
+
+    private record MacToolchain(Path sdk, Path systemStub) {}
 
     record Build(byte[] binary, long executableBytes, LinkedComparison llvmComparison, List<LlvmPassReport> llvmPasses) {
         Build {
@@ -108,9 +126,11 @@ enum NativeTarget {
         var includeFlags = List.of("-I", headers.toString(), "-I", output.getParent().toString());
         String machine = key.substring(0, key.indexOf('-'));
         boolean linux = key.endsWith("-linux");
-        String clangTriple = machine + (linux ? "-unknown-linux-gnu" : "-w64-windows-gnu");
+        String clangTriple = macos() ? macosArchitecture() + "-apple-macosx" + MACOS_MINIMUM
+            : machine + (linux ? "-unknown-linux-gnu" : "-w64-windows-gnu");
         LinkedBaseline baseline = null;
         int timeout = config.nativeLimits().timeoutSeconds();
+        MacToolchain mac = macos() ? macToolchain(config, output.getParent(), timeout) : null;
         var llvmPasses = new ArrayList<LlvmPassReport>();
         if (config.llvmPlugin() != null) {
             var frontend = new ArrayList<String>();
@@ -119,15 +139,17 @@ enum NativeTarget {
             Path input = source;
             if (config.zig() != null) {
                 input = output.resolveSibling("translated.i");
-                var preprocessor = compiler(config);
+                var preprocessor = compiler(config, mac);
                 preprocessor.addAll(flags);
                 preprocessor.addAll(includeFlags);
                 preprocessor.addAll(List.of("-E", source.toString(), "-o", input.toString()));
                 execute(preprocessor, "Zig preprocessing for " + key, timeout);
                 frontend.addAll(List.of("-target", clangTriple));
             } else {
-                if (this != host() || !linux)
+                if (this != host() || (!linux && mac == null))
                     throw new IOException("Use --zig PATH for LLVM target " + key);
+                if (mac != null)
+                    frontend.addAll(List.of("-target", clangTriple, "-isysroot", mac.sdk().toString()));
                 frontend.addAll(includeFlags);
             }
             Path optimized = output.resolveSibling("optimized.bc");
@@ -156,26 +178,26 @@ enum NativeTarget {
                     }
                     System.err.println("target=" + key + " " + line + (method == null ? "" : " method=" + method));
                 });
-            // The DLL basename affects link layout. Keep both link inputs and outputs identically named.
-            lower(config, optimized, output, clangTriple, linux, null);
+            // Keep both links at the same paths so names cannot affect their layout.
+            lower(config, optimized, output, clangTriple, linux, mac, null);
             byte[] unprotected = readLibrary(output, 0);
             var unprotectedCode = NativeImage.measureExecutable(unprotected, this);
             baseline = new LinkedBaseline(unprotectedCode.bytes(), unprotected.length, unprotectedCode.sha256());
-            lower(config, transformed, output, clangTriple, linux, sizes);
+            lower(config, transformed, output, clangTriple, linux, mac, sizes);
         } else {
             var compileFlags = new ArrayList<>(flags);
             compileFlags.addAll(includeFlags);
             if (linux) compileFlags.add("-fPIC");
-            if (linux && sizes != null) {
-                // Reuse the compiled object for the diagnostic and release links.
+            if ((linux && sizes != null) || (mac != null && mac.systemStub() != null)) {
+                // Reuse the object for Linux diagnostics, or pass it to the separate Mach-O linker.
                 Path object = output.resolveSibling("translated.o");
-                var compile = compiler(config);
+                var compile = compiler(config, mac);
                 compile.addAll(compileFlags);
                 compile.addAll(List.of("-c", source.toString(), "-o", object.toString()));
                 execute(compile, "Native object compilation for " + key, timeout);
-                link(config, object, output, List.of(), true, sizes);
+                link(config, object, output, List.of(), linux, mac, sizes);
             } else {
-                link(config, source, output, compileFlags, linux, sizes);
+                link(config, source, output, compileFlags, linux, mac, sizes);
             }
         }
         byte[] binary = readLibrary(output, config.nativeLimits().maxLibraryBytes());
@@ -211,40 +233,101 @@ enum NativeTarget {
         return Files.readAllBytes(path);
     }
 
-    private ArrayList<String> compiler(Protector.Config config) throws IOException {
+    private MacToolchain macToolchain(Protector.Config config, Path directory, int timeout)
+            throws IOException, InterruptedException {
+        if (config.zig() == null) {
+            if (this != host()) throw new IOException("Use --zig PATH for target " + key);
+            String configured = System.getenv("SDKROOT");
+            Path sdk = configured == null || configured.isBlank() ? null : Path.of(configured);
+            if (sdk == null || !Files.isDirectory(sdk)) {
+                String resolved = capture(List.of("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"),
+                    directory.resolve("macos-sdk.txt"), "macOS SDK discovery", timeout).strip();
+                if (resolved.isEmpty() || !Files.isDirectory(Path.of(resolved)))
+                    throw new IOException("No macOS SDK found. Install the Xcode command line tools or set SDKROOT.");
+                sdk = Path.of(resolved);
+            }
+            return new MacToolchain(sdk.toAbsolutePath(), null);
+        }
+        Path stub = config.analysis().enabled() ? zigMacosSystemStub(config.zig(), directory, timeout) : null;
+        return new MacToolchain(null, stub);
+    }
+
+    static Path zigMacosSystemStub(String zig, Path directory, int timeout) throws IOException, InterruptedException {
+        String environment = capture(List.of(zig, "env"), directory.resolve("zig-env.txt"),
+            "Zig macOS library discovery", timeout);
+        var libraryDirectory = ZIG_LIB_DIR.matcher(environment);
+        if (!libraryDirectory.find()) throw new IOException("Zig env did not report its macOS library directory");
+        Path stub = Path.of(decodeZigPath(libraryDirectory.group(1))).toAbsolutePath()
+            .resolve("libc/darwin/libSystem.tbd");
+        if (!Files.isRegularFile(stub)) throw new IOException("Missing Zig macOS system library stub: " + stub);
+        return stub;
+    }
+
+    private static String decodeZigPath(String path) {
+        var decoded = new ByteArrayOutputStream();
+        var escapes = ZIG_PATH_ESCAPE.matcher(path);
+        int start = 0;
+        while (escapes.find()) {
+            decoded.writeBytes(path.substring(start, escapes.start()).getBytes(StandardCharsets.UTF_8));
+            if (escapes.group(1) != null) {
+                decoded.write(Integer.parseInt(escapes.group(1), 16));
+            } else {
+                char character = escapes.group(2).charAt(0);
+                decoded.write(switch (character) {
+                    case 'n' -> '\n';
+                    case 'r' -> '\r';
+                    case 't' -> '\t';
+                    default -> character;
+                });
+            }
+            start = escapes.end();
+        }
+        decoded.writeBytes(path.substring(start).getBytes(StandardCharsets.UTF_8));
+        return decoded.toString(StandardCharsets.UTF_8);
+    }
+
+    private ArrayList<String> compiler(Protector.Config config, MacToolchain mac) throws IOException {
         if (config.zig() != null) return new ArrayList<>(List.of(config.zig(), "cc", "-target", triple));
-        if (this != host() || !key.endsWith("-linux")) throw new IOException("Use --zig PATH for target " + key);
+        if (this != host() || (mac == null && !key.endsWith("-linux")))
+            throw new IOException("Use --zig PATH for target " + key);
         String executable = config.clang() == null ? System.getenv().getOrDefault("CC", "cc") : config.clang();
+        if (mac != null)
+            return new ArrayList<>(List.of(executable, "-arch", macosArchitecture(), "-mmacosx-version-min=" + MACOS_MINIMUM,
+                "-isysroot", mac.sdk().toString()));
         return new ArrayList<>(List.of(executable));
     }
 
     private void lower(Protector.Config config, Path bitcode, Path output, String clangTriple, boolean linux,
-                       Consumer<Map<String, Long>> sizes)
+                       MacToolchain mac, Consumer<Map<String, Long>> sizes)
             throws IOException, InterruptedException {
         Path object = output.resolveSibling(output.getFileName() + ".o");
         // The frontend already ran the IR optimizer. Optimize machine code
         // without re-running the IR pipeline on the verified transformed module.
         var backend = new ArrayList<>(List.of(config.clang(), "-O2", "-Xclang", "-disable-llvm-passes"));
-        if (config.zig() != null) backend.addAll(List.of("-target", clangTriple));
+        if (config.zig() != null || mac != null) backend.addAll(List.of("-target", clangTriple));
         if (linux) backend.add("-fPIC");
         backend.addAll(List.of("-c", bitcode.toString(), "-o", object.toString()));
         execute(backend, "LLVM code generation for " + key, config.nativeLimits().timeoutSeconds());
 
-        link(config, object, output, List.of(), linux, sizes);
+        link(config, object, output, List.of(), linux, mac, sizes);
     }
 
     private void link(Protector.Config config, Path input, Path output, List<String> flags, boolean linux,
-                      Consumer<Map<String, Long>> sizes) throws IOException, InterruptedException {
-        var command = compiler(config);
+                      MacToolchain mac, Consumer<Map<String, Long>> sizes) throws IOException, InterruptedException {
+        int timeout = config.nativeLimits().timeoutSeconds();
+        if (mac != null && mac.systemStub() != null) {
+            linkMacosSections(config.clang(), mac.systemStub(), input, output, timeout);
+            return;
+        }
+        var command = compiler(config, mac);
         command.addAll(flags);
-        command.addAll(List.of("-shared", input.toString()));
+        command.addAll(List.of(mac == null ? "-shared" : "-dynamiclib", input.toString()));
         if (linux) command.add("-lm");
         if (linux && config.analysis().enabled() && config.zig() == null) {
             // Ensure the host linker separates binding data from executable code. Zig does so by default.
             command.add("-Wl,-z,separate-code");
         }
 
-        int timeout = config.nativeLimits().timeoutSeconds();
         if (linux && sizes != null) {
             // Measure an unstripped link of the same input. Only the release link is packaged.
             Path unstripped = output.resolveSibling("with-symbols-" + output.getFileName());
@@ -255,9 +338,47 @@ enum NativeTarget {
         }
 
         // The compiler driver selects the target linker, including for cross-compilation.
-        if (!linux) command.add("-Wl,/Brepro");
-        command.addAll(List.of("-s", "-o", output.toString()));
+        if (mac != null) {
+            command.add("-Wl,-x,-install_name,@rpath/" + file);
+            // Strip debug-map entries carrying temporary source and object paths as well as local symbols.
+            command.add(mac.sdk() == null ? "-s" : "-Wl,-S,-adhoc_codesign");
+            if (config.analysis().enabled()) command.add("-Wl,-segprot,__NOBIND,r--,r--");
+        } else {
+            if (!linux) command.add("-Wl,/Brepro");
+            command.add("-s");
+        }
+        command.addAll(List.of("-o", output.toString()));
         execute(command, "Native release link for " + key, timeout);
+    }
+
+    void linkMacosSections(String clang, Path systemStub, Path object, Path output, int timeout)
+            throws IOException, InterruptedException {
+        // Zig's Mach-O linker folds named code sections into __text. Use ld64.lld to retain them.
+        execute(List.of(ld64Lld(clang), "-dylib", "-arch", macosArchitecture(), "-platform_version",
+            "macos", MACOS_MINIMUM, MACOS_MINIMUM, "-x", "-S", "-adhoc_codesign", "-install_name", "@rpath/" + file,
+            "-segprot", "__NOBIND", "r--", "r--", "-o", output.toString(), object.toString(), systemStub.toString()),
+            "Mach-O release link for " + key + " (requires ld64.lld or LD64_LLD)", timeout);
+    }
+
+    private static String ld64Lld(String clang) {
+        String configured = System.getenv("LD64_LLD");
+        if (configured != null && !configured.isBlank()) return configured;
+        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
+        String name = windows ? "ld64.lld.exe" : "ld64.lld";
+        if (clang != null) {
+            Path sibling = Path.of(clang).toAbsolutePath().resolveSibling(name);
+            if (Files.isExecutable(sibling)) return sibling.toString();
+        }
+        return name;
+    }
+
+    private static String capture(List<String> command, Path output, String stage, int timeout)
+            throws IOException, InterruptedException {
+        var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT)
+            .redirectOutput(output.toFile());
+        execute(builder, stage, timeout);
+        if (Files.size(output) > 64 * 1024) throw new IOException(stage + " output exceeds 64 KiB");
+        return Files.readString(output);
     }
 
     private static void execute(List<String> command, String stage, int timeout) throws IOException, InterruptedException {
@@ -270,7 +391,25 @@ enum NativeTarget {
         ProcessBuilder builder = new ProcessBuilder(command).inheritIO();
         if (directory != null) builder.directory(directory.toFile());
         if (errorLog != null) builder.redirectError(errorLog.toFile());
-        Process compiler = builder.start();
+        try {
+            execute(builder, stage, timeout);
+        } finally {
+            if (errorLog != null && Files.exists(errorLog)) {
+                try (var lines = Files.lines(errorLog)) {
+                    lines.forEach(diagnostic);
+                }
+            }
+        }
+    }
+
+    private static void execute(ProcessBuilder builder, String stage, int timeout)
+            throws IOException, InterruptedException {
+        Process compiler;
+        try {
+            compiler = builder.start();
+        } catch (IOException failure) {
+            throw new IOException(stage + " could not start " + builder.command().getFirst(), failure);
+        }
         try {
             if (!compiler.waitFor(timeout, TimeUnit.SECONDS))
                 throw new IOException(stage + " timed out after " + timeout + (timeout == 1 ? " second" : " seconds"));
@@ -280,11 +419,6 @@ enum NativeTarget {
             if (compiler.isAlive()) {
                 compiler.descendants().forEach(ProcessHandle::destroyForcibly);
                 compiler.destroyForcibly();
-            }
-            if (errorLog != null && Files.exists(errorLog)) {
-                try (var lines = Files.lines(errorLog)) {
-                    lines.forEach(diagnostic);
-                }
             }
         }
     }

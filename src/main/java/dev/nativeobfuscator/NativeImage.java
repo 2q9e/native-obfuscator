@@ -34,6 +34,7 @@ final class NativeImage {
                 case LINUX_ARM64 -> elf(image, 183, digest);
                 case WINDOWS_X64 -> pe(image, 0x8664, digest);
                 case WINDOWS_ARM64 -> pe(image, 0xaa64, digest);
+                case MACOS_X64, MACOS_ARM64 -> MachOImage.read(binary, target).executableBytes(digest);
             };
             if (size <= 0 || size > binary.length)
                 throw new IOException("Invalid executable section size for " + target.key);
@@ -128,6 +129,13 @@ final class NativeImage {
                 case LINUX_ARM64 -> elfSection(image, 183, sectionName, expected);
                 case WINDOWS_X64 -> peSection(image, 0x8664, sectionName, expected);
                 case WINDOWS_ARM64 -> peSection(image, 0xaa64, sectionName, expected);
+                case MACOS_X64, MACOS_ARM64 -> {
+                    var mach = MachOImage.read(binary, target);
+                    if (expected != null) yield mach.requireReadOnlySection(name, expected);
+                    var section = mach.findCodeSection(name);
+                    if (section == null) throw new IOException("Missing Mach-O code section " + name);
+                    yield section.bytes();
+                }
             };
         } catch (IndexOutOfBoundsException | ArithmeticException failure) {
             throw new IOException("Invalid native section table for " + target.key, failure);
@@ -258,7 +266,7 @@ final class NativeImage {
         return Short.toUnsignedInt(image.getShort(offset));
     }
 
-    private static void digestSection(ByteBuffer image, MessageDigest digest, long start, long length) {
+    static void digestSection(ByteBuffer image, MessageDigest digest, long start, long length) {
         if (digest == null) return;
         digest.update(ByteBuffer.allocate(Long.BYTES).putLong(length).array());
         digest.update(image.array(), (int) start, (int) length);
