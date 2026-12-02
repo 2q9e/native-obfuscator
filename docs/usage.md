@@ -268,6 +268,8 @@ Packaged Linux and macOS libraries omit local symbols. Windows builds suppress P
 
 Build the [LLVM pass plugin](../llvm/README.md) with the same LLVM version as `clang` and `opt`. The `compatibility` profile builds JNI code with standard optimization. `balanced` adds arithmetic substitutions. `aggressive` adds mixed Boolean-arithmetic substitutions and equivalent conditional paths. `maximum` increases the mixing budget and also flattens eligible functions into a shared dispatcher with seeded state labels. The build verifies IR after each LLVM pass and compares the final executable sections with a matching baseline.
 
+Successful LLVM builds include `llvmPipeline` and a `targets` array in the JSON output. Each target reports the packaged library and executable code sizes, the linked comparison with its baseline, and the plugin's pass counts with rejection reasons. The counts measure IR rewrites. The linked comparison shows whether the executable sections changed across the pipeline.
+
 ```sh
 "$tool" protect --input input.jar --output protected.jar \
   --include 'my/mod/Math#mix(II)I' \

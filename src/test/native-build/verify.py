@@ -87,8 +87,14 @@ def scoped(tool, original_jar, original, java, work, options):
     function_line = re.compile(r"native-obfuscator-function: pass=native-encode .* transformed=(\d+) .* method=(\S+)")
     reports = [(method, int(sites)) for sites, method in function_line.findall(result.stderr)]
     assert ("Arithmetic#calcInt(III)I",) == tuple(method for method, sites in reports if sites > 0), reports
-    assert all(line["result"] == "selected" for line in map(json.loads, result.stdout.splitlines()))
-    assert any(line["method"].startswith("Arithmetic#calcLong") for line in map(json.loads, result.stdout.splitlines()))
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    assert all(row["result"] == "selected" for row in records[:-1]), records
+    assert any(row["method"].startswith("Arithmetic#calcLong") for row in records[:-1]), records
+    report = records[-1]
+    assert "native-encode" in report["llvmPipeline"], report
+    target, = report["targets"]
+    assert target["executableBytes"] > 0 and target["libraryBytes"] > 0, target
+    assert any(entry["transformed"] > 0 for entry in target["llvmPasses"]), target
     assert execute(java, output) == original
     first = output.read_bytes()
     run(command)
@@ -99,6 +105,9 @@ def scoped(tool, original_jar, original, java, work, options):
     result = run(command)
     assert not any(int(sites) for sites, _ in function_line.findall(result.stderr))
     assert "LLVM pipeline left final executable sections unchanged" in result.stderr
+    target, = json.loads(result.stdout.splitlines()[-1])["targets"]
+    assert not target["llvmComparison"]["executableChanged"], target
+    assert target["llvmPasses"] and all(entry["transformed"] == 0 for entry in target["llvmPasses"]), target
     assert execute(java, output) == original
 
     values.update({"analysisResistance": "balanced", "analysisHelperMethods": 0, "analysisDecoyMethods": 0})

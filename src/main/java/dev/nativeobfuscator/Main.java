@@ -414,7 +414,7 @@ public final class Main {
         return Protector.run(config, decision -> {
             collect.accept(decision);
             System.out.println(gson.toJson(decision));
-        }, analysis -> System.out.println(gson.toJson(analysis)));
+        }, analysis -> System.out.println(gson.toJson(analysis)), llvm -> System.out.println(gson.toJson(llvm)));
     }
 
     private static void warnJvmCompatibility() {

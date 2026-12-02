@@ -100,6 +100,15 @@ final class Protector {
         }
     }
 
+    record LlvmBuildReport(String llvmPipeline, List<LlvmTargetReport> targets) {
+        LlvmBuildReport {
+            targets = List.copyOf(targets);
+        }
+    }
+
+    record LlvmTargetReport(String target, int libraryBytes, long executableBytes,
+                            NativeTarget.LinkedComparison llvmComparison, List<NativeTarget.LlvmPassReport> llvmPasses) {}
+
     private record MethodMetrics(int instructions, int branches) {}
     private record Binding(MethodNode method, String symbol, String c, List<MethodNode> bridges) {}
 
@@ -109,10 +118,11 @@ final class Protector {
     }
 
     static int run(Config config, Consumer<Decision> report) throws IOException, InterruptedException {
-        return run(config, report, analysis -> {});
+        return run(config, report, analysis -> {}, llvm -> {});
     }
 
-    static int run(Config config, Consumer<Decision> report, Consumer<AnalysisReport> analysisReport)
+    static int run(Config config, Consumer<Decision> report, Consumer<AnalysisReport> analysisReport,
+                   Consumer<LlvmBuildReport> llvmReport)
             throws IOException, InterruptedException {
         var original = Archive.readWithLayout(config.input);
         var files = ClassPaths.remap(original.entries(), config.classPaths);
@@ -283,6 +293,7 @@ final class Protector {
             if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
+            var llvmTargets = new ArrayList<LlvmTargetReport>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);
             for (NativeTarget target : config.targets) {
                 Consumer<Map<String, Long>> sizes = config.reportNativeSizes
@@ -312,6 +323,9 @@ final class Protector {
                     targetAnalysis.add(new TargetAnalysis(target.key, binary.length, build.executableBytes(), helpers,
                         AnalysisUtilitySections.require(binary, target, utilitySections),
                         build.llvmComparison(), build.llvmPasses()));
+                } else if (build.llvmComparison() != null) {
+                    llvmTargets.add(new LlvmTargetReport(target.key, binary.length, build.executableBytes(),
+                        build.llvmComparison(), build.llvmPasses()));
                 }
                 String base = RESOURCE + id + "/" + target.key + "/" + target.file;
                 packaged.put(base, binary);
@@ -332,6 +346,8 @@ final class Protector {
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
                     "packaged", "native-registration", nativePlan, targetAnalysis, artifact));
+            else if (!llvmTargets.isEmpty())
+                llvmReport.accept(new LlvmBuildReport(config.llvmPasses, llvmTargets));
         } finally {
             try (var paths = Files.walk(workspace)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
