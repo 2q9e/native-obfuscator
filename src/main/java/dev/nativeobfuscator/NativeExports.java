@@ -16,6 +16,7 @@ final class NativeExports {
             case LINUX_ARM64 -> requireElfFunction(binary, 183, name);
             case WINDOWS_X64 -> requirePeFunction(binary, 0x8664, name);
             case WINDOWS_ARM64 -> requirePeFunction(binary, 0xaa64, name);
+            case MACOS_X64, MACOS_ARM64 -> MachOImage.read(binary, target).requireExport(name);
         }
     }
 

@@ -530,7 +530,7 @@ final class Protector {
                 AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy) throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(\"" + utilitySection + "\"))) ", null, hierarchy);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy);
         if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy);
         return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy);
     }

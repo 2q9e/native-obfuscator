@@ -1086,6 +1086,15 @@ public final class MethodCompiler {
             #include <math.h>
             #include <string.h>
             #include <stdio.h>
+
+            #if defined(__APPLE__) && defined(__MACH__)
+            #define NATIVE_CODE_SECTION(name) "__TEXT," name ",regular,pure_instructions"
+            #define NATIVE_BINDING_SECTION(name) "__NOBIND," name
+            #else
+            #define NATIVE_CODE_SECTION(name) name
+            #define NATIVE_BINDING_SECTION(name) name
+            #endif
+
             typedef union { jint i; jlong j; jfloat f; jdouble d; jobject r; } Value;
 
             static inline void remember_local(jobject *owned, jint *size, jobject ref, jclass declaring) {

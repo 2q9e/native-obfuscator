@@ -85,7 +85,7 @@ final class AnalysisNative {
         }
 
         String rootAttribute() {
-            return enabled() ? "__attribute__((section(\"" + rootSection + "\"))) " : "";
+            return enabled() ? "__attribute__((section(NATIVE_CODE_SECTION(\"" + rootSection + "\")))) " : "";
         }
 
         String support() {
@@ -97,7 +97,7 @@ final class AnalysisNative {
         private String header(Helper part) {
             String type = wide(opcode) ? "uint64_t" : "uint32_t";
             // Hidden linkage keeps the arithmetic generic during frontend optimization.
-            return "__attribute__((noinline, visibility(\"hidden\"), section(\"" + part.section() + "\"))) "
+            return "__attribute__((noinline, visibility(\"hidden\"), section(NATIVE_CODE_SECTION(\"" + part.section() + "\")))) "
                 + type + " " + part.name() + "(" + type + " a, " + type + " b)";
         }
 

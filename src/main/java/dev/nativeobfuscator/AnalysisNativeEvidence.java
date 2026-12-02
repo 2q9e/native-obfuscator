@@ -24,6 +24,7 @@ import dev.nativeobfuscator.AnalysisNative.Selection;
 /** Checks direct control-flow edges in the exact stripped image supplied by the native link. */
 final class AnalysisNativeEvidence {
     private static final int MAX_DISASSEMBLY = 4 * 1024 * 1024;
+    private static final int MAX_LINKED_BYTES = 128 * 1024 * 1024;
     private static final int MAX_ROOT_BYTES = 64 * 1024;
     private static final int MAX_HELPER_BYTES = 1024;
     private static final Pattern SECTION = Pattern.compile(
@@ -62,12 +63,16 @@ final class AnalysisNativeEvidence {
             throws InterruptedException {
         if (selected.isEmpty()) return List.of();
         if (objdump == null) return unavailable(selected, "linked disassembly tool was not configured");
-        boolean arm = target == NativeTarget.LINUX_ARM64 || target == NativeTarget.WINDOWS_ARM64;
+        boolean arm = target == NativeTarget.LINUX_ARM64 || target == NativeTarget.WINDOWS_ARM64
+            || target == NativeTarget.MACOS_ARM64;
+        boolean macos = target == NativeTarget.MACOS_X64 || target == NativeTarget.MACOS_ARM64;
         String format = switch (target) {
             case LINUX_X64 -> "elf64-x86-64";
             case LINUX_ARM64 -> "elf64-littleaarch64";
             case WINDOWS_X64 -> "coff-x86-64";
             case WINDOWS_ARM64 -> "coff-arm64";
+            case MACOS_X64 -> "mach-o 64-bit x86-64";
+            case MACOS_ARM64 -> "mach-o arm64";
         };
 
         Map<String, Section> sections;
@@ -75,7 +80,8 @@ final class AnalysisNativeEvidence {
             String disassembled = disassemble(library, objdump, selected);
             if (disassembled.lines().noneMatch(line -> line.stripTrailing().endsWith("file format " + format)))
                 return unavailable(selected, "linked disassembly did not identify the expected " + format + " image");
-            sections = parse(disassembled);
+            sections = parse(disassembled, macos);
+            if (macos) verifyMachOSections(library, target, selected, sections);
         } catch (IOException | NumberFormatException problem) {
             return unavailable(selected, problem.getMessage());
         }
@@ -202,7 +208,7 @@ final class AnalysisNativeEvidence {
         }
     }
 
-    private static Map<String, Section> parse(String disassembled) throws IOException {
+    private static Map<String, Section> parse(String disassembled, boolean macos) throws IOException {
         Map<String, Section> sections = new HashMap<>();
         Section active = null;
         for (String line : disassembled.split("\\R")) {
@@ -216,7 +222,9 @@ final class AnalysisNativeEvidence {
                 continue;
             }
             if (line.startsWith(DISASSEMBLY) && line.endsWith(":")) {
-                active = sections.get(line.substring(DISASSEMBLY.length(), line.length() - 1));
+                String name = line.substring(DISASSEMBLY.length(), line.length() - 1);
+                if (macos && name.startsWith("__TEXT,")) name = name.substring("__TEXT,".length());
+                active = sections.get(name);
                 continue;
             }
             if (active == null) continue;
@@ -236,6 +244,29 @@ final class AnalysisNativeEvidence {
                 throw new IOException("Duplicate instruction address in linked disassembly");
         }
         return sections;
+    }
+
+    private static void verifyMachOSections(Path library, NativeTarget target, List<Selection> selected,
+                                            Map<String, Section> disassembled) throws IOException {
+        byte[] bytes;
+        try (var input = Files.newInputStream(library)) {
+            bytes = input.readNBytes(MAX_LINKED_BYTES + 1);
+        }
+        if (bytes.length > MAX_LINKED_BYTES) throw new IOException("Mach-O library exceeds the analysis size limit");
+        MachOImage image = MachOImage.read(bytes, target);
+        for (Selection site : selected) {
+            verifyMachOSection(image, disassembled, site.rootSection());
+            for (var helper : site.helpers()) verifyMachOSection(image, disassembled, helper.section());
+        }
+    }
+
+    private static void verifyMachOSection(MachOImage image, Map<String, Section> disassembled, String name)
+            throws IOException {
+        MachOImage.CodeSection binary = image.findCodeSection(name);
+        Section text = disassembled.get(name);
+        if (binary == null && text == null) return;
+        if (binary == null || text == null || binary.address() != text.address() || binary.bytes() != text.bytes())
+            throw new IOException("Mach-O code section disagrees with linked disassembly: " + name);
     }
 
     private static Instruction reachableTransfer(Section root, long helper, boolean arm) {

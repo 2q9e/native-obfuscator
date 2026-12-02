@@ -56,7 +56,7 @@ final class AnalysisBinding {
                 .append(",\n");
         }
         return """
-            static const unsigned char registration_binding[] __attribute__((used, section("%s"))) = {
+            static const unsigned char registration_binding[] __attribute__((used, section(NATIVE_BINDING_SECTION("%s")))) = {
             %s};
 
             static int check_registration_digest(jint index, const unsigned char actual[32]) {
@@ -73,7 +73,7 @@ final class AnalysisBinding {
     static String source(byte[] binding) {
         String payload = HexFormat.ofDelimiter(", ").withPrefix("0x").formatHex(binding);
         return """
-            static const unsigned char analysis_binding[] __attribute__((used, section("%s"))) = {
+            static const unsigned char analysis_binding[] __attribute__((used, section(NATIVE_BINDING_SECTION("%s")))) = {
                 %s
             };
 
