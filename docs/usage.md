@@ -4,7 +4,7 @@ See the [project overview and benchmarks](../README.md) and the [release install
 
 ## Quick start
 
-The commands below use a Linux shell, JDK 21 or 25, an installed Gradle 9.3.1, and a C11 compiler on `PATH`. Set `GRADLE_HOME` or add Gradle to `PATH` before building.
+The commands below use a Linux or macOS shell, JDK 21 or 25, an installed Gradle 9.3.1, and a C11 compiler on `PATH`. Set `GRADLE_HOME` or add Gradle to `PATH` before building.
 
 ```sh
 git clone https://github.com/2q9e/native-obfuscator.git
@@ -251,15 +251,18 @@ any owners or descriptors used by JNI.
 | --- | --- | --- |
 | Linux | `x86_64-linux` | `aarch64-linux` |
 | Windows | `x86_64-windows` | `aarch64-windows` |
+| macOS | `x86_64-macos` | `aarch64-macos` |
 
-A default Linux build targets the host. Use [Zig 0.15.2](https://ziglang.org/download/) to select another target or bundle all four libraries:
+A default build targets the host OS and the architecture of the JVM running the CLI. On macOS, the host build uses the C compiler and SDK from Xcode or the Command Line Tools. The resulting libraries target macOS 11 or later. Set `CC` to use another compatible compiler. Use [Zig 0.15.2](https://ziglang.org/download/) for Windows builds and cross-compilation. `--target all` builds all six libraries. Repeat `--target` to select a smaller set.
+
+For a Zig build targeting macOS with `--analysis-resistance` enabled, install LLVM's `ld64.lld` and make it available on `PATH` or set `LD64_LLD` to its executable path. The linker preserves the executable sections and read-only binding data checked during staging and verification.
 
 ```sh
 "$tool" protect --input input.jar --output protected.jar \
   --include 'my/mod/Math#mix(II)I' --target all --zig /path/to/zig
 ```
 
-Packaged Linux libraries omit the local symbol table. Windows builds suppress PDB references. The loader selects the library for the current OS and CPU architecture and checks its checksum. JNI registration names and descriptors are stored with the Java-side registration data. They remain visible in the JAR's Java declarations. End users need a compatible JVM. On Java 25, enable native access with `--enable-native-access=ALL-UNNAMED` for classpath launches or name the module containing the loader for modular launches.
+Packaged Linux and macOS libraries omit local symbols. Windows builds suppress PDB references. The loader selects the library for the current OS and JVM architecture and checks its checksum. For example, an x64 JVM running through Rosetta loads the x64 macOS library. JNI registration names and descriptors are stored with the Java-side registration data. They remain visible in the JAR's Java declarations. End users need a compatible JVM. On Java 25, enable native access with `--enable-native-access=ALL-UNNAMED` for classpath launches or name the module containing the loader for modular launches.
 
 ## LLVM obfuscation
 

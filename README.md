@@ -8,7 +8,7 @@ The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protectio
 
 ## Supported targets
 
-The CLI packages native libraries for Linux x64, Linux ARM64, Windows x64, and Windows ARM64. CI runs differential tests on Java 21 and 25, builds the LLVM plugin against LLVM 22 and 23, and executes protected JARs on all four targets. See the [verification report](docs/verification.md) for test scope and results.
+The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64. CI runs differential tests on Java 21 and 25, builds the LLVM plugin against LLVM 22 and 23, and executes protected JARs across the target matrix. See the [verification report](docs/verification.md) for test scope and results.
 
 ## Benchmarks
 

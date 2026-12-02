@@ -7,12 +7,13 @@ verification matrix, builds the versioned CLI archives, generates release notes
 and an SPDX inventory, and verifies signed attestations before creating the
 release.
 
-On Linux x64 or ARM64, extract the TAR archive and run
+On Linux or macOS (x64 or ARM64), extract the TAR archive and run
 `native-obfuscator/bin/native-obfuscator --version`. On Windows x64 or ARM64,
 extract the ZIP archive and run
 `native-obfuscator\bin\native-obfuscator.bat --version`. Both archives contain
 the same Java application and dependencies. Use JDK 21 or 25 with its JNI
-headers, and use Zig for Windows builds or cross-compilation. See the
+headers. For native builds on macOS, install Xcode or its Command Line Tools.
+Use Zig for Windows builds or cross-compilation. See the
 [native target options](usage.md#native-targets).
 
 The release workflow packages the tested Fedora Linux x64 and ARM64 LLVM 22 and 23

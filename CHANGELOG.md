@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added macOS x64 and ARM64 JNI builds, LLVM protection, and staged verification.
 - Added LLVM 22 and 23 plugin builds, pass verification, scoped presets, and
   randomized native differential tests.
 - Expanded JNI coverage for reference constants, alternate lambda factories,
