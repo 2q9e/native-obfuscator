@@ -149,6 +149,9 @@ switch cases across the function. The default `max=16` counts one site per
 branch and one per non-default switch case. A switch with no cases counts as
 one site. If the function exceeds the cap or uses unsupported control flow or
 value types such as x86 AMX tiles, the pass keeps its body unchanged.
+A function with an unsized value that would need a stack slot, such as a
+heterogeneous aggregate containing an SVE vector, is reported under
+`skipped_type`.
 The `maximum` CLI preset runs this pass after its other LLVM passes. For an
 explicit pipeline use `native-dispatch<seed=42;max=16;prefix=method_>`.
 
@@ -157,7 +160,9 @@ relations, 128 loop lengths, and 133 switch inputs. It covers a loop with
 critical edges and PHIs, switches with shared destinations, and explicit memory
 effects. It also checks seed reproducibility, budget rejection, and shared
 backward branch destinations in x86-64 and AArch64 machine code on Linux,
-Windows, and macOS. The dispatcher can increase code size and slow loops.
+Windows, and macOS. The SVE fixture verifies skip reasons and retained
+function bodies and compiles both original and dispatched IR to AArch64
+objects. The dispatcher can increase code size and slow loops.
 Measuring reconstruction difficulty requires a separate decompiler or analyst
 benchmark.
 

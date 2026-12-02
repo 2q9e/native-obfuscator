@@ -204,6 +204,7 @@ def test(args, work):
                 assert first_output != output.read_bytes()
 
     test_compare(args, work, tool, driver, triple)
+    test_dispatch_sve(work, tool, driver)
 
 
 def compare_fixture():
@@ -436,6 +437,35 @@ def test_compare(args, work, tool, driver, triple):
         assert len(mnemonics(tool("llvm-objdump"), "method_compare_loop", dispatched_obj, macho=macho)) > 10
         check_dispatch_branches(tool("llvm-objdump"), work / f"{baseline.stem}-{target}.o",
                                 dispatched_obj, target, macho=macho)
+
+
+def test_dispatch_sve(work, tool, driver):
+    baseline = work / "dispatch-sve.bc"
+    dispatched = work / "dispatch-sve-result.bc"
+    run(tool("opt"), "-passes=verify", FIXTURES / "dispatch-sve.ll", "-o", baseline)
+    _, log = run(*driver, "-passes=native-dispatch,verify", baseline, "-o", dispatched)
+    before, after = (function_bodies(run(tool("opt"), "-S", bitcode, "-o", "-")[0])
+                     for bitcode in (baseline, dispatched))
+    reports, _ = verify_reports(log, "native-dispatch", before)
+    for name, sites in (("method_unsized_phi", 2), ("method_unsized_cross_block", 1)):
+        report = reports[name]
+        assert report["candidates"] == report["skipped_type"] == sites, report
+        assert report["eligible"] == report["transformed"] == 0, report
+        assert after[name] == before[name], name
+
+    for name, sites in (("method_unsized_local", 1), ("method_sized_phi", 3)):
+        report = reports[name]
+        assert report["candidates"] == report["eligible"] == report["transformed"] == sites, report
+        assert report["skipped_type"] == 0, report
+        assert "switch i32" in after[name], name
+    assert "alloca %heterogeneous" not in after["method_unsized_local"]
+    assert "alloca %homogeneous" in after["method_sized_phi"]
+    assert " phi " not in after["method_sized_phi"]
+
+    for bitcode in (baseline, dispatched):
+        run(tool("llc"), "-O=2", "-mattr=+sve", "-filetype=obj",
+            bitcode, "-o", bitcode.with_suffix(".o"))
+    print("AArch64 SVE codegen passed for retained and dispatched functions", flush=True)
 
 
 def disassembly(objdump, symbol, binary, *, macho=False):

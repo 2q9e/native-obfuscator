@@ -173,6 +173,12 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
       if (Type->isTokenTy() || Type->isX86_AMXTy() ||
           Type->containsNonLocalTargetExtType())
         return DispatchSafety::UnsupportedType;
+      // RegToMem tries to spill used PHIs and leaves other unsized values in
+      // SSA form. The dispatcher needs those values to stay within one block.
+      if (!Instruction.use_empty() && !Type->isSized() &&
+          (llvm::isa<llvm::PHINode>(Instruction) ||
+           Instruction.isUsedOutsideOfBlock(&Block)))
+        return DispatchSafety::UnsupportedType;
     }
   }
   return DispatchSafety::Safe;
