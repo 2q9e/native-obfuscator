@@ -41,16 +41,28 @@ public final class NativeRuntime {
     private static void load() {
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
         String arch = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
-        String platform = os.startsWith("windows") ? "windows" : os.equals("linux") ? "linux" : "";
+        String platform;
+        String binary;
+        if (os.startsWith("windows")) {
+            platform = "windows";
+            binary = "protected.dll";
+        } else if (os.equals("linux")) {
+            platform = "linux";
+            binary = "libprotected.so";
+        } else if (os.equals("mac os x") || os.equals("macos") || os.equals("darwin")) {
+            platform = "macos";
+            binary = "libprotected.dylib";
+        } else {
+            throw new UnsatisfiedLinkError("Unsupported native target " + os + "/" + arch);
+        }
         String machine = switch (arch) {
             case "amd64", "x86_64" -> "x86_64";
             case "aarch64", "arm64" -> "aarch64";
             default -> "";
         };
-        if (platform.isEmpty() || machine.isEmpty())
+        if (machine.isEmpty())
             throw new UnsatisfiedLinkError("Unsupported native target " + os + "/" + arch);
 
-        String binary = platform.equals("windows") ? "protected.dll" : "libprotected.so";
         // This code runs on the first native call. Avoid linking dynamic
         // string concatenation call sites just to look up the two resources.
         String libraryPath = new StringBuilder(resourceRoot()).append(machine).append('-')
