@@ -299,6 +299,10 @@ final class Workflow {
                 errors.add("Native library name does not match target " + target);
             try {
                 NativeImage.executableBytes(entry.getValue(), nativeTarget);
+                if (!analysis.enabled()) {
+                    String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
+                    NativeExports.requireFunction(entry.getValue(), nativeTarget, Protector.registrationExport(loader, false));
+                }
             } catch (IOException invalid) {
                 errors.add("Invalid native library for " + target + ": " + invalid.getMessage());
             }

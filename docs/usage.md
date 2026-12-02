@@ -68,7 +68,7 @@ Use `--analysis-resistance balanced` to package executable utility methods, outl
 
 ## Staged release workflow
 
-Use harden to create a protected staging JAR and run structural checks on its method coverage, runtime resources, native libraries, and SHA-256 sidecars. The --dry-run option reports eligible methods without writing output.
+Use harden to create a protected staging JAR and run structural checks on its method coverage, runtime resources, native libraries, and SHA-256 sidecars. Each native library must export the JNI registration function for that build. The --dry-run option reports eligible methods without writing output.
 
 The final JSON record includes `methodSelection`. It separates selected input
 methods from generated utility methods and counts exclusions and unsupported

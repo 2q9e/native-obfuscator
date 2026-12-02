@@ -2,6 +2,7 @@
 """Exercise native compilation limits and preset scoping through the installed CLI."""
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -48,6 +49,7 @@ def limits(tool, common, work, original, java):
         library, = (item for item in archive.infolist() if item.filename.endswith((".so", ".dylib")))
     run([*command, "--max-native-bytes", str(library.file_size)])
     assert execute(java, output) == original
+    reject_mismatched_library(tool, common, output, library.filename, work)
     first = output.read_bytes()
     if library.filename.endswith(".dylib"):
         result = run([*command, "--report-native-sizes"], expected=2)
@@ -61,6 +63,26 @@ def limits(tool, common, work, original, java):
         with zipfile.ZipFile(output) as with_sizes:
             with zipfile.ZipFile(io.BytesIO(first)) as without_sizes:
                 assert with_sizes.read(library.filename) == without_sizes.read(library.filename)
+
+
+def reject_mismatched_library(tool, common, staged, library_name, work):
+    donor = work / "other-method.jar"
+    selection = ["Arithmetic#calcLong(JJI)J" if arg == "Arithmetic#calcInt(III)I" else arg for arg in common]
+    run([tool, "protect", *selection, "--output", donor])
+    with zipfile.ZipFile(donor) as other:
+        donor_library, = (name for name in other.namelist() if name.endswith((".so", ".dylib")))
+        assert donor_library != library_name
+        replacement = other.read(donor_library)
+    changes = {library_name: replacement,
+               library_name + ".sha256": hashlib.sha256(replacement).hexdigest().encode("ascii")}
+    mismatch = work / "mismatched-library.jar"
+    with zipfile.ZipFile(staged) as original, zipfile.ZipFile(mismatch, "w") as archive:
+        for item in original.infolist():
+            data = changes[item.filename] if item.filename in changes else original.read(item)
+            archive.writestr(item, data)
+    result = run([tool, "verify", *common, "--staged", mismatch], expected=1)
+    report = json.loads(result.stdout.splitlines()[-1])["verification"]
+    assert not report["structurallyValid"] and any("native export" in error for error in report["errors"]), report
 
 
 def execute(java, jar):

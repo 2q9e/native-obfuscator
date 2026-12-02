@@ -314,6 +314,13 @@ final class Protector {
                         throw new IOException("Native analysis binding invalid for " + target.key + ": "
                             + failure.getMessage(), failure);
                     }
+                } else {
+                    try {
+                        NativeExports.requireFunction(binary, target, registrationExport(loader, false));
+                    } catch (IOException failure) {
+                        throw new IOException("Invalid native registration export for " + target.key + ": "
+                            + failure.getMessage(), failure);
+                    }
                 }
                 if (analysisPlan != null) {
                     List<AnalysisNative.Evidence> helpers = nativePlan == null ? List.of()
