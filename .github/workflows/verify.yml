@@ -41,7 +41,7 @@ jobs:
         env:
           EXPECTED_LLVM: ${{ matrix.llvm }}
         run: |
-          dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel llvm llvm-devel llvm-static make python3 tar xz
+          dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel lld llvm llvm-devel llvm-static make python3 tar xz
           printf '/usr/lib64/llvm%s/bin\n' "$EXPECTED_LLVM" >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -103,7 +103,7 @@ jobs:
         with:
           name: cross-built-fixture
           path: fixture
-      - name: Build the LLVM differential JAR for all four targets
+      - name: Build and verify the LLVM differential JAR for all targets
         if: matrix.arch == 'x86_64'
         shell: bash
         env:
@@ -111,9 +111,9 @@ jobs:
         run: |
           export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
           tar -xJf zig-x86_64-linux-0.15.2.tar.xz
-          build/install/native-obfuscator/bin/native-obfuscator protect \
+          build/install/native-obfuscator/bin/native-obfuscator harden \
             --input fixture/original.jar --output "fixture/llvm-$LLVM_MAJOR-maximum.jar" --include 'Arithmetic#calc*' \
-            --unsupported retain --target all --zig "$PWD/zig-x86_64-linux-0.15.2/zig" \
+            --unsupported retain --padding off --target all --zig "$PWD/zig-x86_64-linux-0.15.2/zig" \
             --clang "$(command -v clang)" --llvm-opt "$(command -v opt)" \
             --llvm-plugin build/llvm-ci/NativeEncode.so --profile maximum --seed 42 \
             2>&1 | tee build/llvm-results/cross-build.log
@@ -228,9 +228,9 @@ jobs:
           mkdir -p build/analysis-unit
           libs='build/install/native-obfuscator/lib/*'
           javac --release 21 -cp "$libs" -d build/analysis-unit \
-            src/test/analysis/{AnalysisConfigTest,AnalysisCorpusTest,AnalysisDecoysTest,AnalysisManifestTest,AnalysisNativeTest,ArchiveLimitsTest,NativeBindingTest}.java
+            src/test/analysis/{AnalysisConfigTest,AnalysisCorpusTest,AnalysisDecoysTest,AnalysisManifestTest,AnalysisNativeTest,ArchiveLimitsTest,MachOImageTest,NativeBindingTest}.java
           classpath="build/analysis-unit:$libs"
-          for test in AnalysisConfigTest AnalysisCorpusTest AnalysisDecoysTest AnalysisNativeTest ArchiveLimitsTest NativeBindingTest; do
+          for test in AnalysisConfigTest AnalysisCorpusTest AnalysisDecoysTest AnalysisNativeTest ArchiveLimitsTest MachOImageTest NativeBindingTest; do
             java -Xverify:all -cp "$classpath" "dev.nativeobfuscator.$test"
           done
           java -Xverify:all -cp "$classpath" AnalysisManifestTest
@@ -263,13 +263,14 @@ jobs:
           path: native-obfuscator-cli.tar.gz
           if-no-files-found: error
           retention-days: 3
-      - name: Locate a supported LLVM disassembler
+      - name: Locate LLVM disassembly and Mach-O linking tools
         shell: bash
         run: |
-          if ! command -v llvm-objdump >/dev/null; then
+          if ! command -v llvm-objdump >/dev/null || ! command -v ld64.lld >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y llvm
+            sudo apt-get install -y llvm lld
           fi
+          command -v ld64.lld
           printf 'LLVM_OBJDUMP=%s\n' "$(command -v llvm-objdump)" >> "$GITHUB_ENV"
       - name: Download the pinned Zig release
         shell: bash
@@ -303,9 +304,14 @@ jobs:
           mkdir -p fixture/classes
           javac --release 25 -d fixture/classes src/test/fixtures/Arithmetic.java
           jar --create --file fixture/original.jar --main-class Arithmetic -C fixture/classes .
-          build/install/native-obfuscator/bin/native-obfuscator protect \
-            --input fixture/original.jar --output fixture/protected.jar --include 'Arithmetic#calc*' \
-            --unsupported retain --target all --zig "$PWD/zig-x86_64-linux-0.15.2/zig"
+          tool=build/install/native-obfuscator/bin/native-obfuscator
+          common=(--input fixture/original.jar --include 'Arithmetic#calc*' --unsupported retain
+            --target all --zig "$PWD/zig-x86_64-linux-0.15.2/zig")
+          "$tool" protect "${common[@]}" --output fixture/protected.jar
+          repeat=$(mktemp -d "$RUNNER_TEMP/native-obfuscator-repeat.XXXXXXXX")
+          trap 'rm -rf -- "$repeat"' EXIT
+          "$tool" protect "${common[@]}" --output "$repeat/protected.jar"
+          cmp fixture/protected.jar "$repeat/protected.jar"
       - name: Verify and package the analysis profiles for the runtime matrix
         shell: bash
         run: |
@@ -347,7 +353,7 @@ jobs:
   runtime:
     needs: [cross-build, llvm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.timeout || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -361,7 +367,16 @@ jobs:
           - runner: windows-11-arm
             arch: arm64
             distribution: zulu
+          - runner: macos-15-intel
+            arch: x64
+          - runner: macos-15
+            arch: arm64
+            timeout: 20
     steps:
+      - if: runner.os == 'macOS'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: ${{ matrix.distribution || 'temurin' }}
@@ -427,7 +442,7 @@ jobs:
           if grep -F 'WARNING in native method' protected.log; then
             exit 1
           fi
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' || runner.os == 'macOS'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: native-obfuscator-cli
@@ -439,6 +454,68 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\native-obfuscator\bin\native-obfuscator.bat --help
           exit $LASTEXITCODE
+      - name: Build and verify with the macOS system compiler
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CC: /usr/bin/clang
+          JAVA_RELEASE: '25'
+        run: |
+          mkdir -p build/install
+          tar -xzf native-obfuscator-cli.tar.gz -C build/install
+          tool="$PWD/build/install/native-obfuscator/bin/native-obfuscator"
+          bash src/test/integration.sh "$tool" 2>&1 | tee macos-differential.log
+          python3 src/test/native-build/verify.py "$tool" 2>&1 | tee macos-native-build.log
+          export LLVM_OBJDUMP="$(brew --prefix llvm@18)/bin/llvm-objdump"
+          test -x "$LLVM_OBJDUMP"
+          "$tool" harden --input fixture/original.jar --output fixture/macos-host.jar \
+            --include 'Arithmetic#calc*' --unsupported retain --padding off \
+            --analysis-resistance maximum 2>&1 | tee macos-native-harden.log
+          java -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
+            -jar fixture/macos-host.jar > macos-host.txt 2> macos-host.log || {
+              cat macos-host.log >&2
+              exit 1
+            }
+          cmp original.txt macos-host.txt
+          if grep -F 'WARNING in native method' macos-host.log; then
+            exit 1
+          fi
+      - name: Build and verify with a macOS LLVM plugin
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install llvm@22
+          llvm_bin="$(brew --prefix llvm@22)/bin"
+          version=$("$llvm_bin/llvm-config" --version)
+          test "${version%%.*}" = 22
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export LLVM_OBJDUMP="$llvm_bin/llvm-objdump"
+          cmake -S llvm -B build/llvm-ci -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$("$llvm_bin/llvm-config" --cmakedir)" 2>&1 | tee macos-llvm-configure.log
+          cmake --build build/llvm-ci --parallel 2 2>&1 | tee macos-llvm-build.log
+          ctest --test-dir build/llvm-ci --output-on-failure --no-tests=error 2>&1 | tee macos-llvm-ctest.log
+          plugin="$PWD/build/llvm-ci/NativeEncode.so"
+          if [[ ! -f "$plugin" ]]; then
+            plugin="$PWD/build/llvm-ci/NativeEncode.dylib"
+          fi
+          test -f "$plugin"
+          tool="$PWD/build/install/native-obfuscator/bin/native-obfuscator"
+          llvm_options=(--clang "$llvm_bin/clang" --llvm-opt "$llvm_bin/opt" --llvm-plugin "$plugin")
+          python3 src/test/native-build/verify.py "$tool" "${llvm_options[@]}" 2>&1 | tee macos-llvm-scoped.log
+          "$tool" harden --input fixture/original.jar --output fixture/macos-host-llvm.jar \
+            --include 'Arithmetic#calc*' --unsupported retain --padding off --analysis-resistance maximum \
+            "${llvm_options[@]}" --profile maximum --seed 42 2>&1 | tee macos-llvm-harden.log
+          java -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
+            -jar fixture/macos-host-llvm.jar > macos-host-llvm.txt 2> macos-host-llvm.log || {
+              cat macos-host-llvm.log >&2
+              exit 1
+            }
+          cmp original.txt macos-host-llvm.txt
+          if grep -F 'WARNING in native method' macos-host-llvm.log; then
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
