@@ -31,12 +31,17 @@ TARGETS = {
     "aarch64-linux": "elf64-littleaarch64",
     "x86_64-windows": "coff-x86-64",
     "aarch64-windows": "coff-arm64",
+    "x86_64-macos": "mach-o 64-bit x86-64",
+    "aarch64-macos": "mach-o arm64",
 }
+LIBRARIES = {"linux": "libprotected.so", "windows": "protected.dll", "macos": "libprotected.dylib"}
 BATCH = 32
 SECTION = re.compile(r"\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+TEXT(?:\s.*)?", re.I)
 INSTRUCTION = re.compile(r"\s*([0-9a-f]+):\s+([0-9a-f]{8}\s+|(?:[0-9a-f]{2}\s+)+)(\S+)\s*(.*)", re.I)
 LABEL = re.compile(r"([0-9a-f]+) <.+>:", re.I)
 STATIC_SYMBOL = re.compile(r"[0-9a-f]+\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(\S+)", re.I)
+MACHO_STATIC_SYMBOL = re.compile(r"[0-9a-f]+\s+.*?\s+\S+,(\S+)\s+(\S+)", re.I)
+MACHO_EXPORT = re.compile(r"\s*0x[0-9a-f]+\s+(\S+)(?:\s+.*)?", re.I)
 DYNAMIC_SYMBOL = re.compile(r"[0-9a-f]+\s+[gw]\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(.*)", re.I)
 IMMEDIATE = re.compile(r"(?:\$|#)(-?(?:0x[0-9a-f]+|[0-9]+))\b", re.I)
 BRANCH_TARGET = re.compile(r"(?:^|,)\s*0x([0-9a-f]+)(?=\s|$)", re.I)
@@ -61,6 +66,20 @@ def run(argv, log, env, timeout=180):
 def java_tool(name):
     home = os.environ.get("JAVA_HOME")
     return Path(home) / "bin" / (name + (".exe" if os.name == "nt" else "")) if home else name
+
+
+def java_host(properties):
+    values = {key: value.strip().lower()
+              for key, value in re.findall(r"^\s*(os.arch|os.name)\s*=\s*(.+)$", properties, re.M)}
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(values.get("os.arch"), values.get("os.arch"))
+    system = values.get("os.name", "")
+    if system.startswith("windows"):
+        system = "windows"
+    elif system in {"mac os x", "darwin"}:
+        system = "macos"
+    host = f"{arch}-{system}"
+    require(host in TARGETS, f"Unsupported Java host {host}")
+    return host
 
 
 def unsigned(bits):
@@ -224,27 +243,35 @@ def bytecode_metrics(disassembly, truth):
     }
 
 
-def symbol_metrics(lines, sections):
+def symbol_metrics(lines, sections, exports_trie):
     table = ""
     static = set()
     exports = set()
+    static_symbol = MACHO_STATIC_SYMBOL if exports_trie is not None else STATIC_SYMBOL
     for line in lines:
         if line in {"SYMBOL TABLE:", "DYNAMIC SYMBOL TABLE:", "Export Table:"}:
             table = line
         elif line.startswith("Disassembly of section "):
             break
-        elif table == "SYMBOL TABLE:" and (match := STATIC_SYMBOL.fullmatch(line)) and match[1] in sections:
+        elif table == "SYMBOL TABLE:" and (match := static_symbol.fullmatch(line)) and match[1] in sections:
             static.add(match[2])
         elif table == "DYNAMIC SYMBOL TABLE:" and (match := DYNAMIC_SYMBOL.fullmatch(line)):
             exports.add(match[2].split()[-1])
         elif table == "Export Table:" and (match := re.fullmatch(r"\s+\d+\s+0x[0-9a-f]+\s+(\S+)\s*", line, re.I)):
             exports.add(match[1])
+    if exports_trie is not None:
+        export_lines = exports_trie.splitlines()
+        require("Exports trie:" in export_lines, "Missing Mach-O exports trie")
+        entries = export_lines[export_lines.index("Exports trie:") + 1:]
+        exports.update(match[1] for line in entries if (match := MACHO_EXPORT.fullmatch(line)))
     return {"definedExportNames": sorted(exports), "namedStaticCodeSymbols": sorted(static)}
 
 
-def linked_metrics(disassembly, target, truth):
+def linked_metrics(disassembly, target, truth, *, exports_trie=None):
     lines = disassembly.splitlines()
-    require(any(line.endswith(f"file format {TARGETS[target]}") for line in lines), f"Unexpected format for {target}")
+    require(any(line.rstrip().endswith(f"file format {TARGETS[target]}") for line in lines), f"Unexpected format for {target}")
+    macos = target.endswith("-macos")
+    require(not macos or exports_trie is not None, "Missing Mach-O export disassembly")
     sections = {match[1]: (int(match[2], 16), int(match[3], 16)) for line in lines if (match := SECTION.fullmatch(line))}
     require(sections, f"No executable sections for {target}")
     instructions = defaultdict(dict)
@@ -256,6 +283,8 @@ def linked_metrics(disassembly, target, truth):
     for line in lines:
         if line.startswith("Disassembly of section "):
             name = line.removeprefix("Disassembly of section ").rstrip(":")
+            if macos:
+                name = name.split(",", 1)[-1]
             active = name if name in sections else None
         elif active and (label := LABEL.fullmatch(line)):
             labels[active].add(int(label[1], 16))
@@ -296,7 +325,7 @@ def linked_metrics(disassembly, target, truth):
         "wholeLibraryExecutableTotals": dict(totals),
         "executableSections": metrics,
         "decodedHelperTransfers": helper_transfers,
-        "symbols": symbol_metrics(lines, sections),
+        "symbols": symbol_metrics(lines, sections, exports_trie),
         "integerLiteralRecall": score_literals(observations, truth),
     }
     if arm:
@@ -320,7 +349,8 @@ def jar_metrics(jar, directory, targets, objdump, truth, env):
         stats["analysisResourceEntries"] = len(resources)
         stats["analysisResourceBytes"] = sum(entry.file_size for entry in resources)
         for target in targets:
-            suffix = "libprotected.so" if target.endswith("-linux") else "protected.dll"
+            system = target.split("-", 1)[1]
+            suffix = LIBRARIES[system]
             matches = [entry for entry in archive.infolist()
                        if entry.filename.startswith("META-INF/native-obfuscator/")
                        and entry.filename.endswith(f"/{target}/{suffix}")]
@@ -328,11 +358,18 @@ def jar_metrics(jar, directory, targets, objdump, truth, env):
             entry = matches[0]
             binary = directory / f"{target}-{suffix}"
             binary.write_bytes(archive.read(entry))
-            flags = ["-h", "-t", "-p", "-d", "--print-imm-hex"]
-            if target.endswith("-linux"):
+            flags = ["-h", "-t", "-d", "--print-imm-hex"]
+            if system in {"linux", "windows"}:
+                flags.append("-p")
+            if system == "linux":
                 flags.append("-T")
             asm, _, _ = run([objdump, *flags, binary], directory / f"{target}-objdump", env, timeout=30)
-            native[target] = {"libraryBytes": entry.file_size, **linked_metrics(asm, target, truth)}
+            exports = None
+            if system == "macos":
+                exports, _, _ = run([objdump, "--macho", "--exports-trie", binary],
+                                    directory / f"{target}-exports", env, timeout=30)
+            native[target] = {"libraryBytes": entry.file_size,
+                              **linked_metrics(asm, target, truth, exports_trie=exports)}
     stats["nativeTargets"] = native
     return stats
 
@@ -535,14 +572,10 @@ def main():
     jvm = [java_tool("java"), f"-Djava.io.tmpdir={java_tmp}", "--enable-native-access=ALL-UNNAMED"]
     tool = [*jvm, "-cp", distribution / "*", "dev.nativeobfuscator.Main"]
     _, properties, _ = run([java_tool("java"), "-XshowSettings:properties", "-version"], work / "java-properties", env)
-    values = {key: value.strip().lower()
-              for key, value in re.findall(r"^\s*(os.arch|os.name)\s*=\s*(.+)$", properties, re.M)}
-    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(values.get("os.arch"), values.get("os.arch"))
-    system = values.get("os.name", "")
-    host = f"{arch}-{'windows' if system.startswith('windows') else system}"
-    require(host in TARGETS, f"Unsupported Java host {host}")
+    host = java_host(properties)
     targets = list(dict.fromkeys([host, *args.target]))
-    require(args.zig or (host.endswith("-linux") and len(targets) == 1), "Pass --zig on Windows or for cross-builds")
+    require(args.zig or (not host.endswith("-windows") and len(targets) == 1),
+            "Pass --zig on Windows or for cross-builds")
     commands = {"java": [java_tool("java"), "-version"], "llvmObjdump": [args.llvm_objdump, "--version"]}
     if args.zig:
         commands["zig"] = [args.zig, "version"]

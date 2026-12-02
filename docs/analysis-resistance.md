@@ -82,7 +82,13 @@ Analysis-enabled JARs use Java 21 or later and support Linux, Windows, and macOS
 
 ## Measurements
 
-`benchmarks/analysis-resistance.py` compares original JVM execution and the three native profiles on Linux and Windows. It records runtime checksums, elapsed time samples, executable sizes, linked control-flow instructions, helper evidence, visible utility sections, symbol exposure, and literal recall. ARM64 reports include a separate count for constants reconstructed from adjacent 32-bit move-wide instructions to the same register. Run it after `gradlew installDist`. The default run measures the host, and repeated `--target` options add cross-builds. It writes a JSON summary and disassembly under `build/`. Set `--max-runtime-overhead-percent` or `--max-startup-overhead-ms` to fail the benchmark when fixture medians exceed your limits relative to the native `off` build. These thresholds are specific to the benchmark workload and host. Reconstruction difficulty across different analysts or tools requires separate evaluation.
+`benchmarks/analysis-resistance.py` compares original JVM execution and the three native profiles on Linux, Windows, and macOS. It records per-operation digests from untimed probes, timed workload checksums and elapsed samples, executable sizes, linked control-flow instructions, helper evidence, visible utility sections, symbol exposure, and literal recall. ARM64 reports include a separate count for constants reconstructed from adjacent 32-bit move-wide instructions to the same register. Mach-O reports read defined exports from the export trie.
+
+Run the benchmark after `gradlew installDist`. It measures runtime on the host JVM. Repeated `--target` options add linked-code measurements from cross-built libraries. Use `--zig` on Windows and for cross-builds. Cross-builds to macOS also require `ld64.lld` for analysis-enabled libraries. [Native targets](usage.md#native-targets)
+
+The benchmark writes a JSON summary and disassembly under `build/`. When LLVM is configured, every native case, including `off`, records baseline and transformed library and executable sizes, executable fingerprints, and an ordered `llvmPasses` array for each target. Repeat invocations and zero transformed-site counts appear in the array. The `llvmTransformedSitesByPass` map gives the sum across invocations of each pass within that target.
+
+Set `--max-runtime-overhead-percent` or `--max-startup-overhead-ms` to fail the benchmark when fixture medians exceed your limits relative to the native `off` build. These thresholds apply to the benchmark workload and host. Reconstruction difficulty across different analysts or tools requires separate evaluation.
 
 ### Headless decompiler recovery
 

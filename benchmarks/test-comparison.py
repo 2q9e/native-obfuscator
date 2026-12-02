@@ -43,6 +43,33 @@ def check_disassembly():
 
 def check_analysis_reporting():
     analysis = import_module("analysis-resistance")
+    targets = (
+        ("x86_64-macos", "mach-o 64-bit x86-64", "e9 0b 00 00 00 jmp", "c3 ret", 5, 1),
+        ("aarch64-macos", "mach-o arm64", "14000004 b", "d65f03c0 ret", 4, 4),
+    )
+    for target, image_format, branch, ret, root_bytes, helper_bytes in targets:
+        disassembly = (
+            f"fixture.dylib:\tfile format {image_format}\n"
+            f"  0 .nar8123 {root_bytes:08x} 0000000000001000 TEXT\n"
+            f"  1 .nah4532 {helper_bytes:08x} 0000000000001010 TEXT\n"
+            "SYMBOL TABLE:\n"
+            "0000000000001000 g     F __TEXT,.nar8123 _registerFixture\n"
+            "0000000000000000         *UND* _malloc\n"
+            "Disassembly of section __TEXT,.nar8123:\n"
+            f"    1000: {branch} 0x1010 <.nah4532>\n"
+            "Disassembly of section __TEXT,.nah4532:\n"
+            f"    1010: {ret}\n"
+        )
+        exports = "fixture.dylib:\r\n\r\nExports trie:\r\n0x00001000  _registerFixture\r\n"
+        metrics = analysis.linked_metrics(disassembly, target, set(), exports_trie=exports)
+        assert metrics["wholeLibraryExecutableTotals"]["instructions"] == 2, metrics
+        assert metrics["symbols"] == {"definedExportNames": ["_registerFixture"],
+                                      "namedStaticCodeSymbols": ["_registerFixture"]}, metrics
+        assert metrics["decodedHelperTransfers"] == [{"sourceSection": ".nar8123", "targetSection": ".nah4532",
+                                                      "edgeOffset": 0, "kind": "branch"}], metrics
+    assert analysis.java_host("    os.arch = aarch64\n    os.name = Mac OS X\n") == "aarch64-macos"
+    assert analysis.java_host("    os.arch = amd64\n    os.name = Darwin\n") == "x86_64-macos"
+
     decisions = [{"method": f"{analysis.OWNER}#{method}", "result": "selected"}
                  for method in analysis.NATIVE_METHODS]
     decisions.append({"method": f"{analysis.OWNER}#{analysis.EXCLUDED}", "result": "excluded"})
