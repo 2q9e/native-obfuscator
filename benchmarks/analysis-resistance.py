@@ -17,6 +17,8 @@ import tempfile
 from time import perf_counter_ns
 import zipfile
 
+from workload_output import WORKLOADS, read_samples, require
+
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).with_name("analysis-workload.java")
@@ -31,7 +33,6 @@ TARGETS = {
     "aarch64-windows": "coff-arm64",
 }
 BATCH = 32
-WORKLOADS = ("step", "per_call", "batched_32")
 SECTION = re.compile(r"\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+TEXT(?:\s.*)?", re.I)
 INSTRUCTION = re.compile(r"\s*([0-9a-f]+):\s+([0-9a-f]{8}\s+|(?:[0-9a-f]{2}\s+)+)(\S+)\s*(.*)", re.I)
 LABEL = re.compile(r"([0-9a-f]+) <.+>:", re.I)
@@ -41,11 +42,6 @@ IMMEDIATE = re.compile(r"(?:\$|#)(-?(?:0x[0-9a-f]+|[0-9]+))\b", re.I)
 BRANCH_TARGET = re.compile(r"(?:^|,)\s*0x([0-9a-f]+)(?=\s|$)", re.I)
 LLVM_PASS_TOTAL = re.compile(r"^target=(\S+) native-obfuscator: (native-\S+) .*?\btransformed=(\d+)\b", re.M)
 LLVM_GROWTH = re.compile(r"^(\S+) executable bytes (\d+) -> (\d+), library bytes (\d+) -> (\d+)", re.M)
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def run(argv, log, env, timeout=180):
@@ -435,25 +431,7 @@ def checked_build(stdout, stderr, stats, profile, seed):
 
 def samples(argv, phase, log, env, trials):
     stdout, stderr, elapsed = run(argv, log, env)
-    require("WARNING in native method" not in stdout + stderr, f"JNI check warning. See {log}.*")
-    matches = defaultdict(list)
-    for line in stdout.splitlines():
-        match = re.fullmatch(r"(probe|startup|step|per_call|batched_32) (\d+) ([0-9a-f]{8})", line)
-        require(match, f"Unexpected workload output. See {log}.*")
-        matches[match[1]].append((int(match[2]), match[3]))
-    expected = WORKLOADS if phase == "steady" else (phase,)
-    sample_count = trials if phase == "steady" else 1
-    require(matches.keys() == set(expected) and all(len(value) == sample_count for value in matches.values()),
-            f"Incomplete workload measurements. See {log}.*")
-    checksums = {}
-    measurements = {}
-    for name, values in matches.items():
-        checksum = {value[1] for value in values}
-        require(len(checksum) == 1, f"Sample checksums differ. See {log}.*")
-        checksums[name] = checksum.pop()
-        measurements[name] = [value[0] for value in values]
-    if phase == "steady":
-        require(checksums["per_call"] == checksums["batched_32"], f"Batched recurrence differs. See {log}.*")
+    checksums, measurements = read_samples(stdout, stderr, phase, trials, log, lane="java")
     return checksums, measurements, elapsed
 
 
@@ -627,6 +605,7 @@ def main():
         "distributionJarSha256": distribution_digest,
         "llvmCompilerOptions": [str(item) for item in compiler],
         "benchmarkScriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "workloadOutputSha256": hashlib.sha256(Path(__file__).with_name("workload_output.py").read_bytes()).hexdigest(),
         "fixtureSourceSha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
         "analysisSeeds": args.analysis_seed,
         "probeInputSeeds": args.input_seed,
@@ -639,6 +618,7 @@ def main():
         "batchUpdatesPerCall": BATCH,
         "matchedChecksums": checksums,
         "scope": {
+            "probe": "Untimed runs verify bytecode and JNI, compare 64-bit digests per operation, and check the batch recurrence for counts 1 through 32.",
             "startup": "Fresh JVMs. Process time runs from spawn through exit. First invocation includes kernel class initialization and, in protected cases, native registration. Filesystem caches may be warm.",
             "steadyState": "Median of per-fork medians after warmup. The per_call and batched_32 kernels run the same recurrence with one protected call per update or per 32 updates. JIT and native optimization can also affect the difference.",
             "nativeCode": "Linear disassembly of executable sections includes registration, toolchain code, and padding. Block-leader estimates count section entries, visible labels, local branch targets, and decoded successors after branches and returns. Decoded helper transfers match section entries directly, with reachability checked by the protection CLI.",

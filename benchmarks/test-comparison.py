@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the comparison runner with compiled and deliberately failing adapters."""
+"""Exercise benchmark reporting and the comparison runner's semantic and budget checks."""
 
 import argparse
 import json
@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from compare import budget_errors, compare, kernel_encodings
+from compare import budget_errors, compare, java_tool, kernel_encodings
+from workload_output import COMMON_PROBES, JAVA_PROBES, read_samples
 
 
 HERE = Path(__file__).resolve().parent
@@ -56,6 +57,32 @@ def check_workload_budgets():
     assert len(errors) == 3 and all("required measurement unavailable" in error for error in errors), errors
 
 
+def check_conditional_probe(root):
+    source = (HERE / "analysis-workload.java").read_text(encoding="utf-8")
+    original = "return value < 0 ? value ^ 0x97c364b1 : value + 0x29abf15d;"
+    mutant = "return (value < 0 ? value ^ 0x97c364b1 : value + 0x29abf15d) ^ 1;"
+    assert source.count(original) == 1
+    programs = []
+    for name, program in (("original", source), ("mutant", source.replace(original, mutant))):
+        directory = root / name
+        directory.mkdir()
+        path = directory / "analysis-workload.java"
+        path.write_text(program, encoding="utf-8")
+        subprocess.run([java_tool("javac"), "--release", "21", "-d", str(directory), str(path)], check=True)
+        programs.append([java_tool("java"), "-Xverify:all", "-cp", str(directory), "AnalysisWorkload"])
+
+    def checksums(program, phase, seed, *args):
+        result = subprocess.run([*program, phase, str(seed), *args], check=True, capture_output=True, text=True)
+        return read_samples(result.stdout, result.stderr, phase, 1, root, lane="java")[0]
+
+    for seed in (0, 637, 2309737967, 4294967295):
+        good, bad = [checksums(program, "probe", seed) for program in programs]
+        assert {name for name in good if good[name] != bad[name]} == {"probe_conditional"}, (seed, good, bad)
+    for phase, args in (("startup", ()), ("steady", ("32", "1", "1"))):
+        good, bad = [checksums(program, phase, 637, *args) for program in programs]
+        assert good == bad, (phase, good, bad)
+
+
 def run(args, root, name, entries, *options):
     manifest = root / (name + ".json")
     manifest.write_text(json.dumps(entries), encoding="utf-8")
@@ -95,11 +122,14 @@ def main():
     }
     with tempfile.TemporaryDirectory(prefix="benchmark-regression-") as tmp:
         root = Path(tmp)
+        check_conditional_probe(root)
         result, report = run(args, root, "control", [clone, c_clone],
                              "--native-limit", "minNativeCoveragePercent=100")
         assert result.returncode == 0 and report["status"] == "passed", report
         assert report["commonLaneChecksums"], report
         cases = report["cases"]
+        assert set(report["commonLaneChecksums"]["probe-637-1"]) == set(COMMON_PROBES), report
+        assert set(cases["java-original"]["checksums"]["probe-637-1"]) == set(JAVA_PROBES), report
         assert all(case["semanticMatch"] for case in cases.values()), report
         control = cases["jar-control"]["buildMetrics"]
         assert control["reproducibleBytes"] and control["artifactAttempt"] == 2, report

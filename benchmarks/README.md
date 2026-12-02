@@ -9,9 +9,10 @@ python3 benchmarks/compare.py --include-c --output build/comparison
 python3 benchmarks/test-comparison.py
 ```
 
-`compare.py` probes every distinct successful build output on multiple seeds and checks its
-startup and steady-state checksums against the original for its lane. The JVM probes enable
-bytecode verification and JNI checks. The report records the tool commands and their captured
+`compare.py` checks every distinct successful build output against the original for its lane.
+Untimed probes record separate 64-bit digests for each operation across multiple input seeds.
+The JVM probes enable bytecode verification and JNI checks. The report includes these digests,
+the startup and steady-state checksums, the tool commands and their captured
 output, build attempts and successful-build medians, artifact hashes and sizes, and JVM native
 method coverage. Coverage counts native access flags from the packaged classes for the seven
 requested methods. When a tool renames these methods or their owner, the coverage result is
@@ -21,9 +22,10 @@ It also records GNU time's command peak RSS where available. This is a per-comma
 than the sum of process-tree memory. Reports include the samples behind each median.
 
 The JVM lane begins with one JAR compiled once for Java 21. The C lane begins with one C11
-source file and a same-host `--cc` baseline compiled at `-O2`. For startup and steady-state
-checks both lanes exercise the same wrapping 32-bit arithmetic. JVM probes additionally
-exercise reference, array, and exception behavior. Compare runtimes and sizes within a
+source file and a same-host `--cc` baseline compiled at `-O2`. The runner compares the digests
+and timed checksums for the shared wrapping 32-bit arithmetic across both lanes. Probes exercise
+the batch recurrence with counts from 1 through 32. JVM probes also exercise conditional,
+instance-state, array, monitor, and exception behavior. Compare runtimes and sizes within a
 lane. JNI transitions, JIT compilation, JAR packaging, and linked executable contents make
 cross-lane performance and size ratios difficult to interpret.
 

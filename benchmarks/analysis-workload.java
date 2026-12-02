@@ -71,22 +71,55 @@ final class AnalysisWorkload {
         return value;
     }
 
-    private static int probe(int seed) {
+    private static long digest(long previous, int result) {
+        return (previous ^ Integer.toUnsignedLong(result)) * 0x100000001b3L;
+    }
+
+    private static void printDigest(String operation, long result) {
+        System.out.printf(Locale.ROOT, "probe_%s 0 %016x%n", operation, result);
+    }
+
+    private static void probe(int seed) {
         int value = seed;
-        int checksum = Kernel.excluded(seed);
         int[] window = new int[16];
         Kernel accumulator = new Kernel();
+        long step = 0, mix = 0, batch = 0, conditional = 0, accumulate = 0;
+        long arrayUpdate = 0, monitorRead = 0, monitorException = 0, excluded = 0;
         for (int i = 0; i < 4_096; i++) {
             value = value * 1_664_525 + 1_013_904_223;
-            int expectedBatch = Kernel.mix(value, i);
-            int actualBatch = Kernel.batch(value, i, 1);
+            int mixed = Kernel.mix(value, i);
+            int count = i % BATCH + 1;
+            int expectedBatch = mixed;
+            for (int offset = 1; offset < count; offset++) {
+                expectedBatch = Kernel.mix(expectedBatch, i + offset);
+            }
+            int actualBatch = Kernel.batch(value, i, count);
             if (expectedBatch != actualBatch) throw new AssertionError("batch recurrence differs from mix");
-            int updated = Kernel.arrayUpdate(window, i % window.length, expectedBatch);
-            int observed = Kernel.retainedWithMonitor(window, i % (window.length + 1));
-            checksum = Integer.rotateLeft(checksum, 5) ^ accumulator.accumulate(updated)
-                ^ observed ^ actualBatch ^ Kernel.conditional(value) ^ Kernel.step(value);
+            int slot = i % window.length;
+            int updated = Kernel.arrayUpdate(window, slot, mixed);
+            if (updated != window[slot]) throw new AssertionError("array update differs from stored value");
+            int accumulated = accumulator.accumulate(updated);
+            if (accumulated != accumulator.state) throw new AssertionError("accumulation differs from stored state");
+
+            step = digest(step, Kernel.step(value));
+            mix = digest(mix, mixed);
+            batch = digest(batch, actualBatch);
+            conditional = digest(conditional, Kernel.conditional(value));
+            accumulate = digest(accumulate, accumulated);
+            arrayUpdate = digest(arrayUpdate, updated);
+            monitorRead = digest(monitorRead, Kernel.retainedWithMonitor(window, slot));
+            monitorException = digest(monitorException, Kernel.retainedWithMonitor(window, window.length));
+            excluded = digest(excluded, Kernel.excluded(value));
         }
-        return checksum;
+        printDigest("step", step);
+        printDigest("mix", mix);
+        printDigest("batch", batch);
+        printDigest("conditional", conditional);
+        printDigest("accumulate", accumulate);
+        printDigest("array_update", arrayUpdate);
+        printDigest("monitor_read", monitorRead);
+        printDigest("monitor_exception", monitorException);
+        printDigest("excluded", excluded);
     }
 
     private static void measure(String name, int warmups, int trials, IntSupplier workload) {
@@ -114,7 +147,7 @@ final class AnalysisWorkload {
             return;
         }
         if (phase.equals("probe")) {
-            System.out.printf(Locale.ROOT, "probe 0 %08x%n", probe(seed));
+            probe(seed);
             return;
         }
         if (!phase.equals("steady")) throw new IllegalArgumentException("unknown phase " + phase);

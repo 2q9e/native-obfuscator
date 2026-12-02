@@ -17,6 +17,8 @@ import subprocess
 from time import perf_counter_ns
 import zipfile
 
+from workload_output import WORKLOADS, read_samples, require
+
 
 HERE = Path(__file__).resolve().parent
 OWNER = "AnalysisWorkload$Kernel"
@@ -25,7 +27,6 @@ METHODS = (
     *WORKLOAD_METHODS.values(), "conditional(I)I", "accumulate(I)I", "arrayUpdate([III)I", "retainedWithMonitor([II)I",
 )
 WORKLOAD_SYMBOLS = {"step": "workload_step", "per_call": "workload_mix", "batched_32": "workload_batch"}
-WORKLOADS = tuple(WORKLOAD_METHODS)
 KERNEL_SYMBOLS = tuple(WORKLOAD_SYMBOLS.values())
 MACH_O_MAGICS = {
     bytes.fromhex(magic) for magic in (
@@ -40,11 +41,6 @@ LIMITS = {
 }
 WINDOWS = os.name == "nt"
 SUFFIX = ".exe" if WINDOWS else ""
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def java_tool(name):
@@ -277,23 +273,6 @@ def compile_case(case, source, selection, root, runner, attempts):
     return artifact, outputs
 
 
-def read_samples(out, err, phase, trials, log):
-    require("WARNING in native method" not in out + err, f"JNI check warning. See {log}.*")
-    names = WORKLOADS if phase == "steady" else (phase,)
-    values = {name: [] for name in names}
-    for line in out.splitlines():
-        match = re.fullmatch(r"(\w+) (\d+) ([0-9a-f]{8})", line)
-        require(match and match[1] in values, f"Invalid benchmark output. See {log}.*")
-        values[match[1]].append((int(match[2]), match[3]))
-    expected = trials if phase == "steady" else 1
-    require(all(len(samples) == expected and len({value for _, value in samples}) == 1
-                for samples in values.values()), f"Missing samples or inconsistent checksum. See {log}.*")
-    checksums = {name: samples[0][1] for name, samples in values.items()}
-    if phase == "steady":
-        require(checksums["per_call"] == checksums["batched_32"], f"Batched recurrence differs. See {log}.*")
-    return checksums, {name: [ns for ns, _ in samples] for name, samples in values.items()}
-
-
 def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False):
     argv = [str(artifact)]
     if lane == "java":
@@ -305,7 +284,7 @@ def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False)
     if phase == "steady":
         argv += [args.iterations, args.warmups, args.trials]
     result, out, err = checked(runner.run(argv, log, rss=measure))
-    checksums, times = read_samples(out, err, phase, args.trials, log)
+    checksums, times = read_samples(out, err, phase, args.trials, log, lane=lane)
     return checksums, {
         "processMs": result["elapsedMs"], "peakRssKiB": result["peakRssKiB"], "samplesNs": times,
     }
@@ -582,10 +561,10 @@ def main(args):
     java_baseline = report_cases["java-original"]
     common_checksums = {}
     if c_baseline.get("semanticMatch") and java_baseline.get("semanticMatch"):
-        common_checksums = {key: value for key, value in c_baseline["checksums"].items()
-                            if not key.startswith("probe-")}
-        if any(java_baseline["checksums"][key] != value for key, value in common_checksums.items()):
-            errors.append("C and Java baselines disagree on the common startup or steady workload")
+        common_checksums = c_baseline["checksums"]
+        if any(java_baseline["checksums"][run].get(name) != checksum
+               for run, values in common_checksums.items() for name, checksum in values.items()):
+            errors.append("C and Java baselines disagree on a common workload checksum")
     violations = []
     for case in cases:
         reference = case.get("relativeTo", f"{case['lane']}-original")
@@ -598,7 +577,8 @@ def main(args):
         "host": {"platform": platform.platform(), "architecture": platform.machine(),
                  "pythonVersion": platform.python_version(), "javaVersion": (jdk_out + jdk_err).strip(),
                  "nativeCompiler": (compiler_out + compiler_err).strip()},
-        "sourcesSha256": {path.name: digest(path) for path in (source, c_source, Path(__file__))},
+        "sourcesSha256": {path.name: digest(path)
+                          for path in (source, c_source, Path(__file__), HERE / "workload_output.py")},
         "distributionJarSha256": digest(libs / "native-obfuscator.jar") if (libs / "native-obfuscator.jar").is_file() else None,
         "settings": {"seeds": args.seed, "buildRuns": args.build_runs, "startupRuns": args.startup_runs,
                      "steadyForks": args.forks, "warmups": args.warmups, "trials": args.trials,

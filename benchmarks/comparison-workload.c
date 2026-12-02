@@ -82,17 +82,31 @@ static uint32_t batch_trial(uint32_t value, uint32_t iterations) {
     return value;
 }
 
-static uint32_t probe(uint32_t value) {
-    uint32_t result = value;
+static uint64_t digest(uint64_t previous, uint32_t result) {
+    return (previous ^ result) * UINT64_C(0x100000001b3);
+}
+
+static void probe(uint32_t value) {
+    uint64_t step = 0, mix = 0, batch = 0;
     for (uint32_t index = 0; index < 4096; ++index) {
         value = value * UINT32_C(1664525) + UINT32_C(1013904223);
-        uint32_t next = workload_mix(value, index);
-        if (next != workload_batch(value, index, 1)) {
+        uint32_t mixed = workload_mix(value, index);
+        uint32_t count = index % BATCH + 1;
+        uint32_t expected_batch = mixed;
+        for (uint32_t offset = 1; offset < count; ++offset) {
+            expected_batch = workload_mix(expected_batch, index + offset);
+        }
+        uint32_t actual_batch = workload_batch(value, index, count);
+        if (expected_batch != actual_batch) {
             exit(EXIT_FAILURE);
         }
-        result = (result << 5 | result >> 27) ^ workload_step(next);
+        step = digest(step, workload_step(value));
+        mix = digest(mix, mixed);
+        batch = digest(batch, actual_batch);
     }
-    return result;
+    printf("probe_step 0 %016" PRIx64 "\n", step);
+    printf("probe_mix 0 %016" PRIx64 "\n", mix);
+    printf("probe_batch 0 %016" PRIx64 "\n", batch);
 }
 
 static void sample(const char *name, uint64_t elapsed, uint32_t result) {
@@ -129,7 +143,7 @@ int main(int argc, char **argv) {
     }
     uint32_t seed = (uint32_t)strtoul(argv[2], NULL, 10);
     if (argc == 3 && strcmp(argv[1], "probe") == 0) {
-        sample("probe", 0, probe(seed));
+        probe(seed);
         return EXIT_SUCCESS;
     }
     if (argc == 3 && strcmp(argv[1], "startup") == 0) {
