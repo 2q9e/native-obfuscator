@@ -26,6 +26,26 @@ MAP
     "$tool" apply "${common[@]}" --staged "$work/staged.jar" --output "$work/released.jar" \
         --state-dir "$work/state" --confirm-overwrite "$@" > "$work/apply.jsonl"
     cmp "$work/staged.jar" "$work/released.jar"
+    if [[ "$package" == q7 ]]; then
+        python3 - "$work" "$tool" "${common[@]}" "$@" <<'PY'
+import fcntl, subprocess, sys
+from pathlib import Path
+
+work, tool, *common = sys.argv[1:]
+state = Path(work) / 'state'
+release = Path(work) / 'released.jar'
+record, = state.glob('*.properties')
+before = record.read_bytes(), release.read_bytes()
+with record.with_suffix('.properties.lock').open('a') as lock:
+    fcntl.lockf(lock, fcntl.LOCK_EX)
+    output = ['--output', release, '--state-dir', state]
+    for command in (['restore', *output], ['apply', *common, *output, '--confirm-overwrite',
+                                           '--staged', Path(work) / 'staged.jar']):
+        result = subprocess.run([tool, *command], capture_output=True, text=True)
+        assert result.returncode == 1 and 'already running' in result.stderr, result
+        assert (record.read_bytes(), release.read_bytes()) == before
+PY
+    fi
     "$tool" restore --output "$work/released.jar" --state-dir "$work/state" > "$work/restore.jsonl"
     [[ ! -e "$work/released.jar" ]]
     "$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED -jar "$work/staged.jar" C6 D4 > "$work/actual"

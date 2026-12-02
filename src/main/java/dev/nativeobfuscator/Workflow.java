@@ -6,11 +6,15 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -442,20 +446,15 @@ final class Workflow {
         atomicMove(candidate, staged);
     }
 
-    static PromotionResult apply(Path stagedJar, Path releaseJar, Path stateRoot,
-                                 boolean confirmed, String verifiedSha256) throws IOException {
+    // Within this JVM, use only one channel at a time for a promotion lock file.
+    static synchronized PromotionResult apply(Path stagedJar, Path releaseJar, Path stateRoot,
+                                              boolean confirmed, String verifiedSha256) throws IOException {
         Path staged = regularFile(stagedJar, "Staged JAR");
         Path release = releaseJar.toAbsolutePath().normalize();
         if (staged.equals(release)) throw new IOException("Staged and release JAR must be different files");
         Path parent = release.getParent();
         if (parent == null || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Release directory must already exist");
-        boolean existed = Files.exists(release, LinkOption.NOFOLLOW_LINKS);
-        if (existed && (Files.isSymbolicLink(release)
-            || !Files.isRegularFile(release, LinkOption.NOFOLLOW_LINKS)))
-            throw new IOException("Release target must be a regular, non-symlink file");
-        if (existed && !confirmed)
-            return new PromotionResult("confirmation-required", release.toString(), null, null);
 
         Path state = stateRoot.toAbsolutePath().normalize();
         Files.createDirectories(state);
@@ -463,6 +462,20 @@ final class Workflow {
             throw new IOException("State directory must be a regular, non-symlink directory");
         restrictPermissions(state, true);
         Path stateFile = stateFile(state, release);
+        try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
+            return applyLocked(staged, release, state, stateFile, confirmed, verifiedSha256);
+        }
+    }
+
+    private static PromotionResult applyLocked(Path staged, Path release, Path state, Path stateFile,
+                                               boolean confirmed, String verifiedSha256) throws IOException {
+        boolean existed = Files.exists(release, LinkOption.NOFOLLOW_LINKS);
+        if (existed && (Files.isSymbolicLink(release)
+            || !Files.isRegularFile(release, LinkOption.NOFOLLOW_LINKS)))
+            throw new IOException("Release target must be a regular, non-symlink file");
+        if (existed && !confirmed)
+            return new PromotionResult("confirmation-required", release.toString(), null, null);
+
         if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             if (Files.isSymbolicLink(stateFile) || !Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Promotion state is not a regular file");
@@ -490,7 +503,7 @@ final class Workflow {
             }
         }
 
-        Path temporary = Files.createTempFile(parent, ".native-obfuscator-apply-", ".tmp");
+        Path temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
         Properties record = new Properties();
         record.setProperty("version", "1");
         record.setProperty("release", release.toString());
@@ -531,13 +544,19 @@ final class Workflow {
         }
     }
 
-    static PromotionResult restore(Path releaseJar, Path stateRoot) throws IOException {
+    static synchronized PromotionResult restore(Path releaseJar, Path stateRoot) throws IOException {
         Path release = releaseJar.toAbsolutePath().normalize();
         Path state = stateRoot.toAbsolutePath().normalize();
         if (Files.isSymbolicLink(state) || !Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("No promotion state directory exists");
         restrictPermissions(state, true);
         Path stateFile = stateFile(state, release);
+        try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
+            return restoreLocked(release, state, stateFile);
+        }
+    }
+
+    private static PromotionResult restoreLocked(Path release, Path state, Path stateFile) throws IOException {
         if (Files.isSymbolicLink(stateFile) || !Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("No promotion record exists for " + release);
         Properties record = loadState(stateFile);
@@ -863,6 +882,22 @@ final class Workflow {
         String name = HexFormat.of().formatHex(Archive.sha256()
             .digest(release.toString().getBytes(StandardCharsets.UTF_8)));
         return state.resolve(name + ".properties");
+    }
+
+    private static FileChannel openPromotionLock(Path stateFile) throws IOException {
+        // Keep the lock file in place across updates to the promotion record.
+        Path lock = stateFile.resolveSibling(stateFile.getFileName() + ".lock");
+        return FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static FileLock lockPromotion(FileChannel channel, Path release) throws IOException {
+        try {
+            FileLock lock = channel.tryLock();
+            if (lock != null) return lock;
+        } catch (OverlappingFileLockException ignored) {
+            // Treat a lock acquired by another caller in this JVM like a competing process.
+        }
+        throw new IOException("A promotion or restore is already running for " + release);
     }
 
     private static void writeState(Path state, Path stateFile, Properties record) throws IOException {
