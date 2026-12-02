@@ -42,7 +42,8 @@ To reproduce the CLI archives and SPDX inventory, check out the tag and use
 Gradle 9.3.1, Python 3.11 or newer, and the exact JDK build recorded in
 `BUILD-TOOLS.txt`. Gradle validates the resolved dependency hashes. The archive
 entries are sorted with normalized timestamps, and the SPDX creation timestamp
-comes from the source commit.
+comes from the source commit. Packaging checks every file and its permissions
+across both distributions and checks the CLI manifest version against the tag.
 
 ```bash
 tag=v1.2.3

@@ -57,6 +57,20 @@ def main():
         result = run(*common, "--metadata", altered, "--output", work / "invalid", expected=2)
         assert "missing an exact Gradle SHA-256 pin" in result.stderr
         assert not (work / "invalid").exists()
+
+        wrong_tag = run(*common, "--tag", "v1.2.3", "--output", work / "invalid", expected=2)
+        assert "Implementation-Version to match 1.2.3" in wrong_tag.stderr
+
+        different_zip = work / "different.zip"
+        with zipfile.ZipFile(archive) as original, zipfile.ZipFile(different_zip, "w") as different:
+            for entry in original.infolist():
+                data = original.read(entry)
+                if entry.filename == "native-obfuscator/bin/native-obfuscator":
+                    data += b"\n# Different launcher build\n"
+                different.writestr(entry, data)
+        mismatch = run(*common, "--zip", different_zip, "--output", work / "invalid", expected=2)
+        assert "distributions differ in file contents or permissions" in mismatch.stderr
+        assert not (work / "invalid").exists()
     print("Semantic versions, reproducible release assets, and SPDX hashes verified")
 
 

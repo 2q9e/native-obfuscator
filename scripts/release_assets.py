@@ -9,6 +9,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import tarfile
 from urllib.parse import quote
 from xml.etree import ElementTree
@@ -29,6 +30,8 @@ LICENSES = {
 }
 GRADLE_XML = {"gradle": "https://schema.gradle.org/dependency-verification"}
 ROOT_JAR = "native-obfuscator.jar"
+DISTRIBUTION = "native-obfuscator"
+UNIX_LAUNCHER = f"{DISTRIBUTION}/bin/native-obfuscator"
 
 
 def version(tag):
@@ -46,24 +49,56 @@ def is_library(name):
     return len(parts) == 3 and parts[:2] == ("native-obfuscator", "lib") and parts[2].endswith(".jar")
 
 
-def jar_hashes(distribution, is_zip):
+def require_jar_version(stream, expected):
+    with zipfile.ZipFile(stream) as jar:
+        manifests = [item for item in jar.infolist() if item.filename == "META-INF/MANIFEST.MF"]
+        if len(manifests) != 1:
+            raise ValueError(f"Expected exactly one manifest in {ROOT_JAR}")
+        manifest = jar.read(manifests[0])
+    fields = []
+    for line in manifest.splitlines():
+        if not line:
+            break
+        if line.startswith(b" ") and fields:
+            fields[-1] += line[1:]
+        else:
+            fields.append(line)
+    versions = []
+    for field in fields:
+        name, _, value = field.partition(b": ")
+        if name.lower() == b"implementation-version":
+            versions.append(value)
+    if versions != [expected.encode("ascii")]:
+        raise ValueError(f"Expected {ROOT_JAR} Implementation-Version to match {expected}")
+
+
+def distribution_files(distribution, is_zip, expected_version):
     result = {}
     with (zipfile.ZipFile(distribution) if is_zip else tarfile.open(distribution, "r:")) as archive:
         if is_zip:
-            entries = ((item.filename, item, not item.is_dir()) for item in archive.infolist())
+            entries = ((item.filename, item, item.is_dir(), item.external_attr >> 16) for item in archive.infolist())
+            open_member = archive.open
         else:
-            entries = ((item.name, item, item.isfile()) for item in archive)
-        for path, item, regular in entries:
-            if not is_library(path):
+            entries = ((item.name, item, item.isdir(), item.mode) for item in archive)
+            open_member = archive.extractfile
+        for path, item, directory, mode in entries:
+            if directory:
                 continue
-            name = PurePosixPath(path).name
-            if not regular or name in result:
-                raise ValueError(f"Invalid or duplicate distributed JAR {path}")
-            open_member = archive.open if is_zip else archive.extractfile
-            with open_member(item) as jar:
-                result[name] = hashlib.file_digest(jar, "sha256").hexdigest()
-    if ROOT_JAR not in result:
-        raise ValueError(f"{distribution} does not contain {ROOT_JAR}")
+            parts = path.split("/")
+            regular = stat.S_IFMT(mode) in (0, stat.S_IFREG) if is_zip else item.isfile()
+            if (not regular or path in result or len(parts) < 2 or parts[0] != DISTRIBUTION
+                or any(part in ("", ".", "..") for part in parts) or "\\" in path):
+                raise ValueError(f"Invalid or duplicate distribution file {path}")
+            with open_member(item) as stream:
+                if path == f"{DISTRIBUTION}/lib/{ROOT_JAR}":
+                    require_jar_version(stream, expected_version)
+                    stream.seek(0)
+                result[path] = (hashlib.file_digest(stream, "sha256").hexdigest(), stat.S_IMODE(mode))
+    required = {f"{DISTRIBUTION}/lib/{ROOT_JAR}", UNIX_LAUNCHER, UNIX_LAUNCHER + ".bat", f"{DISTRIBUTION}/LICENSE"}
+    if missing := required - result.keys():
+        raise ValueError(f"Missing distribution files: {', '.join(sorted(missing))}")
+    if result[UNIX_LAUNCHER][1] & stat.S_IXUSR == 0:
+        raise ValueError("The Unix launcher must be executable")
     return result
 
 
@@ -132,15 +167,16 @@ def spdx(tag, epoch, jars, components, repository):
 
 
 def package(args):
-    version(args.tag)
+    revision = version(args.tag)
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", args.repository):
         raise ValueError("Expected a GitHub owner/repository")
     if args.epoch < 0:
         raise ValueError("SOURCE_DATE_EPOCH must be non-negative")
 
-    jars = jar_hashes(args.zip, True)
-    if jars != jar_hashes(args.tar, False):
-        raise ValueError("ZIP and TAR distributions do not contain the same JARs")
+    files = distribution_files(args.zip, True, revision)
+    if files != distribution_files(args.tar, False, revision):
+        raise ValueError("ZIP and TAR distributions differ in file contents or permissions")
+    jars = {PurePosixPath(path).name: digest for path, (digest, _) in files.items() if is_library(path)}
     document = spdx(args.tag, args.epoch, jars, coordinates(args.metadata, jars), args.repository)
     args.output.mkdir(parents=True, exist_ok=True)
     base = f"native-obfuscator-{args.tag}"
