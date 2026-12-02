@@ -9,6 +9,8 @@
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/Transforms/Scalar/Reg2Mem.h"
 
+#include <algorithm>
+
 namespace nativeobfuscator {
 
 #if LLVM_VERSION_MAJOR >= 23
@@ -142,7 +144,8 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
   for (const auto &Block : Function) {
     auto *End = Block.getTerminator();
     if (Block.hasAddressTaken() || Block.isEHPad() ||
-        (!isBranch(End) && !llvm::isa<llvm::ReturnInst, llvm::UnreachableInst>(End)))
+        (!isBranch(End) &&
+         !llvm::isa<llvm::SwitchInst, llvm::ReturnInst, llvm::UnreachableInst>(End)))
       return DispatchSafety::UnsupportedControlFlow;
     if (auto *Branch = conditionalBranch(Block.getTerminator());
         Branch && Branch->getSuccessor(0) == Branch->getSuccessor(1))
@@ -178,18 +181,30 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
 bool rewriteDispatch(llvm::Function &Function,
                      llvm::FunctionAnalysisManager &Analysis,
                      const TransformOptions &Config, RewriteStatistics &Statistics) {
-  unsigned Branches = 0;
-  bool HasConditional = false;
+  constexpr llvm::StringLiteral DispatchMarker = "nativeobfuscator.dispatch";
+  unsigned Sites = 0;
+  unsigned SwitchCases = 0;
+  bool HasDecision = false;
   for (const auto &Block : Function) {
     auto *End = Block.getTerminator();
-    Branches += isBranch(End);
-    HasConditional |= conditionalBranch(End) != nullptr;
+    if (auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(End)) {
+      if (Switch->getMetadata(DispatchMarker))
+        return false;
+      unsigned Cases = Switch->getNumCases();
+      SwitchCases += Cases;
+      Sites += std::max(1u, Cases);
+      HasDecision |= Cases != 0;
+    } else {
+      Sites += isBranch(End);
+      HasDecision |= conditionalBranch(End) != nullptr;
+    }
   }
-  if (!HasConditional)
+  if (!HasDecision)
     return false;
-  Statistics.CandidateSites += Branches;
-  if (Function.size() > 32 || Function.getInstructionCount() > 384) {
-    Statistics.SizeFilteredSites += Branches;
+  Statistics.CandidateSites += Sites;
+  if (Function.size() > 32 || Function.getInstructionCount() > 384 ||
+      SwitchCases > 32) {
+    Statistics.SizeFilteredSites += Sites;
     return false;
   }
   switch (assessDispatch(Function)) {
@@ -197,14 +212,14 @@ bool rewriteDispatch(llvm::Function &Function,
     ++Statistics.UnsafeControlFlowFunctions;
     return false;
   case DispatchSafety::UnsupportedType:
-    Statistics.TypeFilteredSites += Branches;
+    Statistics.TypeFilteredSites += Sites;
     return false;
   case DispatchSafety::Safe:
     break;
   }
-  Statistics.EligibleSites += Branches;
-  if (Branches > Config.MaxSites) {
-    Statistics.CapSkippedSites += Branches;
+  Statistics.EligibleSites += Sites;
+  if (Sites > Config.MaxSites) {
+    Statistics.CapSkippedSites += Sites;
     return false;
   }
 
@@ -240,11 +255,14 @@ bool rewriteDispatch(llvm::Function &Function,
     States[Block] = Setup.getInt32(Label);
   }
   auto *Slot = Setup.CreateAlloca(Setup.getInt32Ty(), nullptr, "dispatch.state");
-  Setup.CreateStore(States.lookup(First), Slot, true);
+  // Ordinary private stack accesses preserve the memory effects declared by
+  // this definition and by direct or indirect callers.
+  Setup.CreateStore(States.lookup(First), Slot);
   Entry.getTerminator()->setSuccessor(0, Dispatch);
   llvm::IRBuilder<> Router(Dispatch);
-  auto *Switch = Router.CreateSwitch(Router.CreateLoad(Router.getInt32Ty(), Slot, true),
+  auto *Switch = Router.CreateSwitch(Router.CreateLoad(Router.getInt32Ty(), Slot),
                                      Invalid, Blocks.size());
+  Switch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
   for (auto *Block : Blocks) {
     Switch->addCase(States.lookup(Block), Block);
     auto *End = Block->getTerminator();
@@ -255,17 +273,25 @@ bool rewriteDispatch(llvm::Function &Function,
       Next = Transition.CreateSelect(Conditional->getCondition(),
                                      States.lookup(Conditional->getSuccessor(0)),
                                      States.lookup(Conditional->getSuccessor(1)));
+    } else if (auto *OriginalSwitch = llvm::dyn_cast<llvm::SwitchInst>(End)) {
+      Next = States.lookup(OriginalSwitch->getDefaultDest());
+      // At most one case matches, and a defined switch has a defined selector.
+      for (auto Case : OriginalSwitch->cases()) {
+        auto *Matches = Transition.CreateICmpEQ(OriginalSwitch->getCondition(),
+                                                Case.getCaseValue());
+        Next = Transition.CreateSelect(
+            Matches, States.lookup(Case.getCaseSuccessor()), Next);
+      }
     } else if (isBranch(End)) {
       Next = States.lookup(End->getSuccessor(0));
     } else {
       continue;
     }
-    Transition.CreateStore(Next, Slot, true);
+    Transition.CreateStore(Next, Slot);
     Transition.CreateBr(Dispatch);
     End->eraseFromParent();
   }
-  Function.removeFnAttr(llvm::Attribute::Memory);
-  Statistics.TransformedSites += Branches;
+  Statistics.TransformedSites += Sites;
   ++Statistics.ChangedFunctions;
   return true;
 }

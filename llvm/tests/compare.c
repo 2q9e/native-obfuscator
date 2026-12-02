@@ -12,6 +12,9 @@ FOR_EACH_PREDICATE(DECLARE, 16, int16_t, uint16_t)
 FOR_EACH_PREDICATE(DECLARE, 32, int32_t, uint32_t)
 FOR_EACH_PREDICATE(DECLARE, 64, int64_t, uint64_t)
 extern uint32_t method_compare_loop(uint32_t);
+extern int32_t method_switch_dense(int32_t);
+extern int32_t method_switch_sparse(uint64_t);
+extern int32_t method_switch_caller(int32_t);
 
 int compare_true(void) { return 37; }
 int compare_false(void) { return -19; }
@@ -68,6 +71,22 @@ int main(void) {
         if (method_compare_loop(n) != (n ? n : 1))
             return 1;
     }
-    printf("checked %u integer relations and 128 loop lengths\n", checks);
+
+    for (int32_t value = -64; value < 64; value++) {
+        int32_t expected = value ^ 23;
+        if (value == 1 || value == 3)
+            expected = value + 91;
+        if (value == 2)
+            expected = -17;
+        if (method_switch_dense(value) != expected || method_switch_caller(value) != expected)
+            return 1;
+    }
+    if (method_switch_sparse(UINT64_C(0x8000000000000000)) != -15 ||
+        method_switch_sparse(17) != 29 ||
+        method_switch_sparse(UINT64_C(0x7fffffffffffffff)) != -41 ||
+        method_switch_sparse(0) != 73 || method_switch_sparse(UINT64_MAX) != 73)
+        return 1;
+
+    printf("checked %u integer relations, 128 loop lengths, and 133 switch inputs\n", checks);
     return 0;
 }

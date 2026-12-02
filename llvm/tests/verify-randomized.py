@@ -209,18 +209,30 @@ block32:
   ret void
 }}
 """
-    source.write_text(sentinel + large, encoding="utf-8")
+    cases = "\n".join(f"    i32 {index}, label %result" for index in range(33))
+    large_switch = f"""
+define void @method_over_switch_limit(i32 %selector) {{
+entry:
+  switch i32 %selector, label %result [
+{cases}
+  ]
+result:
+  ret void
+}}
+"""
+    source.write_text(sentinel + large + large_switch, encoding="utf-8")
     output = work / "sentinel-out.ll"
     # This seed generates the uint32_t maximum as the first label for this
     # function name. LLVM 22's DenseSet reserves the value as an empty bucket.
     log = run(args.llvm_bin / "opt", f"-load-pass-plugin={args.plugin}", "-verify-each",
-              "-passes=native-dispatch<seed=420152387661141279>,verify",
+              "-passes=native-dispatch<seed=420152387661141279;max=64>,verify",
               "-S", source, "-o", output, cwd=work)
     if "i32 -1, label %dispatch.first" not in output.read_text(encoding="utf-8"):
         raise AssertionError("The dispatcher did not preserve the full range of state labels")
-    if not re.search(r"function=method_over_limit candidates=33 eligible=0 transformed=0 .*skipped_size=33", log):
-        raise AssertionError(f"Dispatcher did not report the graph size rejection\n{log}")
-    print("Dispatcher accepts all 32 bits of a state label and reports its graph size limit")
+    for name in ("method_over_limit", "method_over_switch_limit"):
+        if not re.search(rf"function={name} candidates=33 eligible=0 transformed=0 .*skipped_size=33", log):
+            raise AssertionError(f"Dispatcher did not report the graph size rejection for {name}\n{log}")
+    print("Dispatcher accepts all 32 bits of a state label and reports its block and switch limits")
 
 
 def test_entry_setup(args, work):

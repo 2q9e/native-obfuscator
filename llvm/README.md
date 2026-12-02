@@ -129,7 +129,7 @@ checks as route. Use the explicit pipeline `native-compare<seed=42;max=1;prefix=
 Integer and comparison passes report rejected flags and types.
 Mix also reports `skipped_undefined`. Control-flow passes report unsafe
 blocks or functions, and passes requiring a selector report guard rejections.
-Dispatch reports candidate branches rejected by its graph limits as
+Dispatch reports control-flow sites rejected by its graph limits as
 `skipped_size` and those rejected by spill types as `skipped_type`.
 Each selected function gets a report, including functions with zero candidates.
 When composing passes, each sees the previous pass's output and applies its
@@ -137,22 +137,29 @@ own cap to eligible instructions in that IR.
 
 `native-dispatch` uses a shared switch dispatcher for a function's eligible
 control flow. It lowers PHIs and values shared across blocks to stack slots so
-each branch can store a seeded destination label and return to the dispatcher.
-The private state slot uses volatile reads and writes so the dispatcher survives
-normal optimization. A function must contain a conditional branch and have at
-most 32 blocks and 384 instructions when the pass starts. The default `max=16`
-is the budget for original branch sites per function. If the function exceeds
-the cap or uses unsupported control flow or value types such as x86 AMX tiles,
-the pass keeps its body unchanged.
+each branch or switch can select a seeded destination label before returning to
+the dispatcher. The dispatcher uses ordinary private stack accesses, preserving
+memory effects declared on the function and its callers. Run it after IR
+optimization and lower directly to object code. A subsequent optimizing IR
+pipeline can simplify the dispatcher.
+
+A function must contain a conditional branch or a switch with cases. The pass
+accepts at most 32 original blocks, 384 original instructions, and 32 original
+switch cases across the function. The default `max=16` counts one site per
+branch and one per non-default switch case. A switch with no cases counts as
+one site. If the function exceeds the cap or uses unsupported control flow or
+value types such as x86 AMX tiles, the pass keeps its body unchanged.
 The `maximum` CLI preset runs this pass after its other LLVM passes. For an
 explicit pipeline use `native-dispatch<seed=42;max=16;prefix=method_>`.
 
 The differential fixture compares dispatch results over 727,040 integer
-relations and 128 loop lengths, including a loop with critical edges and PHIs.
-It also checks seed reproducibility, budget rejection, dispatcher survival at
-`-O2`, and object generation for all four targets. The dispatcher can increase
-code size and slow loops. Measuring reconstruction difficulty requires a
-separate decompiler or analyst benchmark.
+relations, 128 loop lengths, and 133 switch inputs. It covers a loop with
+critical edges and PHIs, switches with shared destinations, and explicit memory
+effects. It also checks seed reproducibility, budget rejection, and shared
+backward branch destinations in x86-64 and AArch64 machine code on Linux,
+Windows, and macOS. The dispatcher can increase code size and slow loops.
+Measuring reconstruction difficulty requires a separate decompiler or analyst
+benchmark.
 
 The native differential test runs 100,324 boundary and seeded input pairs
 per build. It also checks that a fixed seed reproduces the bitcode, another

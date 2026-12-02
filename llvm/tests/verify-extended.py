@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import platform
@@ -284,7 +285,8 @@ no:
 
 def test_compare(args, work, tool, driver, triple):
     source = work / "compare.ll"
-    source.write_text(compare_fixture(), encoding="utf-8")
+    source.write_text(compare_fixture() + "\n" + (FIXTURES / "dispatch.ll").read_text(encoding="utf-8"),
+                      encoding="utf-8")
     baseline = work / "compare-baseline.bc"
     run(tool("opt"), "-passes=verify", source, "-o", baseline)
     original, _ = run(tool("opt"), "-S", baseline, "-o", "-")
@@ -292,7 +294,7 @@ def test_compare(args, work, tool, driver, triple):
     targets = ("x86_64-linux-gnu", "aarch64-linux-gnu",
                "x86_64-windows-gnu", "aarch64-windows-gnu",
                "x86_64-apple-macos11.0", "aarch64-apple-macos11.0")
-    expected = "checked 727040 integer relations and 128 loop lengths"
+    expected = "checked 727040 integer relations, 128 loop lengths, and 133 switch inputs"
 
     def rewrite(seed, output, cap=1):
         pipeline = f"native-compare<seed={seed};max={cap};prefix=method_>"
@@ -332,12 +334,26 @@ def test_compare(args, work, tool, driver, triple):
     dispatch_options = "native-dispatch<seed=42;max=16;prefix=method_>"
     _, log = run(*driver, f"-passes=verify,{dispatch_options},verify", baseline, "-o", dispatch)
     reports, totals = verify_reports(log, "native-dispatch", bodies)
-    assert totals["transformed"] == len(bodies) + 1, totals
+    assert totals["transformed"] == 47, totals
     assert reports["method_compare_loop"]["transformed"] == 2
-    dispatched_ir, _ = run(tool("opt"), "-passes=default<O2>,verify", "-S", dispatch, "-o", "-")
-    loop = function_bodies(dispatched_ir)["method_compare_loop"]
-    assert "switch i32" in loop and "load volatile i32" in loop and "store volatile i32" in loop
+    dispatched_ir, _ = run(tool("opt"), "-S", dispatch, "-o", "-")
+    dispatched = function_bodies(dispatched_ir)
+    for name, sites in (("method_compare_loop", 2), ("method_switch_dense", 6),
+                        ("method_switch_sparse", 3)):
+        report = reports[name]
+        assert report["candidates"] == report["eligible"] == report["transformed"] == sites, report
+        body = dispatched[name]
+        assert body.count("switch i32") == 1 and "switch i64" not in body, name
+        assert "%dispatch.state = alloca i32" in body and "volatile" not in body, name
+        assert " phi " not in body, name
+    assert dispatched["method_switch_caller"] == bodies["method_switch_caller"]
+    sparse = dispatched["method_switch_sparse"].splitlines()[0]
+    attributes = re.search(r"#(\d+) \{$", sparse)[1]
+    assert re.search(rf"^attributes #{attributes} = \{{ .*\bmemory\(none\)", dispatched_ir, re.M)
     variants.append(dispatch)
+    reoptimized = work / "dispatch-reoptimized.bc"
+    run(tool("opt"), "-passes=default<O2>,verify", dispatch, "-o", reoptimized)
+    variants.append(reoptimized)
 
     dispatch_repeat = work / "dispatch-repeat.bc"
     run(*driver, f"-passes={dispatch_options},verify", baseline, "-o", dispatch_repeat)
@@ -345,13 +361,23 @@ def test_compare(args, work, tool, driver, triple):
     dispatch_other = work / "dispatch-other.bc"
     run(*driver, f"-passes={dispatch_options.replace('42', '43')},verify", baseline, "-o", dispatch_other)
     assert dispatch_other.read_bytes() != dispatch.read_bytes()
+    dispatch_reapplied = work / "dispatch-reapplied.bc"
+    _, log = run(*driver, f"-passes={dispatch_options},verify", dispatch, "-o", dispatch_reapplied)
+    _, totals = verify_reports(log, "native-dispatch", bodies)
+    assert totals["transformed"] == 0
+    reapplied_ir, _ = run(tool("opt"), "-S", dispatch_reapplied, "-o", "-")
+    assert reapplied_ir.splitlines()[1:] == dispatched_ir.splitlines()[1:]
     dispatch_capped = work / "dispatch-capped.bc"
     _, capped_log = run(*driver, f"-passes={dispatch_options.replace('max=16', 'max=1')},verify",
                         baseline, "-o", dispatch_capped)
     capped_reports, _ = verify_reports(capped_log, "native-dispatch", bodies)
     assert capped_reports["method_compare_loop"]["skipped_cap"] == 2
     capped_ir, _ = run(tool("opt"), "-S", dispatch_capped, "-o", "-")
-    assert function_bodies(capped_ir)["method_compare_loop"] == bodies["method_compare_loop"]
+    capped_bodies = function_bodies(capped_ir)
+    for name, sites in (("method_compare_loop", 2), ("method_switch_dense", 6),
+                        ("method_switch_sparse", 3)):
+        assert capped_reports[name]["skipped_cap"] == sites
+        assert capped_bodies[name] == bodies[name]
 
     disabled = work / "compare-disabled.bc"
     _, totals = rewrite(42, disabled, cap=0)
@@ -375,7 +401,7 @@ def test_compare(args, work, tool, driver, triple):
         assert counts[1] > counts[0], (arch, before, after)
         return counts
 
-    linked = []
+    linked = {}
     for bitcode in variants:
         obj = bitcode.with_suffix(".o")
         compile_object(bitcode, obj, triple)
@@ -384,15 +410,17 @@ def test_compare(args, work, tool, driver, triple):
         result, _ = run(exe)
         assert result.strip() == expected, (bitcode, result)
         print(f"{bitcode.stem}: {result.strip()}", flush=True)
-        linked.append(exe)
+        linked[bitcode] = exe
 
     host = platform.machine().lower()
     if host in ("x86_64", "amd64", "aarch64", "arm64"):
         before, after = (mnemonics(tool("llvm-objdump"), "method_slt32", exe,
                                    macho=platform.system() == "Darwin")
-                         for exe in linked[:2])
+                         for exe in (linked[baseline], linked[variants[1]]))
         base, routed = compare_shape(before, after, host)
         print(f"linked {host} comparison decisions: {base} -> {routed}", flush=True)
+        check_dispatch_branches(tool("llvm-objdump"), linked[baseline], linked[dispatch],
+                                f"linked {host}", macho=platform.system() == "Darwin")
 
     for target in targets:
         names = []
@@ -406,14 +434,36 @@ def test_compare(args, work, tool, driver, triple):
         dispatched_obj = work / f"dispatch-{target}.o"
         compile_object(dispatch, dispatched_obj, [f"-mtriple={target}"])
         assert len(mnemonics(tool("llvm-objdump"), "method_compare_loop", dispatched_obj, macho=macho)) > 10
+        check_dispatch_branches(tool("llvm-objdump"), work / f"{baseline.stem}-{target}.o",
+                                dispatched_obj, target, macho=macho)
 
 
-def mnemonics(objdump, symbol, binary, *, macho=False):
+def disassembly(objdump, symbol, binary, *, macho=False):
     if macho:
         symbol = f"_{symbol}"
     assembly, _ = run(objdump, "-d", "--no-show-raw-insn",
                       f"--disassemble-symbols={symbol}", binary)
     assert f"<{symbol}>:" in assembly, f"missing symbol {symbol} in {binary}"
+    return assembly
+
+
+def check_dispatch_branches(objdump, baseline, dispatched, label, *, macho=False):
+    def shared_back_edges(binary):
+        assembly = disassembly(objdump, "method_switch_dense", binary, macho=macho)
+        branches = re.findall(
+            r"(?m)^ *([0-9a-f]+):\s+(?:j[a-z]+|b(?:\.[a-z]+)?|[ct]bn?z)\s+"
+            r"(?:[^,\n]+,\s+)*0x([0-9a-f]+)\b", assembly)
+        destinations = Counter(target for origin, target in branches
+                               if int(target, 16) < int(origin, 16))
+        return max(destinations.values(), default=0)
+
+    before, after = map(shared_back_edges, (baseline, dispatched))
+    assert after >= 3 and after > before, (label, before, after)
+    print(f"{label} switch branches back to a shared address: {before} -> {after}", flush=True)
+
+
+def mnemonics(objdump, symbol, binary, *, macho=False):
+    assembly = disassembly(objdump, symbol, binary, macho=macho)
     result = re.findall(r"(?m)^ *[0-9a-f]+:\s+([a-z][a-z0-9.]*)", assembly)
     assert result, f"missing instructions in {symbol} from {binary}"
     return result
