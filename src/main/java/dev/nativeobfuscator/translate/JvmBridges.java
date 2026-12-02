@@ -37,8 +37,8 @@ final class JvmBridges {
         this.caller = caller;
     }
 
-    static boolean externalCall(ClassNode owner, MethodInsnNode call) {
-        if (call.owner.equals(owner.name) || call.name.startsWith("<")) return false;
+    static boolean supportsCall(MethodInsnNode call) {
+        if (call.name.startsWith("<")) return false;
         return switch (call.getOpcode()) {
             case INVOKESTATIC, INVOKEVIRTUAL, INVOKEINTERFACE, INVOKESPECIAL -> true;
             default -> false;
@@ -46,21 +46,31 @@ final class JvmBridges {
     }
 
     static boolean requiresBridge(ClassNode owner, AbstractInsnNode instruction) {
-        return (instruction instanceof MethodInsnNode call && externalCall(owner, call))
-            || (instruction instanceof FieldInsnNode field && (!field.owner.equals(owner.name)
-                || isVolatile(declaredField(owner, field))))
+        return (instruction instanceof MethodInsnNode call && usesCallBridge(owner, call))
+            || (instruction instanceof FieldInsnNode field && usesFieldBridge(declaredField(owner, field)))
             || instruction.getOpcode() == CHECKCAST || instruction.getOpcode() == INSTANCEOF
             || instruction.getOpcode() == NEW || instruction.getOpcode() == ATHROW || arrayAllocation(instruction.getOpcode())
             || (instruction instanceof LdcInsnNode constant && linkedConstantType(constant) != null)
             || (instruction instanceof InvokeDynamicInsnNode dynamic && supportsDynamic(dynamic));
     }
 
+    static MethodNode declaredMethod(ClassNode owner, MethodInsnNode call) {
+        if (!call.owner.equals(owner.name)) return null;
+        return owner.methods.stream().filter(method -> method.name.equals(call.name) && method.desc.equals(call.desc))
+            .findFirst().orElse(null);
+    }
+
+    static boolean usesCallBridge(ClassNode owner, MethodInsnNode call) {
+        return supportsCall(call) && declaredMethod(owner, call) == null;
+    }
+
     static FieldNode declaredField(ClassNode owner, FieldInsnNode field) {
+        if (!field.owner.equals(owner.name)) return null;
         return owner.fields.stream().filter(f -> f.name.equals(field.name) && f.desc.equals(field.desc)).findFirst().orElse(null);
     }
 
-    static boolean isVolatile(FieldNode field) {
-        return field != null && (field.access & ACC_VOLATILE) != 0;
+    static boolean usesFieldBridge(FieldNode field) {
+        return field == null || (field.access & ACC_VOLATILE) != 0;
     }
 
     static boolean arrayAllocation(int opcode) {
@@ -88,7 +98,7 @@ final class JvmBridges {
         // Match adjacent instructions only. A label can mark a handler boundary or an entry edge.
         if (!(box.getNext() instanceof MethodInsnNode call)
             || (call.getOpcode() != INVOKEVIRTUAL && call.getOpcode() != INVOKEINTERFACE)
-            || !externalCall(owner, call) || !call.desc.equals("(Ljava/lang/Object;)Ljava/lang/Object;")
+            || call.owner.equals(owner.name) || !call.desc.equals("(Ljava/lang/Object;)Ljava/lang/Object;")
             || !(call.getNext() instanceof TypeInsnNode cast) || cast.getOpcode() != CHECKCAST
             || !(cast.getNext() instanceof MethodInsnNode unbox) || unbox.getOpcode() != INVOKEVIRTUAL || unbox.itf
             || !unbox.owner.equals(cast.desc) || Type.getArgumentCount(unbox.desc) != 0) return null;
@@ -125,11 +135,10 @@ final class JvmBridges {
         return create(instructionIndex, receiver, Type.getReturnType(call.desc), parameters, operation);
     }
 
-    MethodNode field(FieldInsnNode field, int instructionIndex, Type receiver, boolean store) {
-        Type type = Type.getType(field.desc);
+    MethodNode field(FieldInsnNode field, int instructionIndex, Type receiver, Type value) {
         var operation = new FieldInsnNode(field.getOpcode(), field.owner, field.name, field.desc);
-        return store ? create(instructionIndex, receiver, Type.VOID_TYPE, new Type[]{type}, operation)
-            : create(instructionIndex, receiver, type, new Type[0], operation);
+        return value != null ? create(instructionIndex, receiver, Type.VOID_TYPE, new Type[]{value}, operation)
+            : create(instructionIndex, receiver, Type.getType(field.desc), new Type[0], operation);
     }
 
     MethodNode typeCheck(TypeInsnNode check, int instructionIndex) {

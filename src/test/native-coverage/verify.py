@@ -43,7 +43,7 @@ tool = [executable("java"), "-cp", args.distribution.resolve() / "lib" / "*", "d
 serialization_owners = tuple("SerializationCoverage$" + name
                              for name in ("DefaultPrivate", "Inherited", "Explicit", "RecordValue", "ExternalValue",
                                           "PlatformDefault", "PlatformInherited", "PlatformExplicit"))
-owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "ConcurrentCoverage", *serialization_owners)
+owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "Coverage$InheritedOwner", "ConcurrentCoverage", *serialization_owners)
 selection = ["--input", original]
 for owner in owners:
     selection.extend(["--include", f"{owner}#cov*"])
@@ -58,7 +58,8 @@ raw_methods = {"covRawZ", "covRawB", "covRawC", "covRawS", "covSpecial", "covRef
                "covLinkageRaw", "covLinkageMissing", "covExternalNull", "covExternalProtected", "covExternalMissingField",
                "covCastMissing", "covAllocateMissingArray", "covPlainConcat", "covAncestorSuper", "covNullSuper",
                "covMissingSuper", "covMethodTypeLiteral", "covHandleLiteral", "covMissingHandle",
-               "covMissingLiteral", "covLambdaBridge"}
+               "covMissingLiteral", "covLambdaBridge", "covOwnInheritedSpecial", "covOwnMissingMethod", "covOwnMissingField",
+               "covOwnInheritedWrongCall", "covOwnInheritedWrongField", "covOwnInheritedFinalWrite"}
 expected = raw_methods | {name for source in java_sources for name in re.findall(r"\b(cov\w+)\(", source.read_text())}
 utilities = {d["method"] for d in decisions if d.get("result") == "analysis-utility"}
 selected = {d["method"].split("#")[1].split("(")[0] for d in decisions
@@ -75,7 +76,7 @@ serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rej
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
 assert set(retained) == {"rejectAllocation", "rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
-                         "rejectNestedMonitor"} | serialization_retained, retained
+                         "rejectNestedMonitor", "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
     assert retained[method] == "native rewrite would change the default serialVersionUID", retained
 for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefault", "rejectDefaultPlatformDirect"),
@@ -88,6 +89,8 @@ for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefa
 assert "explicit monitor ownership is not proven" in retained["rejectNestedMonitor"]
 assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
+assert "bytecode verification failed" in retained["rejectUnknownReturn"]
+assert "bytecode verification failed" in retained["rejectUnknownField"]
 assert "object allocation" in retained["rejectAllocation"]
 assert "exceeds 128 instructions" in retained["rejectLongAllocation"]
 assert "control-flow or exception boundary" in retained["rejectSplitAllocation"]
@@ -167,7 +170,11 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-argument-failure:true/12", "constructor-expression:38/true/33/12234",
                 "constructor-field-handler:-1/44/122344", "constructor-literal-skipped:true/0",
                 "constructor-literal-resolution:2/1", "constructor-reflection:method/argument",
-                "constructor-array:array", "reference-monitor:true/true", "nested-monitor-retained:true"):
+                "constructor-array:array", "reference-monitor:true/true", "nested-monitor-retained:true",
+                "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true", "unknown-assignments:true",
+                "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",
+                "own-inherited-special:21", "own-linkage-errors:NoSuchMethodError/NoSuchFieldError/"
+                "IncompatibleClassChangeError/IncompatibleClassChangeError/IllegalAccessError"):
     assert "value:" + outcome + ":effects=" in original_result.stdout, outcome
 for outcome in ("concurrent-publication:512", "concurrent-monitors:1024/1024:throws-per-entry=256",
                 "concurrent-reference-iterations:32772", "concurrent-block-monitor:1025"):

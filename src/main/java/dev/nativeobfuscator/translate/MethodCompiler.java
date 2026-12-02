@@ -510,14 +510,14 @@ public final class MethodCompiler {
 
         @Override public BasicValue naryOperation(AbstractInsnNode instruction, List<? extends BasicValue> values)
                 throws AnalyzerException {
-            if (!(instruction instanceof MethodInsnNode call) || !JvmBridges.externalCall(owner, call))
+            if (!(instruction instanceof MethodInsnNode call) || !JvmBridges.usesCallBridge(owner, call))
                 return super.naryOperation(instruction, values);
             Type[] parameters = Type.getArgumentTypes(call.desc);
             int firstArgument = call.getOpcode() == INVOKESTATIC ? 0 : 1;
             ArrayList<BasicValue> checked = null;
             int start = 0;
             if (call.getOpcode() == INVOKESPECIAL) {
-                validateSuperCall(call, values.getFirst());
+                validateSpecialCall(call, values.getFirst());
                 // BasicVerifier expects the named owner. The JVM requires the caller type,
                 // which was checked above and will be used in the bridge descriptor.
                 checked = new ArrayList<>(values);
@@ -527,19 +527,25 @@ public final class MethodCompiler {
             for (int i = start; i < values.size(); i++) {
                 Type expected = i < firstArgument ? Type.getObjectType(call.owner) : parameters[i - firstArgument];
                 BasicValue value = values.get(i);
-                if (!value.isReference() || !isReferenceType(expected)
-                    || referenceSubtype(value.getType(), expected) || !hierarchy.proves(value.getType(), expected)) continue;
+                BasicValue operand = widenReference(value, expected);
+                if (operand == value) continue;
                 // Validate this use only. Later instructions and bridge parameters retain
                 // the original operand type, so the JVM checks the same typed invocation.
                 if (checked == null) checked = new ArrayList<>(values);
-                checked.set(i, newValue(expected));
+                checked.set(i, operand);
             }
             return super.naryOperation(instruction, checked == null ? values : checked);
         }
 
-        private void validateSuperCall(MethodInsnNode call, BasicValue receiver) throws AnalyzerException {
+        private BasicValue widenReference(BasicValue value, Type expected) {
+            if (value.isReference() && isReferenceType(expected) && !referenceSubtype(value.getType(), expected)
+                && hierarchy.proves(value.getType(), expected)) return newValue(expected);
+            return value;
+        }
+
+        private void validateSpecialCall(MethodInsnNode call, BasicValue receiver) throws AnalyzerException {
             boolean validTarget = call.itf ? owner.interfaces.contains(call.owner)
-                : hierarchy.provesSuperclass(owner.superName, call.owner);
+                : call.owner.equals(owner.name) || hierarchy.provesSuperclass(owner.superName, call.owner);
             if (!validTarget)
                 throw new AnalyzerException(call, "invokespecial target is not a proven superclass or direct superinterface");
             Type caller = Type.getObjectType(owner.name);
@@ -565,6 +571,7 @@ public final class MethodCompiler {
             return result;
         }
         @Override public BasicValue unaryOperation(AbstractInsnNode insn, BasicValue value) throws AnalyzerException {
+            if (insn.getOpcode() == PUTSTATIC) value = widenReference(value, Type.getType(((FieldInsnNode) insn).desc));
             BasicValue result = super.unaryOperation(insn, value);
             return switch (insn.getOpcode()) {
                 case I2B -> newValue(Type.BYTE_TYPE);
@@ -574,6 +581,11 @@ public final class MethodCompiler {
             };
         }
         @Override public BasicValue binaryOperation(AbstractInsnNode insn, BasicValue left, BasicValue right) throws AnalyzerException {
+            if (insn.getOpcode() == PUTFIELD) {
+                var field = (FieldInsnNode) insn;
+                left = widenReference(left, Type.getObjectType(field.owner));
+                right = widenReference(right, Type.getType(field.desc));
+            }
             BasicValue result = super.binaryOperation(insn, left, right);
             return switch (insn.getOpcode()) {
                 case BALOAD -> newValue(Type.getType("[Z").equals(left.getType()) ? Type.BOOLEAN_TYPE : Type.BYTE_TYPE);
@@ -581,6 +593,11 @@ public final class MethodCompiler {
                 case SALOAD -> newValue(Type.SHORT_TYPE);
                 default -> result;
             };
+        }
+        @Override public void returnOperation(AbstractInsnNode insn, BasicValue value, BasicValue expected)
+                throws AnalyzerException {
+            if (insn.getOpcode() == ARETURN && expected != null) value = widenReference(value, expected.getType());
+            super.returnOperation(insn, value, expected);
         }
         @Override public BasicValue ternaryOperation(AbstractInsnNode insn, BasicValue array, BasicValue index,
                                                     BasicValue value) throws AnalyzerException {
@@ -659,6 +676,10 @@ public final class MethodCompiler {
                 return referenceSubtype(left, right);
         }
         return false;
+    }
+
+    private static Type bridgeParameter(Type expected, Type actual) {
+        return isReferenceType(expected) && !referenceSubtype(actual, expected) ? actual : expected;
     }
 
     private static Type mergeReferenceTypes(Type left, Type right) {
@@ -857,24 +878,23 @@ public final class MethodCompiler {
         boolean statik = insn.getOpcode() == GETSTATIC || insn.getOpcode() == PUTSTATIC;
         boolean store = insn.getOpcode() == PUTFIELD || insn.getOpcode() == PUTSTATIC;
         int depth = frame.getStackSize();
-        boolean external = !insn.owner.equals(owner.name);
-        FieldNode declaration = external ? null : JvmBridges.declaredField(owner, insn);
-        if (!external) {
-            if (declaration == null) throw new Unsupported("field is not declared by the current class");
+        FieldNode declaration = JvmBridges.declaredField(owner, insn);
+        if (declaration != null) {
             if (statik != ((declaration.access & ACC_STATIC) != 0))
                 throw new Unsupported("field staticness disagrees with opcode");
             if (store && (declaration.access & ACC_FINAL) != 0)
                 throw new Unsupported("writes to final fields require JVM initializer checks");
         }
-        if (external || JvmBridges.isVolatile(declaration)) {
-            if (bridges == null) throw new Unsupported("external and volatile field operations require a JVM bridge");
+        Type type = Type.getType(insn.desc);
+        if (JvmBridges.usesFieldBridge(declaration)) {
+            if (bridges == null) throw new Unsupported("symbolic and volatile field operations require a JVM bridge");
             Type receiver = statik ? null : frame.getStack(depth - (store ? 2 : 1)).getType();
-            MethodNode bridge = bridges.field(insn, instructionIndex, receiver, store);
+            Type value = store ? bridgeParameter(type, frame.getStack(depth - 1).getType()) : null;
+            MethodNode bridge = bridges.field(insn, instructionIndex, receiver, value);
             emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
                 lookups.slot(instructionIndex));
             return;
         }
-        Type type = Type.getType(insn.desc);
         String receiver = statik ? "declaring" : stack(depth - (store ? 2 : 1)) + ".r";
         if (!statik) nullCheck(code, receiver, failure);
         line(code, "{");
@@ -898,25 +918,21 @@ public final class MethodCompiler {
                                    Frame<BasicValue> frame, Supplier<String> failure, int instructionIndex, JvmBridges bridges,
                                     ReferenceResult references, CallLookups lookups) throws Unsupported {
         if (insn.name.startsWith("<")) throw new Unsupported("constructor calls require uninitialized-object tracking");
-        if (!insn.owner.equals(owner.name)) {
-            if (bridges == null || !JvmBridges.externalCall(owner, insn))
-                throw new Unsupported("direct call resolution outside the declaring class is not verified for this opcode");
+        MethodNode declaration = JvmBridges.declaredMethod(owner, insn);
+        if (declaration == null) {
+            if (bridges == null || !JvmBridges.supportsCall(insn))
+                throw new Unsupported("call resolution requires a JVM bridge");
             Type[] parameters = Type.getArgumentTypes(insn.desc);
             int firstArgument = frame.getStackSize() - parameters.length;
             Type receiver = insn.getOpcode() == INVOKESTATIC ? null : frame.getStack(firstArgument - 1).getType();
             if (insn.getOpcode() == INVOKESPECIAL) receiver = Type.getObjectType(owner.name);
-            for (int i = 0; i < parameters.length; i++) {
-                Type expected = parameters[i];
-                Type actual = frame.getStack(firstArgument + i).getType();
-                if (isReferenceType(expected) && !referenceSubtype(actual, expected)) parameters[i] = actual;
-            }
+            for (int i = 0; i < parameters.length; i++)
+                parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
             emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
                 lookups.slot(instructionIndex));
             return;
         }
-        MethodNode declaration = owner.methods.stream().filter(m -> m.name.equals(insn.name) && m.desc.equals(insn.desc)).findFirst().orElse(null);
-        if (declaration == null) throw new Unsupported("call target is not declared by the current class");
         boolean statik = insn.getOpcode() == INVOKESTATIC;
         boolean special = insn.getOpcode() == INVOKESPECIAL;
         if (insn.itf || insn.getOpcode() == INVOKEINTERFACE)

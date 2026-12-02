@@ -182,6 +182,15 @@ public final class GenerateChecks {
             score.visitInsn(IRETURN);
             score.visitMaxs(0, 0);
             score.visitEnd();
+            if (multiplier == 3) {
+                writer.visitField(ACC_STATIC | ACC_FINAL, "inheritedFinal", "I", null, 23).visitEnd();
+                var staticTarget = writer.visitMethod(ACC_STATIC, "inheritedStatic", "()I", null, null);
+                staticTarget.visitCode();
+                staticTarget.visitInsn(ICONST_1);
+                staticTarget.visitInsn(IRETURN);
+                staticTarget.visitMaxs(0, 0);
+                staticTarget.visitEnd();
+            }
             writer.visitEnd();
             Files.write(classes.resolve(name + ".class"), writer.toByteArray());
             parent = name;
@@ -205,6 +214,45 @@ public final class GenerateChecks {
             method.visitMaxs(0, 0);
             method.visitEnd();
         }
+    }
+
+    private static void ownLinkageFixtures(ClassWriter writer) {
+        var special = writer.visitMethod(ACC_PUBLIC, "covOwnInheritedSpecial", "(I)I", null, null);
+        special.visitCode();
+        special.visitVarInsn(ALOAD, 0);
+        special.visitVarInsn(ILOAD, 1);
+        special.visitMethodInsn(INVOKESPECIAL, "RawOps", "score", "(I)I", false);
+        special.visitInsn(IRETURN);
+        special.visitMaxs(0, 0);
+        special.visitEnd();
+
+        for (boolean missing : new boolean[]{true, false}) {
+            var call = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, missing ? "covOwnMissingMethod" : "covOwnInheritedWrongCall",
+                "()I", null, null);
+            call.visitCode();
+            call.visitInsn(ACONST_NULL);
+            call.visitMethodInsn(INVOKEVIRTUAL, "RawOps", missing ? "missing" : "inheritedStatic", "()I", false);
+            call.visitInsn(IRETURN);
+            call.visitMaxs(0, 0);
+            call.visitEnd();
+
+            var field = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, missing ? "covOwnMissingField" : "covOwnInheritedWrongField",
+                "()I", null, null);
+            field.visitCode();
+            field.visitInsn(ACONST_NULL);
+            field.visitFieldInsn(GETFIELD, "RawOps", missing ? "missing" : "inheritedFinal", "I");
+            field.visitInsn(IRETURN);
+            field.visitMaxs(0, 0);
+            field.visitEnd();
+        }
+
+        var write = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "covOwnInheritedFinalWrite", "()V", null, null);
+        write.visitCode();
+        write.visitInsn(ICONST_0);
+        write.visitFieldInsn(PUTSTATIC, "RawOps", "inheritedFinal", "I");
+        write.visitInsn(RETURN);
+        write.visitMaxs(0, 0);
+        write.visitEnd();
     }
 
     private static MethodNode method(String name, String descriptor, AbstractInsnNode... instructions) {
@@ -393,6 +441,7 @@ public final class GenerateChecks {
         writer.visit(V21, ACC_PUBLIC | ACC_FINAL | ACC_SUPER, "RawOps", null, "RawSpecialMiddle",
             new String[]{"java/lang/Cloneable"});
         superFixtures(writer, Path.of(args[0]));
+        ownLinkageFixtures(writer);
         for (int i = 0; i < 4; i++) {
             char arrayType = "ZBCS".charAt(i);
             int store = new int[]{BASTORE, BASTORE, CASTORE, SASTORE}[i];

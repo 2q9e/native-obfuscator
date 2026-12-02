@@ -163,6 +163,7 @@ public class Coverage {
     }
     private static final class FieldPeer {
         private Object reference;
+        private volatile VirtualPeer subtype;
         private long wide;
         private volatile int published;
     }
@@ -192,6 +193,52 @@ public class Coverage {
     private static final class VirtualChild extends VirtualPeer {
         @Override int scale(int value) { return value * 3; }
     }
+    private VirtualPeer subtype;
+    private static VirtualPeer subtypeStatic;
+    private static List<Integer> unknownField;
+
+    private static VirtualPeer covReturnSubtype(VirtualChild value) { return value; }
+    private static VirtualPeer[] covReturnArraySubtype(VirtualChild[] value) { return value; }
+    private static void covStoreSubtype(Coverage receiver, VirtualChild value) {
+        receiver.subtype = value;
+        subtypeStatic = value;
+    }
+    private static void covStoreSubtypeBridge(FieldPeer receiver, VirtualChild value) { receiver.subtype = value; }
+    public static List<Integer> rejectUnknownReturn(ArrayList<Integer> value) { return value; }
+    public static void rejectUnknownField(ArrayList<Integer> value) { unknownField = value; }
+
+    private static int inheritedInitializations;
+
+    private interface LazyInheritedField {
+        int INHERITED = initializeInheritedField();
+    }
+
+    private static int initializeInheritedField() { return ++inheritedInitializations; }
+
+    private static class InheritedBase {
+        int instanceValue = 13;
+        static int staticValue = 7;
+
+        static int inheritedStatic(int value) { return value * 2; }
+        int inheritedInstance(int value) { return value * 3; }
+    }
+
+    private static class InheritedOwner extends InheritedBase implements LazyInheritedField {
+        static int covInheritedLazy(boolean read) { return read ? INHERITED : 0; }
+        static int covInheritedStatic(int delta) {
+            staticValue += delta;
+            return inheritedStatic(staticValue);
+        }
+        static int covInheritedInstance(InheritedOwner receiver, int delta) {
+            receiver.instanceValue += delta;
+            return receiver.inheritedInstance(receiver.instanceValue);
+        }
+    }
+
+    private static final class InheritedOverride extends InheritedOwner {
+        @Override int inheritedInstance(int value) { return value * 5; }
+    }
+
     private interface DispatchPeer {
         default long fold(long value, double fraction) { return value + (long)fraction; }
     }
@@ -496,6 +543,10 @@ public class Coverage {
         try { System.out.println("value:" + attempt.run() + ":effects=" + effects); }
         catch (Throwable error) { System.out.println("exception:" + error.getClass().getName() + ":effects=" + effects); }
     }
+    private static String linkageFailure(Attempt attempt) throws Throwable {
+        try { attempt.run(); return "none"; }
+        catch (LinkageError error) { return error.getClass().getSimpleName(); }
+    }
     private static String serializableRoundTrip(IntUnaryOperator function, int expected) throws Exception {
         if (!(function instanceof Serializable) || function.applyAsInt(127) != expected)
             throw new AssertionError("Original lambda has incorrect behavior");
@@ -630,6 +681,11 @@ public class Coverage {
         show(() -> new RawOps().covAncestorSuper(7));
         show(() -> RawOps.covNullSuper(null));
         show(() -> RawOps.covMissingSuper(null));
+        show(() -> "own-inherited-special:" + new RawOps().covOwnInheritedSpecial(7));
+        show(() -> "own-linkage-errors:" + linkageFailure(RawOps::covOwnMissingMethod)
+            + "/" + linkageFailure(RawOps::covOwnMissingField) + "/" + linkageFailure(RawOps::covOwnInheritedWrongCall)
+            + "/" + linkageFailure(RawOps::covOwnInheritedWrongField)
+            + "/" + linkageFailure(() -> { RawOps.covOwnInheritedFinalWrite(); return null; }));
         show(() -> covHierarchyReceiver(new VirtualChild(), 7));
         show(() -> covHierarchyReceiver(null, 7));
         show(() -> covHierarchyInterface(new InheritedDispatch(), Long.MAX_VALUE, 1.0));
@@ -643,6 +699,33 @@ public class Coverage {
             rejectUnknownHierarchy(values);
             return values;
         });
+        var subtype = new VirtualChild();
+        var subtypes = new VirtualChild[]{subtype};
+        var subtypePeer = new FieldPeer();
+        show(() -> "subtype-returns:" + (covReturnSubtype(subtype) == subtype)
+            + "/" + (covReturnArraySubtype(subtypes) == subtypes) + "/" + (covReturnSubtype(null) == null));
+        show(() -> {
+            covStoreSubtype(instance, subtype);
+            covStoreSubtypeBridge(subtypePeer, subtype);
+            return "subtype-fields:" + (instance.subtype == subtype && subtypeStatic == subtype && subtypePeer.subtype == subtype);
+        });
+        show(() -> {
+            covStoreSubtype(instance, null);
+            covStoreSubtypeBridge(subtypePeer, null);
+            return "subtype-null-fields:" + (instance.subtype == null && subtypeStatic == null && subtypePeer.subtype == null);
+        });
+        show(() -> { covStoreSubtypeBridge(null, subtype); return false; });
+        show(() -> {
+            var value = new ArrayList<Integer>();
+            rejectUnknownField(value);
+            return "unknown-assignments:" + (rejectUnknownReturn(value) == value && unknownField == value);
+        });
+        show(() -> "inherited-initialization:" + InheritedOwner.covInheritedLazy(false) + "/" + inheritedInitializations
+            + "/" + InheritedOwner.covInheritedLazy(true) + "/" + inheritedInitializations);
+        show(() -> "inherited-static:" + InheritedOwner.covInheritedStatic(5));
+        show(() -> "inherited-instance:" + InheritedOwner.covInheritedInstance(new InheritedOwner(), 2)
+            + "/" + InheritedOwner.covInheritedInstance(new InheritedOverride(), 2));
+        show(() -> InheritedOwner.covInheritedInstance(null, 2));
         show(() -> covExternalStaticField(false));
         System.out.println("field-skipped:" + fieldState);
         show(() -> covExternalStaticField(true));
