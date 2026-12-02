@@ -70,8 +70,9 @@ public final class Main {
                 --state-dir PATH     Store apply/restore state (default ~/.native-obfuscator/state).
                 --unsupported POLICY  fail (default) or retain.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
-                                      x86_64-windows, aarch64-windows, or all.
-                --zig PATH            Zig executable for cross-compilation. Host Linux can use CC.
+                                      x86_64-windows, aarch64-windows,
+                                      x86_64-macos, aarch64-macos, or all.
+                --zig PATH            Zig executable for cross-compilation. Host Linux and macOS can use CC.
                 --config PATH         Read options from a JSON file instead of command-line options.
                 --profile PROFILE     compatibility, balanced, aggressive or maximum.
                 --seed UNSIGNED        Reproducible LLVM build seed (default 0).

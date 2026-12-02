@@ -46,8 +46,8 @@ import static org.objectweb.asm.Opcodes.INVOKESTATIC;
 final class Workflow {
     private static final Pattern NATIVE_LIBRARY = Pattern.compile(
         "^META-INF/native-obfuscator/(Runtime[0-9a-f]{32})/"
-            + "(x86_64-linux|aarch64-linux|x86_64-windows|aarch64-windows)/"
-            + "(libprotected\\.so|protected\\.dll)$");
+            + "((?:x86_64|aarch64)-(?:linux|windows|macos))/"
+            + "(libprotected\\.(?:so|dylib)|protected\\.dll)$");
     private static final Pattern REGISTRATION = Pattern.compile(
         "^META-INF/native-obfuscator/(Runtime[0-9a-f]{32})/registration/(0|[1-9][0-9]*)\\.bin$");
     private static final Pattern RUNTIME_CLASS = Pattern.compile(
@@ -281,7 +281,8 @@ final class Workflow {
             Matcher library = NATIVE_LIBRARY.matcher(entry.getKey());
             if (!library.matches()) {
                 if (entry.getKey().startsWith("META-INF/native-obfuscator/")
-                    && (entry.getKey().endsWith(".so") || entry.getKey().endsWith(".dll")))
+                    && (entry.getKey().endsWith(".so") || entry.getKey().endsWith(".dll")
+                        || entry.getKey().endsWith(".dylib")))
                     errors.add("Unrecognized native library path: " + entry.getKey());
                 continue;
             }
@@ -289,10 +290,11 @@ final class Workflow {
             libraryRuntimeIds.add(runtimeId);
             String target = library.group(2);
             String filename = library.group(3);
-            if (target.endsWith("-linux") != filename.endsWith(".so"))
+            NativeTarget nativeTarget = NativeTarget.parse(target);
+            if (!nativeTarget.file.equals(filename))
                 errors.add("Native library name does not match target " + target);
             try {
-                NativeImage.executableBytes(entry.getValue(), NativeTarget.parse(target));
+                NativeImage.executableBytes(entry.getValue(), nativeTarget);
             } catch (IOException invalid) {
                 errors.add("Invalid native library for " + target + ": " + invalid.getMessage());
             }
