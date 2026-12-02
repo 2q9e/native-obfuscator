@@ -9,11 +9,18 @@ case "$pass" in
   *) echo "Unsupported test pass: $pass" >&2; exit 1 ;;
 esac
 fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-work_dir=$(mktemp -d)
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/native-llvm-cross.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 
-printf '%-24s %13s %13s\n' 'Target' 'Baseline .text' 'Encoded .text'
-for target in aarch64-linux-gnu x86_64-linux-gnu aarch64-windows-gnu x86_64-windows-gnu; do
+printf '%-28s %14s %14s\n' 'Target' 'Baseline code' 'Encoded code'
+for target in aarch64-linux-gnu x86_64-linux-gnu aarch64-windows-gnu x86_64-windows-gnu \
+  aarch64-apple-macos11.0 x86_64-apple-macos11.0; do
+  symbol=method_1
+  code_section=.text
+  if [[ "$target" == *-apple-* ]]; then
+    symbol=_method_1
+    code_section=__text
+  fi
   "$llvm_bin/clang" --target="$target" -ffreestanding -O2 -emit-llvm -c \
     "$fixture_dir/selected.c" -o "$work_dir/baseline.bc"
   "$llvm_bin/opt" -load-pass-plugin="$plugin" -verify-each \
@@ -22,7 +29,7 @@ for target in aarch64-linux-gnu x86_64-linux-gnu aarch64-windows-gnu x86_64-wind
   for variant in baseline encoded; do
     "$llvm_bin/llc" -O=2 -filetype=obj -relocation-model=pic \
       "$work_dir/$variant.bc" -o "$work_dir/$variant.o"
-    "$llvm_bin/llvm-objdump" -d --disassemble-symbols=method_1 \
+    "$llvm_bin/llvm-objdump" -d "--disassemble-symbols=$symbol" \
       "$work_dir/$variant.o" >"$work_dir/$variant.asm"
   done
 
@@ -49,11 +56,11 @@ for target in aarch64-linux-gnu x86_64-linux-gnu aarch64-windows-gnu x86_64-wind
     exit 1
   fi
 
-  baseline=$("$llvm_bin/llvm-size" -A "$work_dir/baseline.o" | awk '$1==".text" {print $2}')
-  encoded=$("$llvm_bin/llvm-size" -A "$work_dir/encoded.o" | awk '$1==".text" {print $2}')
+  baseline=$("$llvm_bin/llvm-size" -A "$work_dir/baseline.o" | awk -v name="$code_section" '$1==name {print $2}')
+  encoded=$("$llvm_bin/llvm-size" -A "$work_dir/encoded.o" | awk -v name="$code_section" '$1==name {print $2}')
   if [[ ! "$baseline" =~ ^[0-9]+$ || ! "$encoded" =~ ^[0-9]+$ ]]; then
-    echo "Could not measure .text size for $target." >&2
+    echo "Could not measure $code_section size for $target." >&2
     exit 1
   fi
-  printf '%-24s %13d %13d\n' "$target" "$baseline" "$encoded"
+  printf '%-28s %14d %14d\n' "$target" "$baseline" "$encoded"
 done

@@ -18,7 +18,7 @@ target_compile_options(NativeEncode PRIVATE ${llvm_definitions})
 target_compile_features(NativeEncode PRIVATE cxx_std_17)
 
 include(CTest)
-if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME llvm-function-reports
     COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify-reports.sh"

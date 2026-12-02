@@ -5,7 +5,7 @@ plugin=${1:?usage: bash verify-reports.sh PLUGIN LLVM_BIN_DIR}
 llvm_bin=${2:?usage: bash verify-reports.sh PLUGIN LLVM_BIN_DIR}
 plugin="$(realpath "$plugin")"
 llvm_bin="$(realpath "$llvm_bin")"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/native-llvm-reports.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cat > "$work/reports.ll" <<'IR'
 define i32 @method_sum(i32 noundef %a, i32 noundef %b) {

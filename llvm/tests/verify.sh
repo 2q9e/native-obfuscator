@@ -10,7 +10,7 @@ case "$pass" in
   *) echo "Unsupported test pass: $pass" >&2; exit 1 ;;
 esac
 fixture_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-work_dir=$(mktemp -d)
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/native-llvm.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 
 opt="$llvm_bin/opt"
@@ -98,8 +98,12 @@ case "$(uname -m)" in
     exit 0
     ;;
 esac
+symbol=method_sum32
+if [[ $(uname -s) == Darwin ]]; then
+  symbol=_method_sum32
+fi
 for variant in baseline encoded; do
-  "$objdump" -d --disassemble-symbols=method_sum32 "$work_dir/$variant" \
+  "$objdump" -d "--disassemble-symbols=$symbol" "$work_dir/$variant" \
     >"$work_dir/$variant.asm"
 done
 if grep -Eq "$multiply" "$work_dir/baseline.asm"; then

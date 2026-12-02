@@ -290,7 +290,8 @@ def test_compare(args, work, tool, driver, triple):
     original, _ = run(tool("opt"), "-S", baseline, "-o", "-")
     bodies = function_bodies(original)
     targets = ("x86_64-linux-gnu", "aarch64-linux-gnu",
-               "x86_64-windows-gnu", "aarch64-windows-gnu")
+               "x86_64-windows-gnu", "aarch64-windows-gnu",
+               "x86_64-apple-macos11.0", "aarch64-apple-macos11.0")
     expected = "checked 727040 integer relations and 128 loop lengths"
 
     def rewrite(seed, output, cap=1):
@@ -387,25 +388,29 @@ def test_compare(args, work, tool, driver, triple):
 
     host = platform.machine().lower()
     if host in ("x86_64", "amd64", "aarch64", "arm64"):
-        before, after = (mnemonics(tool("llvm-objdump"), "method_slt32", exe)
+        before, after = (mnemonics(tool("llvm-objdump"), "method_slt32", exe,
+                                   macho=platform.system() == "Darwin")
                          for exe in linked[:2])
         base, routed = compare_shape(before, after, host)
         print(f"linked {host} comparison decisions: {base} -> {routed}", flush=True)
 
     for target in targets:
         names = []
+        macho = "-apple-" in target
         for bitcode in variants[:2]:
             obj = work / f"{bitcode.stem}-{target}.o"
             compile_object(bitcode, obj, [f"-mtriple={target}"])
-            names.append(mnemonics(tool("llvm-objdump"), "method_slt32", obj))
+            names.append(mnemonics(tool("llvm-objdump"), "method_slt32", obj, macho=macho))
         base, routed = compare_shape(*names, target.split("-", 1)[0])
         print(f"{target} comparison decisions: {base} -> {routed}", flush=True)
         dispatched_obj = work / f"dispatch-{target}.o"
         compile_object(dispatch, dispatched_obj, [f"-mtriple={target}"])
-        assert len(mnemonics(tool("llvm-objdump"), "method_compare_loop", dispatched_obj)) > 10
+        assert len(mnemonics(tool("llvm-objdump"), "method_compare_loop", dispatched_obj, macho=macho)) > 10
 
 
-def mnemonics(objdump, symbol, binary):
+def mnemonics(objdump, symbol, binary, *, macho=False):
+    if macho:
+        symbol = f"_{symbol}"
     assembly, _ = run(objdump, "-d", "--no-show-raw-insn",
                       f"--disassemble-symbols={symbol}", binary)
     assert f"<{symbol}>:" in assembly, f"missing symbol {symbol} in {binary}"
@@ -426,9 +431,10 @@ def check_linked(objdump, pass_name, baseline, transformed, split_product=False)
         symbols = ("method_add32",)
     else:
         symbols = ("method_add32", "method_mul32")
+    macho = platform.system() == "Darwin"
     for symbol in symbols:
-        before = mnemonics(objdump, symbol, baseline)
-        after = mnemonics(objdump, symbol, transformed)
+        before = mnemonics(objdump, symbol, baseline, macho=macho)
+        after = mnemonics(objdump, symbol, transformed, macho=macho)
         if split_product:
             multiply = r"imul[bwlq]?" if x86 else r"mul|madd"
             assert sum(bool(re.fullmatch(multiply, op)) for op in before) == 1

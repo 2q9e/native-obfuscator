@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import platform
 import random
 import re
 import subprocess
@@ -121,10 +122,11 @@ def test_program(args, work, seed):
 
     def link(bitcode):
         obj = bitcode.with_suffix(".o")
-        library = bitcode.with_suffix(".so")
+        darwin = platform.system() == "Darwin"
+        library = bitcode.with_suffix(".dylib" if darwin else ".so")
         run(tool / "llc", "-O=2", "-filetype=obj", "-relocation-model=pic",
             bitcode, "-o", obj, cwd=work)
-        run(args.cc, "-shared", obj, "-o", library, cwd=work)
+        run(args.cc, "-dynamiclib" if darwin else "-shared", obj, "-o", library, cwd=work)
         return library
 
     def transform(label, names, rewrite_seed):
