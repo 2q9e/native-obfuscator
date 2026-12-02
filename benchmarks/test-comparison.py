@@ -2,6 +2,7 @@
 """Exercise benchmark reporting and the comparison runner's semantic and budget checks."""
 
 import argparse
+from importlib import import_module
 import json
 from pathlib import Path
 import shutil
@@ -38,6 +39,31 @@ def check_disassembly():
     assert compare(modified, original)["workloadKernelEncodingStatus"] == {
         "step": "unchanged", "per_call": "changed", "batched_32": "unavailable",
     }
+
+
+def check_analysis_reporting():
+    analysis = import_module("analysis-resistance")
+    decisions = [{"method": f"{analysis.OWNER}#{method}", "result": "selected"}
+                 for method in analysis.NATIVE_METHODS]
+    decisions.append({"method": f"{analysis.OWNER}#{analysis.EXCLUDED}", "result": "excluded"})
+    comparison = {"baselineExecutableBytes": 64, "baselineLibraryBytes": 256,
+                  "baselineExecutableSha256": "a" * 64, "executableSha256": "b" * 64, "executableChanged": True}
+    passes = [{"pass": "native-encode", "candidates": 20, "eligible": 11, "transformed": 11},
+              {"pass": "native-encode", "candidates": 49, "eligible": 40, "transformed": 0}]
+    target = {"target": "aarch64-linux", "libraryBytes": 288, "executableBytes": 80,
+              "llvmComparison": comparison, "llvmPasses": passes}
+    report = {"llvmPipeline": "native-encode<max=4>,native-encode<max=0>", "targets": [target]}
+    stats = {"javaKernel": {"nativeMethodNames": sorted(method.split("(")[0] for method in analysis.NATIVE_METHODS)},
+             "analysisResourceEntries": 0, "nativeTargets": {
+                 "aarch64-linux": {"libraryBytes": 288, "wholeLibraryExecutableTotals": {"bytes": 80}},
+             }}
+    stdout = "\n".join(json.dumps(record) for record in [*decisions, report])
+    analysis.checked_build(stdout, stats, "off", None, llvm_enabled=True)
+    llvm = stats["nativeTargets"]["aarch64-linux"]
+    assert llvm["llvmPasses"] == passes and llvm["llvmTransformedSitesByPass"] == {"native-encode": 11}, llvm
+    assert llvm["llvmComparison"] == comparison, llvm
+    assert llvm["llvmGrowth"] == {"frontendExecutableBytes": 64, "transformedExecutableBytes": 80,
+                                  "frontendLibraryBytes": 256, "transformedLibraryBytes": 288}, llvm
 
 
 def check_workload_budgets():
@@ -102,6 +128,7 @@ def run(args, root, name, entries, *options):
 
 def main():
     check_workload_budgets()
+    check_analysis_reporting()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--distribution", type=Path, default=HERE.parent / "build/install/native-obfuscator")
     parser.add_argument("--cc", default="cc")

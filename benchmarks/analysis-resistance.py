@@ -40,8 +40,6 @@ STATIC_SYMBOL = re.compile(r"[0-9a-f]+\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(\S+)", r
 DYNAMIC_SYMBOL = re.compile(r"[0-9a-f]+\s+[gw]\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(.*)", re.I)
 IMMEDIATE = re.compile(r"(?:\$|#)(-?(?:0x[0-9a-f]+|[0-9]+))\b", re.I)
 BRANCH_TARGET = re.compile(r"(?:^|,)\s*0x([0-9a-f]+)(?=\s|$)", re.I)
-LLVM_PASS_TOTAL = re.compile(r"^target=(\S+) native-obfuscator: (native-\S+) .*?\btransformed=(\d+)\b", re.M)
-LLVM_GROWTH = re.compile(r"^(\S+) executable bytes (\d+) -> (\d+), library bytes (\d+) -> (\d+)", re.M)
 
 
 def run(argv, log, env, timeout=180):
@@ -339,7 +337,37 @@ def jar_metrics(jar, directory, targets, objdump, truth, env):
     return stats
 
 
-def checked_build(stdout, stderr, stats, profile, seed):
+def checked_targets(report, native_targets, llvm_enabled):
+    targets = report["targets"]
+    require(len(targets) == len(native_targets) and {target["target"] for target in targets} == native_targets.keys(),
+            "CLI target metrics differ from packaged targets")
+    for target in targets:
+        metrics = native_targets[target["target"]]
+        require(target["libraryBytes"] == metrics["libraryBytes"]
+                and target["executableBytes"] == metrics["wholeLibraryExecutableTotals"]["bytes"],
+                "Packaged size metrics differ from CLI")
+        comparison = target.get("llvmComparison")
+        require((comparison is not None) == llvm_enabled, "Unexpected per-target LLVM linked comparison status")
+        if llvm_enabled:
+            require(comparison["executableChanged"] ==
+                    (comparison["baselineExecutableSha256"] != comparison["executableSha256"]),
+                    "LLVM executable fingerprints contradict the change result")
+            require(isinstance(target["llvmPasses"], list), "Missing ordered LLVM pass metrics")
+            metrics["llvmComparison"] = comparison
+            metrics["llvmPasses"] = target["llvmPasses"]
+            transformed = Counter()
+            for entry in target["llvmPasses"]:
+                transformed[entry["pass"]] += entry["transformed"]
+            metrics["llvmTransformedSitesByPass"] = dict(transformed)
+            metrics["llvmGrowth"] = {
+                "frontendExecutableBytes": comparison["baselineExecutableBytes"],
+                "transformedExecutableBytes": target["executableBytes"],
+                "frontendLibraryBytes": comparison["baselineLibraryBytes"],
+                "transformedLibraryBytes": target["libraryBytes"],
+            }
+
+
+def checked_build(stdout, stats, profile, seed, *, llvm_enabled):
     records = [json.loads(line) for line in stdout.splitlines() if line.strip()]
     decisions = [record for record in records if "method" in record and "result" in record]
     selected = sorted(record["method"] for record in decisions if record["result"] == "selected")
@@ -354,8 +382,13 @@ def checked_build(stdout, stderr, stats, profile, seed):
     require(counts["excluded"] == 1, "Explicit exclusion was not reported")
     require(counts["retained"] == 0, "Unexpected retained fixture method")
     reports = [item for item in records if "analysisResistance" in item]
+    llvm_reports = [item for item in records if "llvmPipeline" in item and "analysisResistance" not in item]
+    require(len(llvm_reports) == int(profile == "off" and llvm_enabled), "Unexpected standalone LLVM report count")
     if profile == "off":
         require(not reports and not utilities and stats["analysisResourceEntries"] == 0, "Analysis output appeared in off")
+        if llvm_enabled:
+            checked_targets(llvm_reports[0], stats["nativeTargets"], llvm_enabled)
+            stats["llvmPipeline"] = llvm_reports[0]["llvmPipeline"]
     else:
         require(len(reports) == 1 and reports[0]["analysisResistance"] == profile, "Missing analysis profile report")
         report = reports[0]
@@ -377,25 +410,15 @@ def checked_build(stdout, stderr, stats, profile, seed):
         require(report["nativeHelperMethods"] == counts["native-helper-planned"] == roots, "Unexpected helper root count")
         require(report.get("nativeHelperFunctions", roots) == functions, "Unexpected helper function count")
         require(counts["native-helper-skipped"] == (len(app_selected) - roots if limit else 0), "Unexpected helper skip count")
-        require({target["target"] for target in report["targets"]} == stats["nativeTargets"].keys(),
-                "CLI target metrics differ from packaged targets")
+        checked_targets(report, stats["nativeTargets"], llvm_enabled)
         for target in report["targets"]:
             metrics = stats["nativeTargets"][target["target"]]
             sections = metrics["executableSections"]
-            require(target["libraryBytes"] == metrics["libraryBytes"]
-                    and target["executableBytes"] == metrics["wholeLibraryExecutableTotals"]["bytes"],
-                    "Packaged size metrics differ from CLI")
             utility_sections = {name: sizes["bytes"] for name, sizes in sections.items() if name.startswith(".nou")}
             require(len(utility_sections) == len(utilities)
                     and sorted(utility_sections.values()) == sorted(target["utilityCodeBytes"].values()),
                     "Linked utility sections differ from the build report")
             metrics["detectableUtilitySections"] = utility_sections
-            comparison = target.get("llvmComparison")
-            if comparison is not None:
-                require(comparison["executableChanged"] ==
-                        (comparison["baselineExecutableSha256"] != comparison["executableSha256"]),
-                        "LLVM executable fingerprints contradict the change result")
-                metrics["llvmComparison"] = comparison
             helper_evidence = target["helpers"]
             require(len(helper_evidence) == roots
                     and all(helper["status"] == "verified" for helper in helper_evidence), "Unverified helper roots")
@@ -414,13 +437,6 @@ def checked_build(stdout, stderr, stats, profile, seed):
             metrics["verifiedHelperEvidence"] = helper_evidence
             metrics["verifiedHelperEdges"] = functions
         stats["analysisPlan"] = {key: value for key, value in report.items() if key not in {"artifact", "targets"}}
-    for target, name, transformed in LLVM_PASS_TOTAL.findall(stderr):
-        stats["nativeTargets"][target].setdefault("llvmTransformedSitesByPass", {})[name] = int(transformed)
-    for target, baseline, current, baseline_library, current_library in LLVM_GROWTH.findall(stderr):
-        stats["nativeTargets"][target]["llvmGrowth"] = {
-            "frontendExecutableBytes": int(baseline), "transformedExecutableBytes": int(current),
-            "frontendLibraryBytes": int(baseline_library), "transformedLibraryBytes": int(current_library),
-        }
     eligible = counts["selected"]
     candidates = eligible + counts["retained"]
     stats["methodSelection"] = {"applicationCounts": dict(counts), "generatedUtilityCount": len(utilities),
@@ -582,13 +598,10 @@ def main():
         if seed is not None:
             options.extend(["--analysis-seed", seed])
         print(f"Building {label}", flush=True)
-        stdout, stderr, elapsed = run([*tool, "protect", *common, *options, "--output", output],
-                                      directory / "protect", env, timeout=900)
+        stdout, _, elapsed = run([*tool, "protect", *common, *options, "--output", output],
+                                 directory / "protect", env, timeout=900)
         stats = jar_metrics(output, directory, targets, args.llvm_objdump, truth, env)
-        checked_build(stdout, stderr, stats, profile, seed)
-        if args.max_growth is not None:
-            require(all("llvmGrowth" in metrics for metrics in stats["nativeTargets"].values()),
-                    "Missing per-target LLVM growth measurements")
+        checked_build(stdout, stats, profile, seed, llvm_enabled=bool(args.llvm_plugin))
         cases[label] = {"analysisProfile": profile, "analysisSeed": seed, "protectMs": elapsed / 1e6, **stats}
 
     print("Timing startup and steady state in fresh JVMs", flush=True)
