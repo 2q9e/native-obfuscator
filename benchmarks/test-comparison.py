@@ -101,9 +101,18 @@ def main():
         assert report["commonLaneChecksums"], report
         cases = report["cases"]
         assert all(case["semanticMatch"] for case in cases.values()), report
-        assert cases["jar-control"]["buildMetrics"]["reproducibleBytes"], report
-        assert cases["jar-control"]["artifact"]["coverage"]["percent"] == 0, report
-        assert cases["native-obfuscator"]["artifact"]["coverage"]["percent"] > 0, report
+        control = cases["jar-control"]["buildMetrics"]
+        assert control["reproducibleBytes"] and control["artifactAttempt"] == 2, report
+        assert all(attempt["semanticMatch"] for attempt in control["attempts"]), report
+        assert len({attempt["artifact"] for attempt in control["attempts"]}) == 1, report
+        retained = cases["jar-control"]["artifact"]["coverage"]
+        native = cases["native-obfuscator"]["artifact"]["coverage"]
+        assert retained["percent"] == 0 and native["percent"] == 100, report
+        assert {name: value["status"] for name, value in retained["workloads"].items()} == {
+            "step": "retained", "per_call": "retained", "batched_32": "retained",
+        }, retained
+        assert all(value["status"] == "native" for value in native["workloads"].values()), native
+        assert set(cases["c-control"]["comparison"]["workloadKernelEncodingStatus"].values()) == {"unavailable"}, report
 
         mutant = {
             "name": "c-mutant", "lane": "c", "version": [cc, "--version"],
@@ -111,18 +120,32 @@ def main():
                 sys.executable, "-c",
                 "from pathlib import Path; import subprocess, sys; "
                 "source = Path('mutant.c'); "
-                "source.write_text(Path(sys.argv[1]).read_text().replace('0x13271953', '0x13271952')); "
+                "original = Path(sys.argv[1]).read_text(); "
+                "bad = sys.argv[4] == 'all' or not source.exists(); "
+                "source.write_text(original.replace('0x13271953', '0x13271952') if bad else original); "
                 "subprocess.run([sys.argv[3], '-std=c11', '-O2', str(source), '-o', sys.argv[2]], check=True)",
-                "{input}", "{output}", cc,
+                "{input}", "{output}", cc, "all",
             ],
         }
+        intermittent = {**mutant, "name": "c-intermittent",
+                        "build": [*mutant["build"][:-1], "first"]}
         fail = {**clone, "name": "empty-build", "build": [sys.executable, "-c", "pass", "{input}", "{output}"]}
         coverage_limit = {**clone, "limits": {"minNativeCoveragePercent": 1}}
-        result, report = run(args, root, "failures", [mutant, fail, coverage_limit],
+        result, report = run(args, root, "failures", [mutant, intermittent, fail, coverage_limit],
                              "--native-limit", "maxArtifactGrowthPercent=0")
         assert result.returncode == 1 and report["status"] == "failed", report
         assert report["cases"]["c-mutant"]["semanticMatch"] is False, report
         assert "steady" not in report["cases"]["c-mutant"], report
+        mixed = report["cases"]["c-intermittent"]
+        assert mixed["semanticMatch"] is False and "steady" not in mixed, mixed
+        build = mixed["buildMetrics"]
+        bad, good = build["attempts"]
+        assert build["successPercent"] == 100 and build["reproducibleBytes"] is False, mixed
+        assert build["artifactAttempt"] == 2 and good["sha256"] == mixed["artifact"]["sha256"], mixed
+        assert bad["semanticMatch"] is False and "checksum mismatch" in bad["semanticFailure"], mixed
+        assert good["semanticMatch"] is True and bad["artifact"] != good["artifact"], mixed
+        assert all(Path(attempt["artifact"]).is_file() for attempt in (bad, good)), mixed
+        assert any(error.startswith("c-intermittent build-1: checksum mismatch") for error in report["errors"]), report
         assert report["cases"]["empty-build"]["buildMetrics"]["successPercent"] == 0, report
         assert any("checksum mismatch" in error for error in report["errors"]), report
         assert any("minNativeCoveragePercent=1" in error for error in report["budgetViolations"]), report

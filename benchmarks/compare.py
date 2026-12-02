@@ -11,6 +11,7 @@ import platform
 import random
 import re
 import shutil
+import stat
 from statistics import median
 import subprocess
 from time import perf_counter_ns
@@ -233,17 +234,27 @@ def compile_case(case, source, selection, root, runner, attempts):
     ver, out, err = runner.run(case["version"], directory / "version", cwd=directory)
     case["toolVersion"] = {"completed": ver["returnCode"] == 0, "output": (out + err).strip(), "log": ver["log"]}
     results = []
+    snapshots = {}
+    latest = None
     for number in range(1, attempts + 1):
         result, _, _ = runner.run(argv, directory / f"build-{number}", cwd=directory, rss=True)
+        result["number"] = number
         result["success"] = result["returnCode"] == 0 and output.is_file() and output.stat().st_size > 0
         if result["success"]:
             result["sha256"] = digest(output)
-            output.replace(artifact)
+            # Permissions can affect whether identical bytes are runnable.
+            identity = (result["sha256"], stat.S_IMODE(output.stat().st_mode))
+            if identity not in snapshots:
+                saved = artifact.with_stem(f"artifact-build-{number}")
+                shutil.copy2(output, saved)
+                snapshots[identity] = saved, []
+            snapshots[identity][1].append(result)
+            latest = identity
         else:
             result["failure"] = ("command failed" if result["returnCode"] != 0
                                  else "command did not create a nonempty artifact")
-            if output.is_file():
-                output.unlink()
+        if output.is_file() or output.is_symlink():
+            output.unlink()
         results.append(result)
     passed = [item for item in results if item["success"]]
     same = len({item["sha256"] for item in passed}) == 1
@@ -252,7 +263,18 @@ def compile_case(case, source, selection, root, runner, attempts):
         "medianMs": median(item["elapsedMs"] for item in passed) if passed else None,
         "reproducibleBytes": same if len(passed) > 1 else None,
     }
-    return artifact if passed else None
+    if latest is None:
+        return None, {}
+    case["buildMetrics"]["artifactAttempt"] = passed[-1]["number"]
+    # The last successful output keeps the canonical path used by the timing runs.
+    saved, matching_attempts = snapshots[latest]
+    saved.replace(artifact)
+    snapshots[latest] = artifact, matching_attempts
+    outputs = dict(snapshots.values())
+    for saved, matching_attempts in outputs.items():
+        for attempt in matching_attempts:
+            attempt["artifact"] = str(saved)
+    return artifact, outputs
 
 
 def read_samples(out, err, phase, trials, log):
@@ -272,67 +294,95 @@ def read_samples(out, err, phase, trials, log):
     return checksums, {name: [ns for ns, _ in samples] for name, samples in values.items()}
 
 
-def run_lane(lane, artifacts, root, runner, args, errors):
+def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False):
+    argv = [str(artifact)]
+    if lane == "java":
+        argv = [java_tool("java"), "--enable-native-access=ALL-UNNAMED"]
+        if phase == "probe":
+            argv += ["-Xverify:all", "-Xcheck:jni"]
+        argv += ["-jar", str(artifact)]
+    argv += [phase, seed]
+    if phase == "steady":
+        argv += [args.iterations, args.warmups, args.trials]
+    result, out, err = checked(runner.run(argv, log, rss=measure))
+    checksums, times = read_samples(out, err, phase, args.trials, log)
+    return checksums, {
+        "processMs": result["elapsedMs"], "peakRssKiB": result["peakRssKiB"], "samplesNs": times,
+    }
+
+
+def run_lane(lane, artifacts, outputs, root, runner, args, errors):
     rng = random.Random(0)
-    reference = f"{lane}-original"
-    checks = {name: {} for name in artifacts}
+    jobs = [(name, saved, attempts) for name in artifacts for saved, attempts in outputs[name].items()]
+    checks = {saved: {} for _, saved, _ in jobs}
     timings = {name: {"startup": [], "steady": []} for name in artifacts}
-    failed = set()
-    sweeps = [("probe", seed, 1) for seed in args.seed]
-    sweeps += [("startup", args.seed[0], args.startup_runs), ("steady", args.seed[0], args.forks)]
-    for phase, seed, repeats in sweeps:
-        for number in range(1, repeats + 1):
-            order = list(artifacts)
-            rng.shuffle(order)
-            for name in order:
-                if name in failed:
-                    continue
-                artifact = artifacts[name]
-                argv = [str(artifact)]
-                if lane == "java":
-                    argv = [java_tool("java"), "--enable-native-access=ALL-UNNAMED"]
-                    if phase == "probe":
-                        argv += ["-Xverify:all", "-Xcheck:jni"]
-                    argv += ["-jar", str(artifact)]
-                argv += [phase, seed]
-                if phase == "steady":
-                    argv += [args.iterations, args.warmups, args.trials]
-                log = root / name / f"{phase}-{seed}-{number}"
-                try:
-                    result, out, err = checked(runner.run(argv, log, rss=phase != "probe"))
-                    checksums, times = read_samples(out, err, phase, args.trials, log)
-                    checks[name][log.name] = checksums
-                    if phase != "probe":
-                        timings[name][phase].append({
-                            "processMs": result["elapsedMs"], "peakRssKiB": result["peakRssKiB"],
-                            "samplesNs": times,
-                        })
-                except ValueError as error:
-                    errors.append(f"{name}: {error}")
-                    failed.add(name)
+    failures = {}
+    probes = [("probe", seed, 1) for seed in args.seed]
+    seed = args.seed[0]
+    final_jobs = [job for job in jobs if job[1] == artifacts[job[0]]]
+    earlier_jobs = [job for job in jobs if job[1] != artifacts[job[0]]]
+    # Earlier outputs get the same correctness checks after the timed runs are complete.
+    schedules = (
+        (final_jobs, [*probes, ("startup", seed, args.startup_runs), ("steady", seed, args.forks)]),
+        (earlier_jobs, [*probes, ("startup", seed, 1), ("steady", seed, 1)]),
+    )
+    for scheduled, sweeps in schedules:
+        for phase, seed, repeats in sweeps:
+            for number in range(1, repeats + 1):
+                order = scheduled.copy()
+                rng.shuffle(order)
+                for name, saved, attempts in order:
+                    if saved in failures:
+                        continue
+                    run = f"{phase}-{seed}-{number}"
+                    current = saved == artifacts[name]
+                    log = root / name / (run if current else f"build-{attempts[0]['number']}-{run}")
+                    measure = current and phase != "probe"
+                    try:
+                        checks[saved][run], sample = run_sample(
+                            lane, saved, phase, seed, args, runner, log, measure=measure)
+                        if measure:
+                            timings[name][phase].append(sample)
+                    except ValueError as error:
+                        failures[saved] = str(error)
+
+    baseline = artifacts.get(f"{lane}-original")
+    baseline_checks = checks.get(baseline) if baseline not in failures else None
+    matches = {name: [] for name in artifacts}
+    for name, saved, attempts in jobs:
+        failure = failures.get(saved)
+        if failure is None and baseline_checks is not None:
+            different = [run for run, values in checks[saved].items() if baseline_checks.get(run) != values]
+            if different:
+                failure = f"checksum mismatch for {', '.join(different)}"
+        match = False if failure else (True if baseline_checks is not None else None)
+        matches[name].append(match)
+        for attempt in attempts:
+            attempt["semanticMatch"] = match
+            if failure:
+                attempt["semanticFailure"] = failure
+        if failure:
+            label = ", ".join(f"build-{attempt['number']}" for attempt in attempts)
+            errors.append(f"{name} {label}: {failure}" if label else f"{name}: {failure}")
+
     reports = {}
-    for name, digest_by_run in checks.items():
-        if name in failed or reference in failed or reference not in checks:
-            reports[name] = {"semanticMatch": None}
-            continue
-        different = [run for run, values in checks[reference].items() if digest_by_run.get(run) != values]
-        if different:
-            errors.append(f"{name}: checksum mismatch for {', '.join(different)}")
-            reports[name] = {"semanticMatch": False, "checksums": digest_by_run}
+    for name, saved in artifacts.items():
+        match = False if False in matches[name] else matches[name][0]
+        reports[name] = {"semanticMatch": match, "checksums": checks[saved]}
+        if not match:
             continue
         startup, steady = timings[name]["startup"], timings[name]["steady"]
         rss = [sample["peakRssKiB"] for sample in steady]
-        reports[name] = {
-            "semanticMatch": True, "checksums": digest_by_run,
-            "startup": {"medianProcessMs": median(sample["processMs"] for sample in startup),
-                        "medianFirstCallMs": median(sample["samplesNs"]["startup"][0] for sample in startup) / 1e6,
-                        "samples": startup},
-            "steady": {"medianNsPerUpdate": {
+        reports[name].update(
+            startup={"medianProcessMs": median(sample["processMs"] for sample in startup),
+                     "medianFirstCallMs": median(sample["samplesNs"]["startup"][0] for sample in startup) / 1e6,
+                     "samples": startup},
+            steady={"medianNsPerUpdate": {
                 workload: median(median(sample["samplesNs"][workload]) for sample in steady) / args.iterations
                 for workload in WORKLOADS
             }, "medianPeakRssKiB": median(rss) if all(sample is not None for sample in rss) else None,
-                       "forks": steady},
-        }
+                    "forks": steady},
+        )
     return reports
 
 
@@ -501,6 +551,7 @@ def main(args):
     cases.extend(external)
     sources = {"java": artifact, "c": c_source}
     runtimes = {"java": {"java-original": artifact}, "c": {}}
+    outputs = {"java-original": {artifact: []}}
     report_cases = {"java-original": {
         "name": "java-original", "lane": "java", "fixtureBuildMs": javac["elapsedMs"] + jar["elapsedMs"],
         "artifact": artifact_metrics(runner, artifact, "java", java_root),
@@ -509,7 +560,7 @@ def main(args):
     errors = []
     for case in cases:
         name, lane = case["name"], case["lane"]
-        package = compile_case(case, sources[lane], selection, root, runner, args.build_runs)
+        package, outputs[name] = compile_case(case, sources[lane], selection, root, runner, args.build_runs)
         if not case["toolVersion"]["completed"]:
             errors.append(f"{name}: tool version command failed. See {case['toolVersion']['log']}.*")
         if case["buildMetrics"]["successPercent"] < 100 and "minBuildSuccessPercent" not in case.get("limits", {}):
@@ -517,13 +568,13 @@ def main(args):
         if package is None:
             errors.append(f"{name}: no runnable artifact")
             continue
+        runtimes[lane][name] = package
         try:
             case["artifact"] = artifact_metrics(runner, package, lane, root / name, args.llvm_objdump)
-            runtimes[lane][name] = package
         except (OSError, zipfile.BadZipFile) as error:
             errors.append(f"{name}: invalid build artifact: {error}")
     for lane, packages in runtimes.items():
-        for name, result in run_lane(lane, packages, root, runner, args, errors).items():
+        for name, result in run_lane(lane, packages, outputs, root, runner, args, errors).items():
             report_cases[name].update(result)
         if packages and f"{lane}-original" not in packages:
             errors.append(f"{lane}: original executable unavailable for semantic comparison")

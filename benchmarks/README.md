@@ -9,11 +9,14 @@ python3 benchmarks/compare.py --include-c --output build/comparison
 python3 benchmarks/test-comparison.py
 ```
 
-`compare.py` runs checked JVM probes on multiple seeds and compares original and protected checksums
-on every startup and steady-state run. It records the tool commands and their captured output,
-build attempts and successful-build medians, artifact hashes and sizes, and JVM native method
-coverage. Coverage counts native access flags from the packaged classes for the seven requested
-methods. When a tool renames these methods or their owner, the coverage result is unavailable.
+`compare.py` probes every distinct successful build output on multiple seeds and checks its
+startup and steady-state checksums against the original for its lane. The JVM probes enable
+bytecode verification and JNI checks. The report records the tool commands and their captured
+output, build attempts and successful-build medians, artifact hashes and sizes, and JVM native
+method coverage. Coverage counts native access flags from the packaged classes for the seven
+requested methods. When a tool renames these methods or their owner, the coverage result is
+unavailable. The coverage `workloads` map identifies the selected method for each timed workload
+and marks it `native`, `retained`, or `unavailable`. Startup calls the same method as `step`.
 It also records GNU time's command peak RSS where available. This is a per-command peak rather
 than the sum of process-tree memory. Reports include the samples behind each median.
 
@@ -60,8 +63,11 @@ The example uses a regular C compiler as a control.
   and preserve the timing and checksum harness. With a plugin or patched compiler, use the
   corresponding unmodified compiler version as `--cc` when available.
 - Repeatable builds use the same filenames and work directory on each attempt. An adapter should
-  rebuild each attempt from its input and record any cache policy. The benchmark checks the
-  latest successful artifact at runtime and compares hashes from every successful build.
+  rebuild each attempt from its input and record any cache policy. The runner saves each distinct
+  artifact outside the build timer. The latest successful attempt supplies the timing samples.
+  Each distinct earlier output runs the same probes plus one startup and one steady-state check.
+  The report lists the saved artifact and semantic result for each successful build attempt and
+  identifies the latest output in `artifactAttempt`.
 
 Radioegor146/native-obfuscator belongs in the Java lane. Its adapter needs to include JNI source
 generation, platform compilation, and JAR repackaging in the timed build. Obfuscator-LLVM,
@@ -98,16 +104,18 @@ can set the same metrics in `limits`.
 
 Available metrics include `maxBuildMs`, `minBuildSuccessPercent`, `minNativeCoveragePercent` (Java only),
 `maxArtifactGrowthPercent`, `maxStartupIncreaseMs`, `maxRuntimeOverheadPercent`, and
-`maxPeakRssOverheadPercent`. The build time cap applies to the median of successful builds.
-Startup uses the median elapsed process time. The runtime cap applies to each workload.
+`maxPeakRssOverheadPercent`. A successful build command exits zero and produces a nonempty
+artifact. The build time cap applies to the median elapsed time of those commands.
+Startup uses the median process wall time from launch through exit. The report also records
+the duration of the first call measured inside the process. The runtime cap applies to each workload.
 Use `maxStepOverheadNs` to limit the absolute cost of the small JNI boundary
 probe. Use `maxPerCallOverheadPercent` and `maxBatchOverheadPercent` for the
 arithmetic workloads. The CI limits use an absolute boundary cost because the
 original Java step can take less than a nanosecond on x64.
 The RSS cap uses the median across steady-state forks. An unavailable required metric is a
 budget violation. A nonzero exit indicates a build, semantic, or budget failure. The report
-keeps failed build attempts and withholds timing comparisons for artifacts that fail execution
-or checksum checks.
+keeps failed build attempts and withholds a case's timing results if any of its outputs fails
+execution or checksum checks.
 
 Startup uses fresh processes with potentially warm filesystem caches. Measuring RSS wraps
 commands in GNU time and includes its launch overhead in process wall time. Treat sub-millisecond
