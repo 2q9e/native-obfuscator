@@ -73,13 +73,22 @@ equivalent. The runner does not bundle these tools or publish reference results 
 two cases with build commands using these arguments followed by `{input}` and `{output}`.
 Use the same tool options followed by `--version` as each case's version command.
 
-```text
-python3 /repo/benchmarks/llvm-adapter.py --clang /llvm/bin/clang
-python3 /repo/benchmarks/llvm-adapter.py --clang /llvm/bin/clang --opt /llvm/bin/opt --plugin /build/NativeEncode.so --passes "native-mix<seed=42;max=8;prefix=workload_>"
+```sh
+python3 /repo/benchmarks/llvm-adapter.py --clang /llvm/bin/clang \
+  --backend-opt 2 --disable-backend-llvm-passes
+python3 /repo/benchmarks/llvm-adapter.py --clang /llvm/bin/clang \
+  --backend-opt 2 --disable-backend-llvm-passes \
+  --opt /llvm/bin/opt --plugin /build/NativeEncode.so \
+  --passes "native-mix<seed=42;max=8;prefix=workload_>"
 ```
 
 Set the protected case's `relativeTo` to the first adapter. This uses the same Clang
 frontend settings and backend for both cases, with the plugin invoked between them.
+The paired flags shown above match the machine-code optimization flags of the project's JNI
+LLVM backend. Omit both flags to use the adapter's default Clang `-O0` backend and reproduce
+the earlier matched C reports. The adapter's `--version` output records the backend flags,
+the adapter script's SHA-256, and the Clang version. When a plugin is configured, it also
+records the `opt` version and the plugin's SHA-256.
 
 ## Budgets and interpretation
 

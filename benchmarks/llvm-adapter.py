@@ -16,6 +16,10 @@ def main():
     parser.add_argument("--opt-arg", action="append", default=[])
     parser.add_argument("--plugin", type=Path)
     parser.add_argument("--passes")
+    parser.add_argument("--backend-opt", choices=("0", "1", "2", "3"), default="0",
+                        help="machine code optimization level, default: 0")
+    parser.add_argument("--disable-backend-llvm-passes", action="store_true",
+                        help="use backend machine optimization without re-running LLVM passes")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("input", nargs="?")
     parser.add_argument("output", nargs="?")
@@ -25,7 +29,13 @@ def main():
         parser.error("opt, plugin, and passes must be supplied together")
     if args.opt_arg and not args.opt:
         parser.error("opt-arg requires a plugin and passes")
+    backend_flags = [f"-O{args.backend_opt}"]
+    if args.disable_backend_llvm_passes:
+        backend_flags += ["-Xclang", "-disable-llvm-passes"]
     if args.version:
+        print(f"LLVM adapter backend flags {' '.join(backend_flags)}", flush=True)
+        with Path(__file__).open("rb") as stream:
+            print(f"LLVM adapter SHA-256 {hashlib.file_digest(stream, 'sha256').hexdigest()}", flush=True)
         subprocess.run([args.clang, "--version"], check=True)
         if args.opt:
             subprocess.run([args.opt, "--version"], check=True)
@@ -43,7 +53,7 @@ def main():
             backend = Path(work) / "protected.bc"
             subprocess.run([args.opt, "-verify-each", f"-load-pass-plugin={args.plugin}", *args.opt_arg,
                             f"-passes={args.passes},verify", baseline, "-o", backend], check=True)
-        subprocess.run([args.clang, "-O0", backend, "-o", args.output], check=True)
+        subprocess.run([args.clang, *backend_flags, backend, "-o", args.output], check=True)
 
 
 if __name__ == "__main__":
