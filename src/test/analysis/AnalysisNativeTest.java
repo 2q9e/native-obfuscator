@@ -301,10 +301,11 @@ public final class AnalysisNativeTest {
 
         String nextHelper = integer.helpers().get(1).name();
         String call = "uint32_t prior = " + nextHelper + "(a, b);";
-        String unreachableTransfer = host == NativeTarget.LINUX_ARM64 || host == NativeTarget.WINDOWS_ARM64
+        String unreachableTransfer = host.key.startsWith("aarch64-")
             ? "b 1f\\n\\tbl " : "jmp 1f\\n\\tcall ";
+        String helperSymbol = host.key.endsWith("-macos") ? "_" + nextHelper : nextHelper;
         String brokenSupport = support.toString().replace(call,
-            "__asm__ volatile(\"" + unreachableTransfer + nextHelper + "\\n1:\"); uint32_t prior = a - b;");
+            "__asm__ volatile(\"" + unreachableTransfer + helperSymbol + "\\n1:\"); uint32_t prior = a - b;");
         require(!brokenSupport.contentEquals(support), "unreachable edge fixture did not replace a helper call");
         Path broken = Files.writeString(scratch.resolve("unreachable-helper.c"),
             brokenSupport + intSource + roots + exports + exportedHelpers);
@@ -448,7 +449,16 @@ public final class AnalysisNativeTest {
     private static void link(String zig, NativeTarget target, Path jniInclude, Path scratch, Path source,
                              Path output, boolean shared) throws Exception {
         var command = new java.util.ArrayList<>(List.of(zig, "cc", "-target", target.triple, "-O2",
-            "-I", jniInclude.toString(), "-I", scratch.toString(), "-fvisibility=hidden", "-s"));
+            "-I", jniInclude.toString(), "-I", scratch.toString(), "-fvisibility=hidden"));
+        if (shared && target.key.endsWith("-macos")) {
+            Path object = output.resolveSibling(output.getFileName() + ".o");
+            command.addAll(List.of("-c", source.toString(), "-o", object.toString()));
+            execute(command);
+            Path stub = NativeTarget.zigMacosSystemStub(zig, scratch, 120);
+            target.linkMacosSections(null, stub, object, output, 120);
+            return;
+        }
+        command.add("-s");
         if (shared) command.add("-shared");
         command.addAll(List.of(source.toString(), "-o", output.toString()));
         execute(command);

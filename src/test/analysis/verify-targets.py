@@ -22,6 +22,8 @@ TARGETS = {
     "aarch64-linux": ("libprotected.so", "elf64-littleaarch64"),
     "x86_64-windows": ("protected.dll", "coff-x86-64"),
     "aarch64-windows": ("protected.dll", "coff-arm64"),
+    "x86_64-macos": ("libprotected.dylib", "mach-o 64-bit x86-64"),
+    "aarch64-macos": ("libprotected.dylib", "mach-o arm64"),
 }
 SECTION = re.compile(r"\s*\d+\s+(\S+)\s+([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+TEXT(?:\s.*)?")
 PASS_TOTAL = re.compile(r"^target=(\S+) native-obfuscator: (\S+) .*?\btransformed=([0-9]+)", re.MULTILINE)
@@ -73,6 +75,8 @@ def host_target(java, work):
     system = settings.get("os.name", "").strip().lower()
     if system.startswith("windows"):
         system = "windows"
+    elif system in ("mac os x", "darwin"):
+        system = "macos"
     target = f"{arch}-{system}"
     require(target in TARGETS, f"Unsupported Java host. See {work / 'java-properties.stderr'}")
     return target
@@ -327,18 +331,19 @@ def check_llvm_noop(tool, original, directory, env, args):
         require(warning in result.stderr, f"Missing LLVM no-op diagnostic for {target}")
 
 
-def check_unverified_maximum(tool, original, work, env, seed):
+def check_unverified_maximum(tool, original, work, env, seed, target_key):
     source = work / "maximum" / "protected.jar"
-    tampered = work / "missing-helper-root.jar"
+    tampered = work / f"missing-helper-root-{target_key}.jar"
     with zipfile.ZipFile(source) as verified, zipfile.ZipFile(tampered, "w", zipfile.ZIP_DEFLATED) as changed:
-        target = next(name for name in verified.namelist() if name.endswith("/x86_64-windows/protected.dll"))
+        native_library = TARGETS[target_key][0]
+        target = next(name for name in verified.namelist() if name.endswith(f"/{target_key}/{native_library}"))
         binary = verified.read(target)
-        section_log = work / "maximum" / "x86_64-windows-sections.stdout"
+        section_log = work / "maximum" / f"{target_key}-sections.stdout"
         roots = [section[1] for line in section_log.read_text(encoding="utf-8").splitlines()
                  if (section := SECTION.fullmatch(line)) and section[1].startswith(".nar")]
         require(roots, "Expected at least one root section header")
         header = roots[0].encode("ascii")
-        require(len(header) == 8 and binary.count(header) == 1, "Expected a unique PE root section header")
+        require(len(header) == 8 and binary.count(header) == 1, f"Expected a unique root section header for {target_key}")
         binary = binary.replace(header, b".bad0000", 1)
         for name in verified.namelist():
             if name == target:
@@ -349,17 +354,17 @@ def check_unverified_maximum(tool, original, work, env, seed):
                 data = verified.read(name)
             changed.writestr(name, data)
 
-    release = work / "guarded-release.jar"
+    release = work / f"guarded-release-{target_key}.jar"
     shutil.copyfile(source, release)
     state = work / "guarded-state"
     result = run([*tool, "apply", "--input", original, "--staged", tampered, "--output", release,
                   "--state-dir", state, "--confirm-overwrite", "--include", "Arithmetic#calc*",
                   "--unsupported", "retain", "--target", "all", "--analysis-resistance", "maximum",
-                  "--analysis-seed", seed], work / "missing-helper-apply", env=env, check=False)
+                  "--analysis-seed", seed], work / f"missing-helper-apply-{target_key}", env=env, check=False)
     report = read_json_lines(result)[-1]
     require(result.returncode == 1 and report["status"] == "verification-failed"
             and any("root executable section missing" in error for error in report["verification"]["errors"]),
-            "Modified helper root unexpectedly passed staged verification")
+            f"Modified {target_key} helper root unexpectedly passed staged verification")
     require(release.read_bytes() == source.read_bytes() and not state.exists(),
             "Helper verification failure changed the release or rollback state")
 
@@ -466,7 +471,8 @@ def main():
                 before = results[comparison]["nativeTargets"][target]
                 metrics["libraryByteGrowthFromOff"] = metrics["libraryBytes"] - before["libraryBytes"]
                 metrics["executableByteGrowthFromOff"] = metrics["executableBytes"] - before["executableBytes"]
-    check_unverified_maximum(tool, original, work, env, args.analysis_seed)
+    for target_key in ("x86_64-windows", "aarch64-macos"):
+        check_unverified_maximum(tool, original, work, env, args.analysis_seed, target_key)
     summary = {
         "result": "pass",
         "unverifiedHelperPromotionRejected": True,

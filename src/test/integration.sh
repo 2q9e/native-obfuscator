@@ -10,7 +10,7 @@ shift
 java_home=${JAVA_HOME:?Set JAVA_HOME to the JDK under test}
 release=${JAVA_RELEASE:-21}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/native-obfuscator.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes"
 "$java_home/bin/javac" --release "$release" -Xlint:all -Werror -d "$work/classes" "$root/src/test/fixtures/Arithmetic.java"
@@ -73,7 +73,7 @@ with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / 
             data = protected.read(name)
             for label in (b"SourceFile", b"LineNumberTable", b"Arithmetic.java", b"NativeRuntime.java"):
                 assert label not in data, (name, label)
-    resources = [name for name in protected.namelist() if name.endswith((".so", ".dll"))]
+    resources = [name for name in protected.namelist() if name.endswith((".so", ".dll", ".dylib"))]
     assert resources
     for name in resources:
         binary = protected.read(name)
@@ -84,8 +84,13 @@ with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / 
             types = {struct.unpack_from("<I", binary, section_table + i * stride + 4)[0]
                      for i in range(sections)}
             assert 2 not in types and 11 in types, name  # SHT_SYMTAB and SHT_DYNSYM
-        else:
+        elif name.endswith(".dll"):
             assert b"protected.pdb" not in binary, name
+        else:
+            magic, cpu, _, filetype = struct.unpack_from("<IIII", binary)
+            target = name.split("/")[-2]
+            assert magic == 0xfeedfacf and filetype == 6, name  # Mach-O 64-bit dylib
+            assert cpu == {"x86_64-macos": 0x01000007, "aarch64-macos": 0x0100000c}[target], name
     with zipfile.ZipFile(work / "tampered.jar", "w") as tampered:
         for name in protected.namelist():
             data = protected.read(name)
@@ -130,9 +135,13 @@ grep -q 'Unsafe JAR entry name' "$work/traversal.err"
 grep -q 'Signed input JAR' "$work/signed.err"
 grep -q 'classfile' "$work/malformed.err"
 if (( $# == 0 )); then
+    filter_flags=(--min-instructions 8)
+    if [[ $(uname -s) == Linux ]]; then
+        filter_flags+=(--report-native-sizes)
+    fi
     "$tool" protect --input "$work/original.jar" --output "$work/filtered.jar" \
         --include 'Arithmetic#calcInt(III)I' --include 'Arithmetic#calcFloatToInt(F)I' \
-        --min-instructions 8 --report-native-sizes > "$work/filtered.jsonl"
+        "${filter_flags[@]}" > "$work/filtered.jsonl"
     "$java_home/bin/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
         -jar "$work/filtered.jar" > "$work/filtered.txt"
     cmp "$work/original.txt" "$work/filtered.txt"
@@ -148,12 +157,17 @@ import json, pathlib, re, sys, zipfile
 
 work = pathlib.Path(sys.argv[1])
 filtered = [json.loads(line) for line in (work / "filtered.jsonl").read_text().splitlines()]
-selected, skipped, size = (next(row for row in filtered if row["result"] == result)
-                           for result in ("selected", "excluded", "native-size"))
-assert len(filtered) == 3 and selected["method"] == size["method"] == "Arithmetic#calcInt(III)I", filtered
+selected, skipped = (next(row for row in filtered if row["result"] == result)
+                     for result in ("selected", "excluded"))
+assert selected["method"] == "Arithmetic#calcInt(III)I", selected
 assert selected["instructions"] >= 8 and "branches" in selected, selected
 assert skipped["method"] == "Arithmetic#calcFloatToInt(F)I" and skipped["instructions"] < 8, skipped
-assert size["target"].endswith("-linux") and size["nativeBytes"] > 0, size
+if sys.platform.startswith("linux"):
+    size, = [row for row in filtered if row["result"] == "native-size"]
+    assert len(filtered) == 3 and size["method"] == selected["method"], filtered
+    assert size["target"].endswith("-linux") and size["nativeBytes"] > 0, size
+else:
+    assert len(filtered) == 2, filtered
 native_names = re.findall(r"^static \w+ JNICALL (method_[0-9a-f]{293})\(", (work / "translated.c").read_text(), re.M)
 assert len(set(native_names)) == len(native_names) == 21, native_names
 with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / "padded.jar") as padded:

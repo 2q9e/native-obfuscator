@@ -45,17 +45,22 @@ def limits(tool, common, work, original, java):
     command = [tool, "protect", *common, "--output", output]
     run(command)
     with zipfile.ZipFile(output) as archive:
-        library, = (item for item in archive.infolist() if item.filename.endswith(".so"))
+        library, = (item for item in archive.infolist() if item.filename.endswith((".so", ".dylib")))
     run([*command, "--max-native-bytes", str(library.file_size)])
     assert execute(java, output) == original
     first = output.read_bytes()
-    result = run([*command, "--report-native-sizes"])
-    rows = [json.loads(line) for line in result.stdout.splitlines()]
-    sizes = [row["nativeBytes"] for row in rows if row["result"] == "native-size"]
-    assert len(sizes) == 1 and sizes[0] > 0, rows
-    with zipfile.ZipFile(output) as with_sizes:
-        with zipfile.ZipFile(io.BytesIO(first)) as without_sizes:
-            assert with_sizes.read(library.filename) == without_sizes.read(library.filename)
+    if library.filename.endswith(".dylib"):
+        result = run([*command, "--report-native-sizes"], expected=2)
+        assert "--report-native-sizes requires at least one Linux JAR target" in result.stderr
+        assert output.read_bytes() == first
+    else:
+        result = run([*command, "--report-native-sizes"])
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        sizes = [row["nativeBytes"] for row in rows if row["result"] == "native-size"]
+        assert len(sizes) == 1 and sizes[0] > 0, rows
+        with zipfile.ZipFile(output) as with_sizes:
+            with zipfile.ZipFile(io.BytesIO(first)) as without_sizes:
+                assert with_sizes.read(library.filename) == without_sizes.read(library.filename)
 
 
 def execute(java, jar):
