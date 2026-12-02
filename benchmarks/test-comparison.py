@@ -19,7 +19,7 @@ def check_disassembly():
     measurements = kernel_encodings(
         "00000000400818 <workload_step>:\n"
         "  400818: d65f03c0     \tret\n"
-        "0000000040081c <workload_mix>:\n"
+        "0000000040081c <_workload_mix>:\n"
         "  40081c: 89 f8        \tmovl %edi, %eax\n"
         "  40081e: c3           \tretq\n"
         "0000000040081f <other>:\n"
@@ -30,6 +30,13 @@ def check_disassembly():
     assert measurements["workload_mix"]["encodedBytes"] == 3
     assert measurements["workload_mix"]["instructions"] == 2
     assert measurements["workload_step"]["encodingSha256"] != measurements["workload_mix"]["encodingSha256"]
+    original = {"lane": "c", "artifact": {"linkedKernel": {"symbols": measurements}}}
+    modified = {"lane": "c", "artifact": {"linkedKernel": {"symbols": {
+        **measurements, "workload_mix": {"encodingSha256": "changed"},
+    }}}}
+    assert compare(modified, original)["workloadKernelEncodingStatus"] == {
+        "step": "unchanged", "per_call": "changed", "batched_32": "unavailable",
+    }
 
 
 def check_workload_budgets():

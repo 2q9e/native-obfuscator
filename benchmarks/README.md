@@ -122,6 +122,7 @@ ground truth, controlled analyst access, and a reproducible scoring procedure.
 
 The [comparative evaluation](../docs/competitive-evaluation.md) gives measured
 results and build settings for Radioegor146 and Hikari. Pass `--llvm-objdump`
-to collect instruction counts and encoding hashes for the three named C
-kernels. The hashes measure changes in linked encodings and can also reflect
-layout and relocation differences.
+to collect instruction counts and encoding hashes for the three named C kernels.
+For each workload, `workloadKernelEncodingStatus` reports whether its kernel's linked encoding
+is `changed`, `unchanged`, or `unavailable` relative to the chosen reference. The hashes can
+also reflect layout and relocation differences.

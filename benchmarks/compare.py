@@ -19,12 +19,18 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 OWNER = "AnalysisWorkload$Kernel"
+WORKLOAD_METHODS = {"step": "step(I)I", "per_call": "mix(II)I", "batched_32": "batch(III)I"}
 METHODS = (
-    "step(I)I", "mix(II)I", "batch(III)I", "conditional(I)I", "accumulate(I)I",
-    "arrayUpdate([III)I", "retainedWithMonitor([II)I",
+    *WORKLOAD_METHODS.values(), "conditional(I)I", "accumulate(I)I", "arrayUpdate([III)I", "retainedWithMonitor([II)I",
 )
-WORKLOADS = ("step", "per_call", "batched_32")
-KERNEL_SYMBOLS = ("workload_step", "workload_mix", "workload_batch")
+WORKLOAD_SYMBOLS = {"step": "workload_step", "per_call": "workload_mix", "batched_32": "workload_batch"}
+WORKLOADS = tuple(WORKLOAD_METHODS)
+KERNEL_SYMBOLS = tuple(WORKLOAD_SYMBOLS.values())
+MACH_O_MAGICS = {
+    bytes.fromhex(magic) for magic in (
+        "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+    )
+}
 BATCH = 32
 LIMITS = {
     "maxBuildMs", "minBuildSuccessPercent", "minNativeCoveragePercent", "maxArtifactGrowthPercent",
@@ -140,11 +146,20 @@ def checked(result):
     return execution, out, err
 
 
+def workload_methods(inspected):
+    status = {None: "unavailable", False: "retained", True: "native"}
+    return {
+        workload: {"method": method, "status": status[inspected.get(method)]}
+        for workload, method in WORKLOAD_METHODS.items()
+    }
+
+
 def coverage(runner, artifact, directory):
     log = directory / "javap"
     result, out, _ = runner.run([java_tool("javap"), "-p", "-s", "-classpath", artifact, OWNER], log)
     if result["returnCode"] != 0:
-        return {"status": "unavailable", "reason": f"Could not inspect the selected JVM owner. See {log}.*"}
+        return {"status": "unavailable", "reason": f"Could not inspect the selected JVM owner. See {log}.*",
+                "workloads": workload_methods({})}
     inspected = {}
     declaration = None
     for line in out.splitlines():
@@ -157,10 +172,10 @@ def coverage(runner, artifact, directory):
     missing = set(METHODS) - inspected.keys()
     if missing:
         return {"status": "unavailable", "reason": "Selected fixture names or descriptors changed",
-                "missingMethods": sorted(missing)}
+                "missingMethods": sorted(missing), "workloads": workload_methods(inspected)}
     native = [method for method in METHODS if inspected[method]]
     return {"status": "measured", "requestedMethods": len(METHODS), "nativeMethods": native,
-            "percent": 100 * len(native) / len(METHODS)}
+            "percent": 100 * len(native) / len(METHODS), "workloads": workload_methods(inspected)}
 
 
 def kernel_encodings(disassembly):
@@ -168,7 +183,7 @@ def kernel_encodings(disassembly):
     active = None
     for line in disassembly.splitlines():
         if label := re.fullmatch(r"\s*[0-9a-fA-F]+ <([^>]+)>:\s*", line):
-            active = label[1]
+            active = label[1].removeprefix("_")
         if active not in KERNEL_SYMBOLS:
             continue
         # LLVM objdump prints one 32-bit word on AArch64 and individual bytes on x86-64.
@@ -195,9 +210,12 @@ def artifact_metrics(runner, artifact, lane, directory, objdump=None):
         report.update(nativePayload=payload, nativePayloadBytes=sum(item["bytes"] for item in payload),
                       coverage=coverage(runner, artifact, directory))
     elif objdump:
+        with artifact.open("rb") as stream:
+            symbol_prefix = "_" if stream.read(4) in MACH_O_MAGICS else ""
         execution, disassembly, _ = runner.run(
             [objdump, "--disassemble", "--disassemble-zeroes",
-             "--disassemble-symbols=" + ",".join(KERNEL_SYMBOLS), artifact], directory / "objdump")
+             "--disassemble-symbols=" + ",".join(symbol_prefix + symbol for symbol in KERNEL_SYMBOLS),
+             artifact], directory / "objdump")
         symbols = kernel_encodings(disassembly) if execution["returnCode"] == 0 else {}
         missing = sorted(set(KERNEL_SYMBOLS) - symbols.keys())
         report["linkedKernel"] = {"status": "measured" if not missing else "incomplete",
@@ -329,11 +347,18 @@ def compare(case, reference):
     result["artifactGrowthPercent"] = overhead(stats.get("bytes"), base.get("bytes"))
     before_symbols = base.get("linkedKernel", {}).get("symbols", {})
     after_symbols = stats.get("linkedKernel", {}).get("symbols", {})
-    if before_symbols or after_symbols:
-        result["linkedKernelEncodingChanged"] = {
+    if case.get("lane") == "c" or before_symbols or after_symbols:
+        changed = {
             symbol: (before_symbols[symbol]["encodingSha256"] != after_symbols[symbol]["encodingSha256"]
                      if symbol in before_symbols and symbol in after_symbols else None)
             for symbol in KERNEL_SYMBOLS
+        }
+        if before_symbols or after_symbols:
+            result["linkedKernelEncodingChanged"] = changed
+        status = {None: "unavailable", False: "unchanged", True: "changed"}
+        result["workloadKernelEncodingStatus"] = {
+            workload: status[changed[symbol]]
+            for workload, symbol in WORKLOAD_SYMBOLS.items()
         }
     if case.get("semanticMatch") and reference.get("semanticMatch"):
         result["startupIncreaseMs"] = case["startup"]["medianProcessMs"] - reference["startup"]["medianProcessMs"]
