@@ -184,6 +184,26 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
   return DispatchSafety::Safe;
 }
 
+static void removeDefaultSwitchCases(llvm::Function &Function) {
+  for (auto &Block : Function) {
+    auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(Block.getTerminator());
+    if (!Switch)
+      continue;
+    auto *Default = Switch->getDefaultDest();
+    llvm::SwitchInstProfUpdateWrapper Cases(*Switch);
+    for (auto Case = Switch->case_begin(); Case != Switch->case_end();) {
+      if (Case->getCaseSuccessor() != Default) {
+        ++Case;
+        continue;
+      }
+      // Duplicate edges from one block carry the same PHI values. Keep the
+      // default edge and remove just one incoming value for this case.
+      Default->removePredecessor(&Block, /*KeepOneInputPHIs=*/true);
+      Case = Cases.removeCase(Case);
+    }
+  }
+}
+
 bool rewriteDispatch(llvm::Function &Function,
                      llvm::FunctionAnalysisManager &Analysis,
                      const TransformOptions &Config, RewriteStatistics &Statistics) {
@@ -229,6 +249,8 @@ bool rewriteDispatch(llvm::Function &Function,
     return false;
   }
 
+  // Remove equivalent switch edges before RegToMem gives each its own block.
+  removeDefaultSwitchCases(Function);
   // Dispatcher edges change dominance. Demote PHIs and cross-block values
   // before replacing edges, with critical edges split for PHI stores.
   llvm::RegToMemPass().run(Function, Analysis);

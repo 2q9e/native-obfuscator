@@ -347,6 +347,9 @@ def test_compare(args, work, tool, driver, triple):
         assert body.count("switch i32") == 1 and "switch i64" not in body, name
         assert "%dispatch.state = alloca i32" in body and "volatile" not in body, name
         assert " phi " not in body, name
+    dense = dispatched["method_switch_dense"]
+    assert "icmp eq i32 %value, 0" not in dense, dense
+    assert "icmp eq i32 %value, 1" in dense, dense
     assert dispatched["method_switch_caller"] == bodies["method_switch_caller"]
     sparse = dispatched["method_switch_sparse"].splitlines()[0]
     attributes = re.search(r"#(\d+) \{$", sparse)[1]
