@@ -64,9 +64,71 @@ class ScoreRecoveryTest(unittest.TestCase):
             self.assertEqual(entry["verifiedEdges"], 1)
             auto, supplied = (entry["phases"][phase] for phase in ("auto", "section-entry"))
             self.assertEqual(auto["missingEdges"], [(ROOT, HELPER)])
+            self.assertEqual(auto["missingEdgesByCause"], {
+                "sourceFunctionUndiscovered": [(ROOT, HELPER)],
+                "sourceFunctionDecompilationFailed": [],
+                "sourceFunctionDecompiledEdgeMissing": [],
+            })
             self.assertEqual(auto["verifiedEdgesFromDecompiledSources"], 0)
             self.assertEqual(supplied["exactEdgesRecovered"], 1)
+            self.assertEqual(supplied["missingEdgesByCause"], {
+                "sourceFunctionUndiscovered": [],
+                "sourceFunctionDecompilationFailed": [],
+                "sourceFunctionDecompiledEdgeMissing": [],
+            })
             self.assertEqual(supplied["verifiedEdgesFromDecompiledSources"], 1)
+
+    def test_missing_edges_are_classified_by_source_recovery(self):
+        target = "x86_64-linux"
+        edges = [
+            (".1000001", ".2000001"),
+            (".1000002", ".2000002"),
+            (".1000003", ".2000003"),
+        ]
+        self.report["nativeHelpers"][0] = {
+            "target": target,
+            "helpers": [{"status": "verified", "edges": [
+                {"sourceSection": source, "targetSection": destination, "status": "verified"}
+                for source, destination in edges
+            ]}],
+        }
+        self.verification.write_text(json.dumps({"verification": self.report}), encoding="utf-8")
+
+        input_row = self.records[target].splitlines()[0].replace("\t2 (GhidraScript)", "\t6 (GhidraScript)")
+        lines = [input_row + "\n"]
+        for phase in ("auto", "section-entry"):
+            for index, (source, destination) in enumerate(edges):
+                found = phase == "section-entry" or index != 0
+                decompiled = found and index != 1
+                calls = destination if phase == "section-entry" and index == 0 else ""
+                lines.append(ghidra_line("HELPER_RESULT", phase, source, f"{0x1000 + index * 0x10:x}",
+                                         str(found).lower(), str(decompiled).lower(), calls))
+            for index, (_, destination) in enumerate(edges):
+                lines.append(ghidra_line("HELPER_RESULT", phase, destination, f"{0x2000 + index * 0x10:x}",
+                                         "true", "true", ""))
+
+        phases = self.score("".join(lines), [target])["targets"][target]["phases"]
+        auto = phases["auto"]
+        self.assertEqual(auto["entriesDiscovered"], 5)
+        self.assertEqual(auto["functionsDecompiled"], 4)
+        self.assertEqual(auto["exactEdgesRecovered"], 0)
+        self.assertEqual(auto["verifiedEdgesFromDecompiledSources"], 1)
+        self.assertEqual(auto["missingEdges"], edges)
+        self.assertEqual(auto["missingEdgesByCause"], {
+            "sourceFunctionUndiscovered": [edges[0]],
+            "sourceFunctionDecompilationFailed": [edges[1]],
+            "sourceFunctionDecompiledEdgeMissing": [edges[2]],
+        })
+
+        section_entry = phases["section-entry"]
+        self.assertEqual(section_entry["exactEdgesRecovered"], 1)
+        self.assertEqual(section_entry["verifiedEdgesFromDecompiledSources"], 2)
+        self.assertEqual(section_entry["missingEdges"], edges[1:])
+        self.assertEqual(section_entry["missingEdgesByCause"], {
+            "sourceFunctionUndiscovered": [],
+            "sourceFunctionDecompilationFailed": [edges[1]],
+            "sourceFunctionDecompiledEdgeMissing": [edges[2]],
+        })
 
     def test_missing_target_requires_explicit_subset(self):
         target = "x86_64-linux"

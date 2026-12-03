@@ -88,6 +88,24 @@ def verified_edges(final):
     return expected
 
 
+def missing_edges_by_cause(missing, rows):
+    causes = {
+        "sourceFunctionUndiscovered": [],
+        "sourceFunctionDecompilationFailed": [],
+        "sourceFunctionDecompiledEdgeMissing": [],
+    }
+    for source, target in sorted(missing):
+        measurement = rows[source]
+        if not measurement.found:
+            cause = "sourceFunctionUndiscovered"
+        elif not measurement.decompiled:
+            cause = "sourceFunctionDecompilationFailed"
+        else:
+            cause = "sourceFunctionDecompiledEdgeMissing"
+        causes[cause].append((source, target))
+    return causes
+
+
 def score(staged_jar, verification_log, ghidra_log, targets=None):
     with verification_log.open(encoding="utf-8") as stream:
         last_record = None
@@ -143,12 +161,14 @@ def score(staged_jar, verification_log, ghidra_log, targets=None):
                 observed = {(section, dest) for section in sections for dest in rows[section].calls
                             if dest in helper_sections}
                 decompiled_edges = {edge for edge in edges if rows[edge[0]].decompiled}
+                missing = edges - observed
                 summary[phase] = {
                     "entriesDiscovered": sum(rows[section].found for section in sections),
                     "functionsDecompiled": sum(rows[section].decompiled for section in sections),
                     "exactEdgesRecovered": len(observed & edges),
                     "verifiedEdgesFromDecompiledSources": len(decompiled_edges),
-                    "missingEdges": sorted(edges - observed),
+                    "missingEdges": sorted(missing),
+                    "missingEdgesByCause": missing_edges_by_cause(missing, rows),
                     "otherHelperEdges": sorted(observed - edges),
                 }
             results[target] = {"sha256": binary_digest, "visibleSections": count,
