@@ -282,6 +282,12 @@ bool rewriteDispatch(llvm::Function &Function,
     Used.push_back(Label);
     States[Block] = Setup.getInt32(Label);
   }
+  // Keep the state labels stable and vary the layout using the same seed.
+  for (auto Last = Blocks.size(); Last > 1; --Last)
+    std::swap(Blocks[Last - 1], Blocks[nextRandom(State) % Last]);
+  for (auto *Block : Blocks)
+    Block->moveBefore(Invalid);
+
   auto *Slot = Setup.CreateAlloca(Setup.getInt32Ty(), nullptr, "dispatch.state");
   // Ordinary private stack accesses preserve the memory effects declared by
   // this definition and by direct or indirect callers.

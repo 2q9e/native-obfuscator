@@ -138,7 +138,8 @@ own cap to eligible instructions in that IR.
 `native-dispatch` uses a shared switch dispatcher for a function's eligible
 control flow. It lowers PHIs and values shared across blocks to stack slots so
 each branch or switch can select a seeded destination label before returning to
-the dispatcher. The dispatcher uses ordinary private stack accesses, preserving
+the dispatcher. The seed also permutes the body blocks so their order can
+differ between builds. The dispatcher uses ordinary private stack accesses, preserving
 memory effects declared on the function and its callers. Run it after IR
 optimization and lower directly to object code. A subsequent optimizing IR
 pipeline can simplify the dispatcher.

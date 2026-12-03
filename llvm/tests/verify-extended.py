@@ -365,6 +365,10 @@ def test_compare(args, work, tool, driver, triple):
     dispatch_other = work / "dispatch-other.bc"
     run(*driver, f"-passes={dispatch_options.replace('42', '43')},verify", baseline, "-o", dispatch_other)
     assert dispatch_other.read_bytes() != dispatch.read_bytes()
+    other_ir, _ = run(tool("opt"), "-S", dispatch_other, "-o", "-")
+    other_dense = function_bodies(other_ir)["method_switch_dense"]
+    block_labels = re.compile(r"(?m)^([\w.]+):")
+    assert block_labels.findall(other_dense) != block_labels.findall(dense), other_dense
     dispatch_reapplied = work / "dispatch-reapplied.bc"
     _, log = run(*driver, f"-passes={dispatch_options},verify", dispatch, "-o", dispatch_reapplied)
     _, totals = verify_reports(log, "native-dispatch", bodies)
