@@ -307,6 +307,36 @@ def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False)
     }
 
 
+def median_and_mad(samples):
+    center = median(samples)
+    return center, median(abs(sample - center) for sample in samples)
+
+
+def summarize_timings(startup, steady, iterations):
+    process_median, process_mad = median_and_mad([sample["processMs"] for sample in startup])
+    workload_timings = {
+        workload: median_and_mad([median(sample["samplesNs"][workload]) for sample in steady])
+        for workload in WORKLOADS
+    }
+    rss = [sample["peakRssKiB"] for sample in steady]
+    return {
+        "startup": {
+            "medianProcessMs": process_median,
+            "madProcessMs": process_mad,
+            "medianFirstCallMs": median(sample["samplesNs"]["startup"][0] for sample in startup) / 1e6,
+            "samples": startup,
+        },
+        "steady": {
+            "medianNsPerUpdate": {workload: center / iterations
+                                  for workload, (center, _) in workload_timings.items()},
+            "madNsPerUpdate": {workload: mad / iterations
+                               for workload, (_, mad) in workload_timings.items()},
+            "medianPeakRssKiB": median(rss) if all(sample is not None for sample in rss) else None,
+            "forks": steady,
+        },
+    }
+
+
 def run_lane(lane, artifacts, outputs, root, runner, args, errors):
     rng = random.Random(0)
     jobs = [(name, saved, attempts) for name in artifacts for saved, attempts in outputs[name].items()]
@@ -367,18 +397,7 @@ def run_lane(lane, artifacts, outputs, root, runner, args, errors):
         reports[name] = {"semanticMatch": match, "checksums": checks[saved]}
         if not match:
             continue
-        startup, steady = timings[name]["startup"], timings[name]["steady"]
-        rss = [sample["peakRssKiB"] for sample in steady]
-        reports[name].update(
-            startup={"medianProcessMs": median(sample["processMs"] for sample in startup),
-                     "medianFirstCallMs": median(sample["samplesNs"]["startup"][0] for sample in startup) / 1e6,
-                     "samples": startup},
-            steady={"medianNsPerUpdate": {
-                workload: median(median(sample["samplesNs"][workload]) for sample in steady) / args.iterations
-                for workload in WORKLOADS
-            }, "medianPeakRssKiB": median(rss) if all(sample is not None for sample in rss) else None,
-                    "forks": steady},
-        )
+        reports[name].update(summarize_timings(timings[name]["startup"], timings[name]["steady"], args.iterations))
     return reports
 
 

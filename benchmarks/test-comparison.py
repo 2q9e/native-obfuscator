@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from compare import budget_errors, compare, java_tool, kernel_encodings
+from compare import budget_errors, compare, java_tool, kernel_encodings, summarize_timings
 from workload_output import COMMON_PROBES, JAVA_PROBES, read_samples
 
 
@@ -138,6 +138,23 @@ def check_analysis_reporting():
             raise AssertionError("Accepted incomplete LLVM function diagnostics")
 
 
+def check_timing_dispersion():
+    startup = [{"processMs": value, "samplesNs": {"startup": [1_000_000]}} for value in (100, 10, 20, 14)]
+    steady = [
+        {"peakRssKiB": 256, "samplesNs": {
+            "step": [value - 1, value, value + 1000],
+            "per_call": [1, 2 * value, 10000],
+            "batched_32": [200 + value, 200, 201 + value],
+        }}
+        for value in (1000, 100, 200, 140)
+    ]
+    summary = summarize_timings(startup, steady, iterations=10)
+    assert summary["startup"]["medianProcessMs"] == 17, summary
+    assert summary["startup"]["madProcessMs"] == 5, summary
+    assert summary["steady"]["medianNsPerUpdate"] == {"step": 17, "per_call": 34, "batched_32": 37}, summary
+    assert summary["steady"]["madNsPerUpdate"] == {"step": 5, "per_call": 10, "batched_32": 5}, summary
+
+
 def check_workload_budgets():
     def semantic_case(step, call, batch):
         return {
@@ -199,6 +216,7 @@ def run(args, root, name, entries, *options):
 
 
 def main():
+    check_timing_dispersion()
     check_workload_budgets()
     check_analysis_reporting()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -230,6 +248,9 @@ def main():
         assert set(report["commonLaneChecksums"]["probe-637-1"]) == set(COMMON_PROBES), report
         assert set(cases["java-original"]["checksums"]["probe-637-1"]) == set(JAVA_PROBES), report
         assert all(case["semanticMatch"] for case in cases.values()), report
+        for case in cases.values():
+            assert case["startup"]["madProcessMs"] == 0, case
+            assert case["steady"]["madNsPerUpdate"] == {"step": 0, "per_call": 0, "batched_32": 0}, case
         control = cases["jar-control"]["buildMetrics"]
         assert control["reproducibleBytes"] and control["artifactAttempt"] == 2, report
         assert all(attempt["semanticMatch"] for attempt in control["attempts"]), report

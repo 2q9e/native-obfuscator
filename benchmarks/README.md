@@ -113,7 +113,11 @@ Available metrics include `maxBuildMs`, `minBuildSuccessPercent`, `minNativeCove
 `maxPeakRssOverheadPercent`. A successful build command exits zero and produces a nonempty
 artifact. The build time cap applies to the median elapsed time of those commands.
 Startup uses the median process wall time from launch through exit. The report also records
-the duration of the first call measured inside the process. The runtime cap applies to each workload.
+the duration of the first call measured inside the process. To show timing variability, `madProcessMs`
+gives the median absolute deviation of startup wall times in milliseconds. For each steady-state
+workload, `madNsPerUpdate` gives the median absolute deviation of the per-fork medians in nanoseconds
+per update. A single sample or fork reports zero. Budgets use the existing medians.
+The runtime cap applies to each workload.
 Use `maxStepOverheadNs` to limit the absolute cost of the small JNI boundary
 probe. Use `maxPerCallOverheadPercent` and `maxBatchOverheadPercent` for the
 arithmetic workloads. The CI limits use an absolute boundary cost because the
