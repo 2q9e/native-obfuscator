@@ -78,3 +78,16 @@ The broader fixture shows the method-count limit of the generator. It approached
 The arithmetic flags came from repeated 32-byte size bands, including one false positive on `Arithmetic`. The broader fixture triggered 779 size-band flags and 259 class-shape flags, with overlap. Its false positives were the four genuine native-bearing peers. Neither run triggered the naming or normalized-body thresholds. These runs show that size clustering and repeated shapes remain visible at 1,000 classes. The checker sees only the class entries and the documented patterns, including Java methods that still have bodies.
 
 To reproduce the arithmetic matrix, run `src/test/padding/verify.ps1` with a Zig executable and Gradle. Supply matching Clang, opt, and plugin paths for the balanced run. The driver writes local timings, distributions, inventories, and blind evaluations into its output directory under `build/`.
+
+## Matched calibration results on December 3, 2026
+
+The [matched runner](../benchmarks/README.md) compared the prior `d9ec131` generator with the calibrated generator on Linux ARM64 using JDK 25.0.5 and GCC 16.2.1. Both tools received the same fixture, method selection, compatibility profile, and padding seed 42. The mixed fixture adds the switch kernel to the arithmetic fixture. Each case below used one build per revision and matched the original programs' output.
+
+| Fixture at 1,000 generated classes | Generated flags, before → after | False positives, before → after | Harden time, before → after | JAR bytes, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic | 881 → 185 | 0 → 0 | 29.24 s → 17.14 s | 4,650,465 → 4,230,634 |
+| Mixed | 850 → 459 | 1 → 1 | 22.17 s → 15.67 s | 3,008,722 → 2,766,053 |
+
+The genuine native-bearing arithmetic class was 8,460 bytes. The median generated entry moved from 10,911 to 8,366 bytes, and the generated 10th to 90th percentile range widened from 10,545–11,237 bytes to 6,896–9,959 bytes. The mixed fixture's distinct generated class shapes rose from 734 to 817. At 12 and 100 classes the checker reported zero flags in both fixtures with both generators. The remaining flags at 1,000 classes and the elapsed times characterize these fixtures and measurements.
+
+Seed 91 repeated the reduction at 1,000 classes. Arithmetic flags moved from 863 to 285 and mixed flags from 792 to 462. False positives stayed at zero for arithmetic and one for mixed on both seeds. Both fixtures produced identical baseline and candidate JAR bytes when padding was disabled.
