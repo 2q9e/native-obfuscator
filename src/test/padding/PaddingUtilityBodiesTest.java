@@ -38,6 +38,10 @@ public final class PaddingUtilityBodiesTest {
             new Analyzer<>(new BasicVerifier()).analyze(FIXTURE, method);
             require(normalized.add(normalize(method)), "duplicate normalized body: " + method.name + method.desc);
         }
+        var largeNormalized = new HashSet<String>();
+        for (MethodNode method : generate(new Random(0x5eed1234L), 1000)) {
+            require(largeNormalized.add(normalize(method)), "duplicate body at the 1,000-method scale: " + method.name);
+        }
 
         Class<?> fixture = new Loader().define(firstBytes);
         executeRepresentatives(fixture);

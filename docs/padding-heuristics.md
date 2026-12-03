@@ -81,7 +81,7 @@ To reproduce the arithmetic matrix, run `src/test/padding/verify.ps1` with a Zig
 
 ## Matched calibration results on December 3, 2026
 
-The [matched runner](../benchmarks/README.md) compared the prior `d9ec131` generator with the calibrated generator on Linux ARM64 using JDK 25.0.5 and GCC 16.2.1. Both tools received the same fixture, method selection, compatibility profile, and padding seed 42. The mixed fixture adds the switch kernel to the arithmetic fixture. Each case below used one build per revision and matched the original programs' output.
+The [matched runner](../benchmarks/README.md) compared the prior `d9ec131` generator with the calibrated generator at `a8d031d` on Linux ARM64 using JDK 25.0.5 and GCC 16.2.1. Both tools received the same fixture, method selection, compatibility profile, and padding seed 42. The mixed fixture adds the switch kernel to the arithmetic fixture. Each case below used one build per revision and matched the original programs' output.
 
 | Fixture at 1,000 generated classes | Generated flags, before → after | False positives, before → after | Harden time, before → after | JAR bytes, before → after |
 | --- | ---: | ---: | ---: | ---: |

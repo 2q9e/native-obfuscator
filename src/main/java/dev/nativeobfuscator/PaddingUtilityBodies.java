@@ -23,8 +23,10 @@ final class PaddingUtilityBodies {
         int bound = Math.max(1, Math.min(MAX_COMPLEXITY, complexity));
         Random bodyRandom = new Random(random.nextLong());
         int family = index % FAMILY_COUNT;
-        int phase = (index / FAMILY_COUNT) % MAX_STAGES;
-        int stages = Math.min(MAX_STAGES, phase + bodyRandom.nextInt(bound));
+        int ordinal = index / FAMILY_COUNT;
+        int encodedStages = encodedStageCount(family, ordinal);
+        int phase = ordinal % MAX_STAGES;
+        int stages = Math.min(MAX_STAGES - encodedStages, phase + bodyRandom.nextInt(bound));
         return switch (family) {
             case 0 -> sumWindow(index, stages, bodyRandom);
             case 1 -> countBand(index, stages, bodyRandom);
@@ -110,11 +112,12 @@ final class PaddingUtilityBodies {
         method.visitVarInsn(ISTORE, indexLocal);
     }
 
-    private static int[] intPlan(Random random, int stages) {
-        int[] plan = new int[stages * 2];
-        for (int i = 0; i < stages; i++) {
-            plan[i * 2] = random.nextInt(7);
-            plan[i * 2 + 1] = switch (plan[i * 2]) {
+    private static int[] intPlan(Random random, int ordinal, int extraStages) {
+        int[] operations = encodedPlan(random, ordinal, 7, encodedStageCount(0, ordinal), extraStages);
+        int[] plan = new int[operations.length * 2];
+        for (int i = 0; i < operations.length; i++) {
+            plan[i * 2] = operations[i];
+            plan[i * 2 + 1] = switch (operations[i]) {
                 case 0 -> random.nextInt(33) - 16;
                 case 1, 5 -> random.nextInt(255) + 1;
                 case 2 -> random.nextInt(7) + 2;
@@ -123,6 +126,26 @@ final class PaddingUtilityBodies {
             };
         }
         return plan;
+    }
+
+    private static int[] encodedPlan(Random random, int ordinal, int radix, int encodedStages, int extraStages) {
+        int[] plan = new int[encodedStages + extraStages];
+        int value = ordinal;
+        for (int i = 0; i < encodedStages; i++) {
+            plan[i] = value % radix;
+            value /= radix;
+        }
+        for (int i = encodedStages; i < plan.length; i++) plan[i] = random.nextInt(radix);
+        return plan;
+    }
+
+    private static int encodedStageCount(int family, int ordinal) {
+        if (ordinal == 0) return 0;
+        return switch (family) {
+            case 3, 5 -> 7;
+            case 9 -> 6;
+            default -> 6;
+        };
     }
 
     private static void intProjection(MethodNode method, int local, int[] plan) {
@@ -150,7 +173,7 @@ final class PaddingUtilityBodies {
         method.visitInsn(LCONST_0);
         method.visitVarInsn(LSTORE, 5);
         int stride = 1;
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label done = new Label();
         method.visitLabel(loop);
@@ -180,7 +203,7 @@ final class PaddingUtilityBodies {
         method.visitInsn(ICONST_0);
         method.visitVarInsn(ISTORE, 4);
         int stride = 1;
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label next = new Label();
         Label add = new Label();
@@ -214,7 +237,7 @@ final class PaddingUtilityBodies {
         var method = begin(methodName("findSample", index), "([III)I");
         clampStart(method, 2, 3);
         int stride = 1 + random.nextInt(4);
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label done = new Label();
         Label next = new Label();
@@ -255,8 +278,7 @@ final class PaddingUtilityBodies {
         method.visitLabel(strideReady);
         method.visitInsn(LCONST_0);
         method.visitVarInsn(LSTORE, 5);
-        int[] plan = new int[stages];
-        for (int i = 0; i < stages; i++) plan[i] = random.nextInt(5);
+        int[] plan = encodedPlan(random, index / FAMILY_COUNT, 5, encodedStageCount(3, index / FAMILY_COUNT), stages);
         Label loop = new Label();
         Label done = new Label();
         method.visitLabel(loop);
@@ -323,7 +345,7 @@ final class PaddingUtilityBodies {
         method.visitInsn(ICONST_0);
         method.visitVarInsn(ISTORE, 5);
         int stride = 1 + random.nextInt(4);
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label done = new Label();
         Label setFirst = new Label();
@@ -362,8 +384,7 @@ final class PaddingUtilityBodies {
         method.visitInsn(ICONST_0);
         method.visitVarInsn(ISTORE, 6);
         int stride = 1 + random.nextInt(4);
-        int[] plan = new int[stages];
-        for (int i = 0; i < stages; i++) plan[i] = random.nextInt(4);
+        int[] plan = encodedPlan(random, index / FAMILY_COUNT, 4, encodedStageCount(5, index / FAMILY_COUNT), stages);
         Label loop = new Label();
         Label done = new Label();
         Label nonempty = new Label();
@@ -425,7 +446,7 @@ final class PaddingUtilityBodies {
         clampStart(method, 1, 3);
         method.visitLdcInsn(0x811c9dc5);
         method.visitVarInsn(ISTORE, 4);
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label done = new Label();
         method.visitLabel(loop);
@@ -454,7 +475,7 @@ final class PaddingUtilityBodies {
         String direction = ascending ? "orderedAscending" : "orderedDescending";
         var method = begin(methodName(direction, index), "([III)Z");
         clampStart(method, 1, 3);
-        int[] plan = intPlan(random, stages);
+        int[] plan = intPlan(random, index / FAMILY_COUNT, stages);
         Label loop = new Label();
         Label done = new Label();
         Label violation = new Label();
@@ -492,7 +513,7 @@ final class PaddingUtilityBodies {
 
     private static MethodNode clampValue(int index, int stages, Random random) {
         var method = begin(methodName("clampValue", index), "(III)I");
-        intProjection(method, 0, intPlan(random, stages));
+        intProjection(method, 0, intPlan(random, index / FAMILY_COUNT, stages));
         Label ordered = new Label();
         Label boundsReady = new Label();
         method.visitVarInsn(ILOAD, 1);
@@ -529,8 +550,7 @@ final class PaddingUtilityBodies {
         method.visitVarInsn(LLOAD, 2);
         method.visitInsn(LXOR);
         method.visitVarInsn(LSTORE, 4);
-        int[] plan = new int[stages];
-        for (int i = 0; i < stages; i++) plan[i] = random.nextInt(6);
+        int[] plan = encodedPlan(random, index / FAMILY_COUNT, 6, encodedStageCount(9, index / FAMILY_COUNT), stages);
         for (int operation : plan) {
             method.visitVarInsn(LLOAD, 4);
             switch (operation) {
