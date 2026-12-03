@@ -88,6 +88,8 @@ def jar_stats(path, archive):
     require(len(entries) == len(names), f"Duplicate entries in {path}")
     analysis = [entry for entry in entries
                 if entry.filename.startswith(RESOURCE_ROOT) and "/analysis/" in entry.filename]
+    require(all(re.search(r"/analysis/(manifest\.bin|[0-9a-f]{9}\.dat)$", entry.filename) for entry in analysis),
+            "Analysis archive exposes a catalog or a descriptive resource name")
     return {
         "archiveBytes": path.stat().st_size,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -143,8 +145,8 @@ def check_analysis(profile, seed, build_reports, verification, jar_metrics, nati
         require(jar_metrics["analysisResourceEntries"] == 0, "Off profile emitted analysis resources")
         for metrics in native_metrics.values():
             require(not metrics["analysisBindingSection"], "Off profile emitted a binding section")
-            require(not any(name.startswith((".nar", ".nah")) for name in metrics["executableSections"]),
-                    "Off profile emitted a helper section")
+            require(not any(re.fullmatch(r"\.[0-9a-f]{7}", name) for name in metrics["executableSections"]),
+                    "Off profile emitted an analysis code section")
         return []
 
     require(len(reports) == 1, f"Expected one protect analysis report for {profile}")
@@ -175,8 +177,10 @@ def check_analysis(profile, seed, build_reports, verification, jar_metrics, nati
     require(helper_count > 0 and set(verify_targets) == set(TARGETS),
             f"{profile} must outline and verify helpers for every target")
     require(helper_functions == expected_depth * helper_count, f"Unexpected linked helper depth for {profile}")
+    utility_names = report["utilitySections"]
     require(report["generatedUtilityMethods"] == (2 if profile == "balanced" else 6)
-            and report["utilityCatalogIncluded"], f"Missing native utility catalog for {profile}")
+            and not report["utilityCatalogIncluded"] and utility_names == analysis["utilitySections"],
+            f"Unexpected utility mapping for {profile}")
 
     observed_roots = None
     for target, metrics in native_metrics.items():
@@ -188,11 +192,10 @@ def check_analysis(profile, seed, build_reports, verification, jar_metrics, nati
         require(len(helpers) == helper_count and helpers == verify_targets.get(target, []),
                 f"Protect and verify helper evidence differ for {target}")
         sections = metrics["executableSections"]
-        utility_sections = [size for name, size in sections.items() if name.startswith(".nou")]
         utility_sizes = measured["utilityCodeBytes"]
         require(len(utility_sizes) == report["generatedUtilityMethods"]
                 and utility_sizes == analysis["utilityCodeBytes"][target]
-                and sorted(utility_sections) == sorted(utility_sizes.values()),
+                and utility_sizes == {method: sections.get(name) for method, name in utility_names.items()},
                 f"Native utility links differ from build or staged measurements for {target}")
         metrics["utilityCodeBytes"] = utility_sizes
         comparison = measured.get("llvmComparison")
@@ -204,13 +207,12 @@ def check_analysis(profile, seed, build_reports, verification, jar_metrics, nati
             metrics["llvmComparison"] = comparison
         else:
             require(comparison is None, f"Unexpected comparison from a C-only build for {target}")
-        root_sections = [size for name, size in sections.items() if name.startswith(".nar")]
-        helper_sections = [size for name, size in sections.items() if name.startswith(".nah")]
-        require(len(root_sections) == helper_count and len(helper_sections) == helper_functions,
-                f"Helper section count for {target}")
-        require(sorted(root_sections) == sorted(item["rootBytes"] for item in helpers)
-                and sorted(helper_sections) == sorted(edge["targetBytes"] for item in helpers for edge in item["edges"]),
-                f"Helper section measurements differ from disassembly for {target}")
+        expected_sections = {*utility_names.values(), *(item["edges"][0]["sourceSection"] for item in helpers),
+                             *(edge["targetSection"] for item in helpers for edge in item["edges"])}
+        require(len(expected_sections) == len(utility_names) + helper_count + helper_functions
+                and expected_sections == {name for name in sections if re.fullmatch(r"\.[0-9a-f]{7}", name)}
+                and not any(name.startswith((".nar", ".nah", ".nou")) for name in sections),
+                f"Missing or recognizable analysis code sections for {target}")
         roots = {item["root"] for item in helpers}
         require(len(roots) == helper_count, f"Duplicate native helper roots for {target}")
         require(observed_roots is None or observed_roots == roots, f"Outlined methods differ across targets for {profile}")
@@ -221,6 +223,8 @@ def check_analysis(profile, seed, build_reports, verification, jar_metrics, nati
                     and item["edgeOffset"] == edges[0]["edgeOffset"], f"Linked helper graph for {target}: {item}")
             for index, edge in enumerate(edges):
                 require(edge["status"] == "verified" and 0 <= edge["edgeOffset"] < edge["sourceBytes"]
+                        and sections.get(edge["sourceSection"]) == edge["sourceBytes"]
+                        and sections.get(edge["targetSection"]) == edge["targetBytes"]
                         and (index == 0 or edges[index - 1]["targetSection"] == edge["sourceSection"]),
                         f"Broken linked helper edge for {target}: {edge}")
         metrics["helpers"] = helpers
@@ -338,11 +342,10 @@ def check_unverified_maximum(tool, original, work, env, seed, target_key):
         native_library = TARGETS[target_key][0]
         target = next(name for name in verified.namelist() if name.endswith(f"/{target_key}/{native_library}"))
         binary = verified.read(target)
-        section_log = work / "maximum" / f"{target_key}-sections.stdout"
-        roots = [section[1] for line in section_log.read_text(encoding="utf-8").splitlines()
-                 if (section := SECTION.fullmatch(line)) and section[1].startswith(".nar")]
-        require(roots, "Expected at least one root section header")
-        header = roots[0].encode("ascii")
+        verification_log = work / "maximum" / "verify.stdout"
+        verification = json.loads(verification_log.read_text(encoding="utf-8").splitlines()[-1])["verification"]
+        helpers = next(item["helpers"] for item in verification["nativeHelpers"] if item["target"] == target_key)
+        header = helpers[0]["edges"][0]["sourceSection"].encode("ascii")
         require(len(header) == 8 and binary.count(header) == 1, f"Expected a unique root section header for {target_key}")
         binary = binary.replace(header, b".bad0000", 1)
         for name in verified.namelist():

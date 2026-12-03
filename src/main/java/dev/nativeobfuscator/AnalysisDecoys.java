@@ -44,6 +44,12 @@ final class AnalysisDecoys {
 
     static FilePadding.Generation generate(Map<String, byte[]> existing, int requestedMethods, long analysisSeed,
                                            Set<String> reservedClassPaths) throws IOException {
+        return generate(existing, requestedMethods, analysisSeed, reservedClassPaths,
+            requestedMethods > 0 && requestedMethods <= MAX_METHODS ? AnalysisNames.from(existing, analysisSeed) : null);
+    }
+
+    static FilePadding.Generation generate(Map<String, byte[]> existing, int requestedMethods, long analysisSeed,
+                                           Set<String> reservedClassPaths, AnalysisNames layout) throws IOException {
         if (requestedMethods < 0 || requestedMethods > MAX_METHODS)
             throw new IllegalArgumentException("Analysis utility method count must be between 0 and " + MAX_METHODS);
         if (requestedMethods == 0) return new FilePadding.Generation(Map.of(), Map.of());
@@ -84,13 +90,7 @@ final class AnalysisDecoys {
         for (int index = 0; index < requestedMethods; index++) {
             Utility utility = schedule.get(index);
             var location = candidates.get(random.nextInt(candidates.size()));
-            String primary = utility.template.getSimpleName();
-            String alternate = utility.alternate;
-            if (random.nextBoolean()) {
-                primary = utility.alternate;
-                alternate = utility.template.getSimpleName();
-            }
-            String owner = availableOwner(location.getKey(), primary, alternate, occupied);
+            String owner = availableOwner(location.getKey() + layout.utilityOwner(index), occupied);
             String source = Type.getInternalName(utility.template);
             var node = readTemplate(source);
             var entry = node.methods.stream().filter(method -> method.name.equals(utility.entryPoint)
@@ -100,10 +100,12 @@ final class AnalysisDecoys {
             node.access = ACC_PUBLIC | ACC_FINAL | ACC_SUPER;
             node.nestHostClass = null;
             node.innerClasses.clear();
+            String methodName = layout.utilityMethod(index);
             var writer = new ClassWriter(0);
-            node.accept(new ClassRemapper(writer, new SimpleRemapper(ASM9, Map.of(source, owner))));
+            var mappings = Map.of(source, owner, source + '.' + entry.name + entry.desc, methodName);
+            node.accept(new ClassRemapper(writer, new SimpleRemapper(ASM9, mappings)));
             classes.put(owner + CLASS_SUFFIX, writer.toByteArray());
-            selected.put(owner + "#" + entry.name + entry.desc, utility.name().toLowerCase(Locale.ROOT).replace('_', '-'));
+            selected.put(owner + "#" + methodName + entry.desc, utility.name().toLowerCase(Locale.ROOT).replace('_', '-'));
         }
         return new FilePadding.Generation(Collections.unmodifiableMap(classes), Collections.unmodifiableMap(selected));
     }
@@ -130,39 +132,36 @@ final class AnalysisDecoys {
             && !name.startsWith("dev/nativeobfuscator/runtime/"));
     }
 
-    private static String availableOwner(String pkg, String primary, String alternate, Set<String> occupied) {
-        if (occupied.add(pkg + primary)) return pkg + primary;
-        if (occupied.add(pkg + alternate)) return pkg + alternate;
+    private static String availableOwner(String name, Set<String> occupied) {
+        if (occupied.add(name)) return name;
         int suffix = 2;
-        while (!occupied.add(pkg + primary + suffix)) suffix++;
-        return pkg + primary + suffix;
+        while (!occupied.add(name + suffix)) suffix++;
+        return name + suffix;
     }
 
     private enum Utility {
-        WEIGHTED_MEAN(WindowAverage.class, "WeightedWindow", "weightedMean"),
-        SAMPLE_VARIANCE(SampleMoments.class, "SampleVariance", "variance"),
-        LOWER_BOUND(SortedBounds.class, "TimelineSearch", "lowerBound"),
-        LONGEST_RUN(TimelineRuns.class, "SampleRuns", "longestRun"),
-        SATURATING_ADD(SaturatingSum.class, "BoundedArithmetic", "addBounded"),
-        INTERVAL_COVERAGE(IntervalCoverage.class, "SegmentMeasure", "coverage"),
-        PREFIX_TOTALS(DeltaSeries.class, "RunningTotals", "prefixTotals"),
-        WINDOW_COPY(ByteWindow.class, "BufferTransfer", "copyWindow"),
-        CURSOR_TRANSITION(RateCursor.class, "PositionCursor", "move"),
-        MATRIX_INDEX(MatrixAddress.class, "GridOffset", "index"),
-        LINEAR_INTERPOLATION(RateEstimator.class, "RateInterpolation", "interpolate"),
-        PAGE_ALIGNMENT(PageAlignment.class, "CapacityAlignment", "align"),
-        BUCKET_COUNTS(BatchBins.class, "BucketTally", "countInto"),
-        MONOTONIC_SEQUENCE(MonotonicSeries.class, "SequenceOrder", "isNondecreasing"),
-        TRIMMED_SUM(TrimmedValues.class, "TrimmedStatistics", "middleSum"),
-        THRESHOLD_CROSSINGS(SegmentQuery.class, "ThresholdSeries", "countCrossings");
+        WEIGHTED_MEAN(WindowAverage.class, "weightedMean"),
+        SAMPLE_VARIANCE(SampleMoments.class, "variance"),
+        LOWER_BOUND(SortedBounds.class, "lowerBound"),
+        LONGEST_RUN(TimelineRuns.class, "longestRun"),
+        SATURATING_ADD(SaturatingSum.class, "addBounded"),
+        INTERVAL_COVERAGE(IntervalCoverage.class, "coverage"),
+        PREFIX_TOTALS(DeltaSeries.class, "prefixTotals"),
+        WINDOW_COPY(ByteWindow.class, "copyWindow"),
+        CURSOR_TRANSITION(RateCursor.class, "move"),
+        MATRIX_INDEX(MatrixAddress.class, "index"),
+        LINEAR_INTERPOLATION(RateEstimator.class, "interpolate"),
+        PAGE_ALIGNMENT(PageAlignment.class, "align"),
+        BUCKET_COUNTS(BatchBins.class, "countInto"),
+        MONOTONIC_SEQUENCE(MonotonicSeries.class, "isNondecreasing"),
+        TRIMMED_SUM(TrimmedValues.class, "middleSum"),
+        THRESHOLD_CROSSINGS(SegmentQuery.class, "countCrossings");
 
         final Class<?> template;
-        final String alternate;
         final String entryPoint;
 
-        Utility(Class<?> template, String alternate, String entryPoint) {
+        Utility(Class<?> template, String entryPoint) {
             this.template = template;
-            this.alternate = alternate;
             this.entryPoint = entryPoint;
         }
     }

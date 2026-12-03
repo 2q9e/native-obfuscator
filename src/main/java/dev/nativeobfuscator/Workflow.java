@@ -185,8 +185,9 @@ final class Workflow {
         }
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy);
+        var layout = analysis.enabled() ? AnalysisNames.from(originalEntries, analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),
-            generation.classes().keySet());
+            generation.classes().keySet(), layout);
         var generatedEntries = new LinkedHashMap<>(generation.classes());
         generatedEntries.putAll(utilities.classes());
         var generatedMethods = new HashSet<>(generation.nativeMethods().keySet());
@@ -365,16 +366,17 @@ final class Workflow {
             String manifestClass = AnalysisRuntime.manifestClass(loader) + ".class";
             Set<String> allowedAnalysisResources = Set.of();
             if (analysis.enabled()) {
+                var utilitySections = AnalysisUtilitySections.names(utilities, layout);
                 byte[] actualManifestClass = stagedEntries.get(manifestClass);
                 if (originalEntries.containsKey(manifestClass) || actualManifestClass == null
                     || !sameClass(DebugMetadata.stripClass(manifestClass, AnalysisRuntime.manifest(loader), fabric),
                         actualManifestClass))
                     errors.add("Generated analysis manifest class does not match trusted implementation");
                 var verified = AnalysisVerification.verify(analysis, loader, resourceRoot, stagedEntries, librariesByTarget,
-                    registrationResources.getOrDefault(runtimeId, Map.of()), utilities, errors);
+                    registrationResources.getOrDefault(runtimeId, Map.of()), utilitySections, layout, errors);
                 analysisReport = verified.report();
                 allowedAnalysisResources = verified.allowedEntries();
-                nativeHelpers = AnalysisNativeVerification.verify(analysis, originalEntries, expected, runtimeId,
+                nativeHelpers = AnalysisNativeVerification.verify(analysis, layout, originalEntries, expected, runtimeId,
                     stagedEntries, librariesByTarget, errors, clang);
             }
             String markerPath = resourceRoot + "markers.txt";

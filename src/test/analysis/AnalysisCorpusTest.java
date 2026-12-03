@@ -24,24 +24,26 @@ public final class AnalysisCorpusTest {
         var maximum = AnalysisCorpus.plan(2, SEED, AnalysisManifest.MAXIMUM_BYTES, AnalysisManifest.MAXIMUM_ENTRIES);
         Map<String, byte[]> balancedFiles = checkGenerated(balanced);
         Map<String, byte[]> maximumFiles = checkGenerated(maximum);
-        checkUtilityCatalog(balanced);
         require(maximum.byteCount() > balanced.byteCount() && maximum.entryCount() > balanced.entryCount(),
             "Maximum profile should expand the corpus");
-        require(balancedFiles.containsKey("analysis/report-00.txt")
-            && balancedFiles.containsKey("analysis/inventory-00.tsv"), "Balanced corpus should contain both formats");
+        require(balanced.entries().size() >= 2, "Balanced corpus should contain both formats");
 
         checkSameBytes(balancedFiles, AnalysisCorpus.generate(balanced(SEED)));
         var differentSeed = balanced(SEED ^ Long.MIN_VALUE);
-        require(balanced.entries().equals(differentSeed.entries()), "Seed must leave the resource plan stable");
         Map<String, byte[]> differentFiles = checkGenerated(differentSeed);
-        for (String name : balancedFiles.keySet()) {
-            require(!Arrays.equals(balancedFiles.get(name), differentFiles.get(name)), "Seed had no effect on " + name);
+        require(balanced.byteCount() == differentSeed.byteCount()
+            && balanced.entryCount() == differentSeed.entryCount(), "Seed changed resource budgets");
+        for (int i = 0; i < balanced.entries().size(); i++) {
+            String name = balanced.entries().get(i).name();
+            String different = differentSeed.entries().get(i).name();
+            require(!name.equals(different) && !Arrays.equals(balancedFiles.get(name), differentFiles.get(different)),
+                "Seed had no effect on " + name);
         }
 
         for (AnalysisCorpus.EntryPlan entry : balanced.entries()) {
             List<String> original = lines(balancedFiles.get(entry.name()));
             List<String> expanded = lines(maximumFiles.get(entry.name()));
-            int rowsEnd = entry.name().endsWith(".txt") ? original.size() - 1 : original.size();
+            int rowsEnd = original.getFirst().startsWith("Synthetic garden") ? original.size() - 1 : original.size();
             require(original.subList(0, rowsEnd).equals(expanded.subList(0, rowsEnd)),
                 "Other profile documents changed the seeded stream for " + entry.name());
         }
@@ -56,31 +58,6 @@ public final class AnalysisCorpusTest {
 
         checkBudgets(balanced, balancedFiles);
         System.out.println("PASS analysis corpus");
-    }
-
-    private static void checkUtilityCatalog(AnalysisCorpus.Plan base) throws Exception {
-        var utilities = AnalysisDecoys.generate(Map.of(), 2, SEED);
-        var enriched = AnalysisCorpus.withUtilities(base, utilities);
-        Map<String, byte[]> entries = AnalysisCorpus.generate(enriched);
-        String index = enriched.componentIndex();
-        require(index != null && entries.containsKey("analysis/component-index.tsv"), "Missing utility catalog");
-        require(entries.size() == base.entryCount() + 1 && entries.size() == enriched.entryCount(),
-            "Unexpected entry count after catalog planning");
-        require(entries.values().stream().mapToInt(bytes -> bytes.length).sum() == enriched.byteCount(),
-            "Catalog budget differs from generated resources");
-        int row = 2;
-        var lines = index.lines().toList();
-        for (var method : utilities.nativeMethods().entrySet()) {
-            String[] fields = lines.get(row++).split("\t");
-            String classPath = method.getKey().substring(0, method.getKey().indexOf('#')) + ".class";
-            byte[] owner = utilities.classes().get(classPath);
-            String digest = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(owner));
-            require(fields.length == 5 && fields[1].equals(method.getValue()) && fields[3].equals(digest)
-                && entries.containsKey("analysis/" + fields[4]), "Invalid utility catalog row");
-        }
-        var capped = AnalysisCorpus.plan(1, SEED, 256, 2);
-        require(AnalysisCorpus.withUtilities(capped, utilities) == capped,
-            "A utility catalog exceeded the requested archive budget");
     }
 
     private static AnalysisCorpus.Plan balanced(long seed) {
@@ -142,7 +119,7 @@ public final class AnalysisCorpusTest {
         for (AnalysisCorpus.EntryPlan entry : plan.entries()) {
             String name = entry.name();
             expectedOrder.add(name);
-            require(name.matches("analysis/(report-[0-9]{2}\\.txt|inventory-[0-9]{2}\\.tsv)"),
+            require(name.matches("analysis/[0-9a-f]{9}\\.dat"),
                 "Unexpected corpus path " + name);
             byte[] data = files.get(name);
             require(data.length == entry.byteCount() && data.length <= AnalysisManifest.MAX_ENTRY_BYTES,
@@ -152,7 +129,7 @@ public final class AnalysisCorpusTest {
             for (byte b : data) {
                 require(b == '\n' || b == '\t' || (b >= 32 && b <= 126), "Non-ASCII corpus resource " + name);
             }
-            if (name.endsWith(".txt")) checkReport(lines(data), entry);
+            if (expectedOrder.size() % 2 == 1) checkReport(lines(data), entry);
             else checkInventory(lines(data), entry);
         }
         expectedOrder.add(AnalysisManifest.PATH);

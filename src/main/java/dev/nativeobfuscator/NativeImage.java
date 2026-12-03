@@ -119,7 +119,7 @@ final class NativeImage {
 
     private static long requireSection(byte[] binary, NativeTarget target, String name, byte[] expected)
             throws IOException {
-        if (!name.matches("[.][a-z0-9]{1,6}"))
+        if (!name.matches("[.][a-z0-9]{1,7}"))
             throw new IllegalArgumentException("Invalid native section name");
         ByteBuffer image = ByteBuffer.wrap(binary).order(ByteOrder.LITTLE_ENDIAN);
         byte[] sectionName = name.getBytes(StandardCharsets.US_ASCII);

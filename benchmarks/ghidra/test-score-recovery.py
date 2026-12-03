@@ -77,6 +77,22 @@ class ScoreRecoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input set differs"):
             self.score("".join(self.records.values()), [target])
 
+    def test_neutral_sections_use_private_role_map(self):
+        target = "x86_64-linux"
+        root, helper, utility = ".1234567", ".2345678", ".3456789"
+        self.report["analysis"] = {"utilitySections": {"Fixture#utility()I": utility}}
+        self.report["nativeHelpers"][0]["helpers"][0]["edges"][0].update(sourceSection=root, targetSection=helper)
+        self.verification.write_text(json.dumps({"verification": self.report}), encoding="utf-8")
+        log = self.records[target].replace(ROOT, root).replace(HELPER, helper)
+        log = log.replace("\t2 (GhidraScript)", "\t3 (GhidraScript)")
+        for phase in ("auto", "section-entry"):
+            log += ghidra_line("HELPER_RESULT", phase, utility, "3000", "true", "true", helper)
+        result = self.score(log, [target])["targets"][target]
+        self.assertEqual(result["visibleSections"], 3)
+        self.assertEqual(result["phases"]["auto"]["exactEdgesRecovered"], 0)
+        self.assertEqual(result["phases"]["section-entry"]["exactEdgesRecovered"], 1)
+        self.assertEqual(result["phases"]["section-entry"]["functionsDecompiled"], 2)
+
     def test_reject_inconsistent_logs(self):
         target = "x86_64-linux"
         log = self.records[target]

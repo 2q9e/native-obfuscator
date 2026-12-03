@@ -65,7 +65,7 @@ def check_analysis_reporting():
         assert metrics["wholeLibraryExecutableTotals"]["instructions"] == 2, metrics
         assert metrics["symbols"] == {"definedExportNames": ["_registerFixture"],
                                       "namedStaticCodeSymbols": ["_registerFixture"]}, metrics
-        assert metrics["decodedHelperTransfers"] == [{"sourceSection": ".nar8123", "targetSection": ".nah4532",
+        assert metrics["decodedSectionTransfers"] == [{"sourceSection": ".nar8123", "targetSection": ".nah4532",
                                                       "edgeOffset": 0, "kind": "branch"}], metrics
     assert analysis.java_host("    os.arch = aarch64\n    os.name = Mac OS X\n") == "aarch64-macos"
     assert analysis.java_host("    os.arch = amd64\n    os.name = Darwin\n") == "x86_64-macos"

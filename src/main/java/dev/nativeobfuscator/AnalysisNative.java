@@ -2,10 +2,10 @@ package dev.nativeobfuscator;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 import org.objectweb.asm.Type;
@@ -27,7 +27,7 @@ final class AnalysisNative {
     private final int methodLimit;
     private final int helpersPerRoot;
     private final boolean traceReturns;
-    private final String[] sectionIds;
+    private final AnalysisNames names;
     private final List<Selection> selected = new ArrayList<>();
 
     AnalysisNative(long seed, int methodLimit) {
@@ -39,11 +39,19 @@ final class AnalysisNative {
     }
 
     AnalysisNative(AnalysisConfig config) {
-        this(config.seed(), config.nativeMethodLimit(), config.nativeHelpersPerRoot(),
-            config.profile() == AnalysisConfig.Profile.MAXIMUM);
+        this(config, AnalysisNames.from(Map.of(), config.seed()));
     }
 
-    AnalysisNative(long seed, int methodLimit, int helpersPerRoot, boolean traceReturns) {
+    AnalysisNative(AnalysisConfig config, AnalysisNames names) {
+        this(config.seed(), config.nativeMethodLimit(), config.nativeHelpersPerRoot(),
+            config.profile() == AnalysisConfig.Profile.MAXIMUM, names);
+    }
+
+    private AnalysisNative(long seed, int methodLimit, int helpersPerRoot, boolean traceReturns) {
+        this(seed, methodLimit, helpersPerRoot, traceReturns, AnalysisNames.from(Map.of(), seed));
+    }
+
+    private AnalysisNative(long seed, int methodLimit, int helpersPerRoot, boolean traceReturns, AnalysisNames names) {
         if (methodLimit < 0 || methodLimit > MAX_METHODS)
             throw new IllegalArgumentException("Native helper method limit must be between 0 and " + MAX_METHODS);
         if (helpersPerRoot < 0 || helpersPerRoot > MAX_HELPERS_PER_ROOT)
@@ -52,7 +60,7 @@ final class AnalysisNative {
         this.methodLimit = methodLimit;
         this.helpersPerRoot = helpersPerRoot;
         this.traceReturns = traceReturns;
-        this.sectionIds = sectionIds(seed, methodLimit * (helpersPerRoot + 1));
+        this.names = names;
     }
 
     record Helper(String section, String name, long mask) {}
@@ -254,10 +262,10 @@ final class AnalysisNative {
             ? splitLiteral(opcode, rightLiteral, helpersPerRoot, random) : List.of();
         var helpers = new ArrayList<Helper>(helpersPerRoot);
         for (int i = 0; i < helpersPerRoot; i++) {
-            String helperSuffix = sectionIds[offset + i + 1];
-            helpers.add(new Helper(".nah" + helperSuffix, "native_analysis_" + helperSuffix, masks.get(i)));
+            String section = names.helperSection(offset + i + 1);
+            helpers.add(new Helper(section, "n_" + section.substring(1), masks.get(i)));
         }
-        return new Selection(root, "", method.instructions.indexOf(operation), opcode, ".nar" + sectionIds[offset],
+        return new Selection(root, "", method.instructions.indexOf(operation), opcode, names.helperSection(offset),
             helpers, reversed, partitionLeft, shares);
     }
 
@@ -287,20 +295,6 @@ final class AnalysisNative {
     private static String constant(int opcode, long value) {
         return wide(opcode) ? "UINT64_C(0x" + HexFormat.of().toHexDigits(value) + ")"
             : "UINT32_C(0x" + HexFormat.of().toHexDigits((int) value) + ")";
-    }
-
-    private static String[] sectionIds(long seed, int count) {
-        var ids = new String[count];
-        var used = new BitSet(1 << 16);
-        var random = new SplittableRandom(seed ^ 0x62e07ad9bf85c943L);
-        var hex = HexFormat.of();
-        for (int i = 0; i < ids.length; i++) {
-            int id = random.nextInt(1 << 16);
-            while (used.get(id)) id = (id + 1) & 0xffff;
-            used.set(id);
-            ids[i] = hex.toHexDigits((short) id);
-        }
-        return ids;
     }
 
     String support() {

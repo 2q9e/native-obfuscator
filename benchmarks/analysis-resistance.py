@@ -345,19 +345,17 @@ def linked_metrics(disassembly, target, truth, *, exports_trie=None):
     for section in metrics.values():
         totals.update(section)
     require(totals["instructions"] > 0, f"No executable instructions decoded for {target}")
-    helper_entries = {address: name for name, (_, address) in sections.items() if name.startswith(".nah")}
-    helper_transfers = []
+    section_entries = {address: name for name, (_, address) in sections.items()}
+    section_transfers = []
     for source, (_, entry) in sections.items():
-        if not source.startswith((".nar", ".nah")):
-            continue
         for address, (_, kind, destination) in sorted(instructions[source].items()):
-            if kind in {"branch", "call"} and destination in helper_entries:
-                helper_transfers.append({"sourceSection": source, "targetSection": helper_entries[destination],
-                                         "edgeOffset": address - entry, "kind": kind})
+            if kind in {"branch", "call"} and destination in section_entries and section_entries[destination] != source:
+                section_transfers.append({"sourceSection": source, "targetSection": section_entries[destination],
+                                          "edgeOffset": address - entry, "kind": kind})
     result = {
         "wholeLibraryExecutableTotals": dict(totals),
         "executableSections": metrics,
-        "decodedHelperTransfers": helper_transfers,
+        "decodedSectionTransfers": section_transfers,
         "symbols": symbol_metrics(lines, sections, exports_trie),
         "integerLiteralRecall": score_literals(observations, truth),
     }
@@ -540,18 +538,34 @@ def checked_build(stdout, stats, profile, seed, *, llvm_enabled):
         for target in report["targets"]:
             metrics = stats["nativeTargets"][target["target"]]
             sections = metrics["executableSections"]
-            utility_sections = {name: sizes["bytes"] for name, sizes in sections.items() if name.startswith(".nou")}
-            require(len(utility_sections) == len(utilities)
-                    and sorted(utility_sections.values()) == sorted(target["utilityCodeBytes"].values()),
-                    "Linked utility sections differ from the build report")
+            utility_names = report.get("utilitySections")
+            if utility_names is None:  # Compare against builds made before neutral section naming.
+                utility_sections = {name: sizes["bytes"] for name, sizes in sections.items() if name.startswith(".nou")}
+                require(len(utility_sections) == len(utilities)
+                        and sorted(utility_sections.values()) == sorted(target["utilityCodeBytes"].values()),
+                        "Linked utility sections differ from the build report")
+            else:
+                require(set(utility_names) == set(utilities) and all(name in sections for name in utility_names.values()),
+                        "Missing utility section names in the build report or image")
+                utility_sections = {name: sections[name]["bytes"] for name in utility_names.values()}
+                require({method: utility_sections[name] for method, name in utility_names.items()}
+                        == target["utilityCodeBytes"], "Linked utility sizes differ from the build report")
             metrics["detectableUtilitySections"] = utility_sections
             helper_evidence = target["helpers"]
             require(len(helper_evidence) == roots
                     and all(helper["status"] == "verified" for helper in helper_evidence), "Unverified helper roots")
-            require(sum(name.startswith(".nar") for name in sections) == roots
-                    and sum(name.startswith(".nah") for name in sections) == functions, "Unexpected linked helper sections")
+            root_sections = {helper["edges"][0]["sourceSection"] for helper in helper_evidence if helper.get("edges")}
+            helper_sections = {edge["targetSection"] for helper in helper_evidence for edge in helper.get("edges", [])}
+            require(len(root_sections) == roots and len(helper_sections) == functions
+                    and root_sections.isdisjoint(helper_sections) and root_sections | helper_sections <= sections.keys(),
+                    "Unexpected linked helper sections")
+            require((root_sections | helper_sections).isdisjoint(utility_sections), "Helper section overlaps a utility")
             edge_fields = ("sourceSection", "targetSection", "edgeOffset")
-            decoded = {tuple(edge[key] for key in edge_fields) for edge in metrics["decodedHelperTransfers"]}
+            transfers = [edge for edge in metrics["decodedSectionTransfers"]
+                         if edge["sourceSection"] in root_sections | helper_sections
+                         and edge["targetSection"] in helper_sections]
+            metrics["decodedHelperTransfers"] = transfers
+            decoded = {tuple(edge[key] for key in edge_fields) for edge in transfers}
             require(len(decoded) >= functions, "Linked disassembly is missing planned helper transfers")
             for helper in helper_evidence:
                 edges = helper.get("edges")
@@ -810,7 +824,7 @@ def main():
             "startup": "Fresh JVMs. Process time runs from spawn through exit. First invocation includes kernel class initialization and, in protected cases, native registration. Filesystem caches may be warm.",
             "steadyState": "Median of per-fork medians after warmup. The per_call and batched_32 kernels run the same recurrence with one protected call per update or per 32 updates. JIT and native optimization can also affect the difference.",
             "nativeCode": "Linear disassembly of executable sections includes registration, toolchain code, and padding. Block-leader estimates count section entries, visible labels, local branch targets, and decoded successors after branches and returns. Decoded helper transfers match section entries directly, with reachability checked by the protection CLI.",
-            "utilityDetection": "Counts executable .nou sections visible to llvm-objdump. These sections make the utility locations identifiable in the current artifact format.",
+            "utilityDetection": "Checks the utility code sections named in the local build report against the linked image.",
             "llvmApplicationEvidence": "Per-method counts come from LLVM IR diagnostics. The matched linked comparison fingerprints whole executable sections and cannot attribute a byte change to a specific method.",
             "literalRecall": "Counts exact 32-bit fixture literals in javap ldc entries or native disassembly immediate operands. On ARM64, moveWideLiteralRecall also counts MOVZ or MOVN followed by MOVK to the same 32-bit register. It allows recognized writes to other registers in between and stops at unknown instructions or known entries. These metrics report presence anywhere in the scanned code.",
         },

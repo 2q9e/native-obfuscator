@@ -2,6 +2,7 @@
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
@@ -11,13 +12,15 @@ import ghidra.program.model.pcode.PcodeOp;
 
 public class MeasureHelperRecovery extends GhidraScript {
     private static final int SECONDS_PER_FUNCTION = 15;
+    private static final Pattern NEUTRAL_SECTION = Pattern.compile("\\.[0-9a-f]{7}");
 
     @Override
     protected void run() throws Exception {
         var entries = new LinkedHashMap<Address, String>();
         for (MemoryBlock section : currentProgram.getMemory().getBlocks()) {
             String name = section.getName();
-            if (section.isExecute() && (name.startsWith(".nar") || name.startsWith(".nah")))
+            if (section.isExecute() && (name.startsWith(".nar") || name.startsWith(".nah")
+                    || NEUTRAL_SECTION.matcher(name).matches()))
                 entries.put(section.getStart(), name);
         }
         println("HELPER_INPUT\t" + currentProgram.getName() + "\t" + currentProgram.getExecutableSHA256()
@@ -54,7 +57,8 @@ public class MeasureHelperRecovery extends GhidraScript {
                             var op = operations.next();
                             if (op.getOpcode() == PcodeOp.CALL) {
                                 String destination = entries.get(op.getInput(0).getAddress());
-                                if (destination != null && destination.startsWith(".nah")) calls.add(destination);
+                                if (destination != null && (destination.startsWith(".nah")
+                                        || NEUTRAL_SECTION.matcher(destination).matches())) calls.add(destination);
                             }
                         }
                     }

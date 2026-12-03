@@ -23,19 +23,12 @@ final class AnalysisNativeVerification {
 
     private AnalysisNativeVerification() {}
 
-    static List<TargetEvidence> verify(AnalysisConfig analysis, Map<String, byte[]> original,
-                                       Set<String> expectedMethods, String runtimeId, Map<String, byte[]> staged,
-                                       Map<String, String> librariesByTarget, List<String> errors)
-            throws IOException, InterruptedException {
-        return verify(analysis, original, expectedMethods, runtimeId, staged, librariesByTarget, errors, null);
-    }
-
-    static List<TargetEvidence> verify(AnalysisConfig analysis, Map<String, byte[]> original,
+    static List<TargetEvidence> verify(AnalysisConfig analysis, AnalysisNames layout, Map<String, byte[]> original,
                                        Set<String> expectedMethods, String runtimeId, Map<String, byte[]> staged,
                                        Map<String, String> librariesByTarget, List<String> errors, String clang)
             throws IOException, InterruptedException {
         if (analysis.nativeMethodLimit() == 0 || analysis.nativeHelpersPerRoot() == 0) return List.of();
-        var nativeHelpers = new AnalysisNative(analysis);
+        var nativeHelpers = new AnalysisNative(analysis, layout);
         Map<String, String> methodsByRoot = plan(nativeHelpers, analysis.nativeMethodLimit(), original, expectedMethods,
             runtimeId, errors);
         if (methodsByRoot.isEmpty()) return List.of();

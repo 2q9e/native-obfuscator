@@ -137,11 +137,11 @@ public final class AnalysisNativeTest {
             var site = analysis.prepare(method, root, signature);
             require(site.equals(analysis.prepare(method, root, signature)) && site.helperCount() == 3,
                 "three-helper chain was not reproducible");
-            require(sectionIds.add(site.rootSection().substring(4)) && site.rootSection().length() == 8,
+            require(sectionIds.add(site.rootSection()) && site.rootSection().matches("\\.[0-9a-f]{7}"),
                 "duplicate or malformed root section ID");
             long covered = 0;
             for (var helper : site.helpers()) {
-                require(sectionIds.add(helper.section().substring(4)) && helper.section().length() == 8,
+                require(sectionIds.add(helper.section()) && helper.section().matches("\\.[0-9a-f]{7}"),
                     "duplicate or malformed helper section ID");
                 require(helper.mask() != 0 && (covered & helper.mask()) == 0, "input parts overlap or are empty");
                 covered |= helper.mask();

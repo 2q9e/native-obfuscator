@@ -83,7 +83,7 @@ final class Protector {
                           String status, String binding, int resourceBytes, int resourceEntries,
                           int selectedApplicationMethods, int nativeHelperMethods, int nativeHelperFunctions,
                           int nativeMethodLimit, int nativeHelpersPerMethod, int generatedUtilityMethods,
-                          boolean utilityCatalogIncluded, int plannedLlvmSites,
+                          boolean utilityCatalogIncluded, Map<String, String> utilitySections, int plannedLlvmSites,
                           String llvmStatus, String llvmPipeline, List<TargetAnalysis> targets, Archive.WrittenJar artifact) {
         AnalysisReport {
             targets = List.copyOf(targets);
@@ -135,18 +135,19 @@ final class Protector {
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
             config.paddingCount == 0 ? Set.of() : paddingReferencePlan(files, config, exclusions, versioned, hierarchy), hierarchy);
+        var layout = config.analysis.enabled() ? AnalysisNames.from(files, config.analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(files, config.analysis.decoyMethods(), config.analysis.seed(),
-            generated.classes().keySet());
-        var utilitySections = AnalysisUtilitySections.names(utilities);
+            generated.classes().keySet(), layout);
+        var utilitySections = layout == null ? Map.<String, String>of() : AnalysisUtilitySections.names(utilities, layout);
         files.putAll(generated.classes());
         files.putAll(utilities.classes());
-        var analysisPlan = config.analysis.enabled() ? AnalysisCorpus.withUtilities(AnalysisCorpus.plan(
+        var analysisPlan = layout == null ? null : AnalysisCorpus.plan(
             config.analysis.profile().id, config.analysis.seed(), config.analysis.resourceBudget(),
-            config.analysis.entryBudget()), utilities) : null;
+            config.analysis.entryBudget(), layout);
         if (analysisPlan != null && !config.emitC)
             Archive.preflight(files, analysisPlan.byteCount(), analysisPlan.entryCount() + 2);
         var nativePlan = config.analysis.nativeMethodLimit() == 0 ? null
-            : new AnalysisNative(config.analysis);
+            : new AnalysisNative(config.analysis, layout);
         String id = runtimeId(files, config, hierarchy);
         String loader = RUNTIME.substring(0, RUNTIME.lastIndexOf('/') + 1) + id;
         var source = new StringBuilder(MethodCompiler.runtimeSupport()).append(registrationSupport());
@@ -233,7 +234,7 @@ final class Protector {
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
                     applicationMethods == 0 ? "skipped-no-eligible-application-methods" : "planned",
-                    "planned-native-registration", nativePlan, List.of(), null));
+                    "planned-native-registration", nativePlan, utilitySections, List.of(), null));
             return ordinal;
         }
         if (outputs.isEmpty()) throw new IOException("No supported methods were selected");
@@ -277,7 +278,7 @@ final class Protector {
             Files.writeString(config.output, source);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
-                    "c-emitted-resources-omitted", "requires-packaged-jar-runtime", nativePlan, List.of(), null));
+                    "c-emitted-resources-omitted", "requires-packaged-jar-runtime", nativePlan, utilitySections, List.of(), null));
             return ordinal;
         }
         Path workspace = Files.createTempDirectory("native-obfuscator-build-");
@@ -355,7 +356,7 @@ final class Protector {
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
-                    "packaged", "native-registration", nativePlan, targetAnalysis, artifact));
+                    "packaged", "native-registration", nativePlan, utilitySections, targetAnalysis, artifact));
             else if (!llvmTargets.isEmpty())
                 llvmReport.accept(new LlvmBuildReport(config.llvmPasses, llvmTargets));
         } finally {
@@ -368,7 +369,8 @@ final class Protector {
 
     private static AnalysisReport analysisReport(Config config, AnalysisCorpus.Plan plan,
                                                  int applicationMethods, String status, String binding,
-                                                 AnalysisNative nativePlan, List<TargetAnalysis> nativeTargets,
+                                                 AnalysisNative nativePlan, Map<String, String> utilitySections,
+                                                 List<TargetAnalysis> nativeTargets,
                                                  Archive.WrittenJar artifact) {
         var analysis = config.analysis;
         String llvmStatus = config.llvmPlugin != null ? "configured"
@@ -377,7 +379,7 @@ final class Protector {
             analysis.resourceBudget(), analysis.entryBudget(), status, binding, plan.byteCount(), plan.entryCount(),
             applicationMethods, nativePlan == null ? 0 : nativePlan.selectedCount(),
             nativePlan == null ? 0 : nativePlan.helperCount(), analysis.nativeMethodLimit(), analysis.nativeHelpersPerRoot(),
-            analysis.decoyMethods(), plan.componentIndex() != null, analysis.llvmSites(), llvmStatus,
+            analysis.decoyMethods(), false, utilitySections, analysis.llvmSites(), llvmStatus,
             config.llvmPasses, nativeTargets, artifact);
     }
 
@@ -413,7 +415,7 @@ final class Protector {
         if (config.minInstructions != 0)
             digest.update(("minimum instructions " + config.minInstructions).getBytes(StandardCharsets.UTF_8));
         if (config.analysis.enabled()) {
-            digest.update("\nanalysis resistance format 2\n".getBytes(StandardCharsets.US_ASCII));
+            digest.update("\nanalysis resistance format 3\n".getBytes(StandardCharsets.US_ASCII));
             digest.update(ByteBuffer.allocate(10 * Integer.BYTES + 3 * Long.BYTES + 1)
                 .putInt(config.analysis.profile().id).putLong(config.analysis.seed())
                 .putInt(config.analysis.resourceBudget()).putInt(config.analysis.entryBudget())

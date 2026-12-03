@@ -154,13 +154,12 @@ def check_workflow(cli, execute, work, original, common, compiler, baseline, bal
     assert execute(release).stdout == baseline, "Restored JAR changed application output"
 
 
-def check_mutations(cli, execute, work, original, common, protected, donor):
+def check_mutations(cli, execute, work, original, common, protected_jar, protected, donor):
     root, corpus = analysis_resources(protected)
     _, donor_corpus = analysis_resources(donor)
     assert donor_corpus[MANIFEST] != corpus[MANIFEST], "Different seed produced the same manifest"
     manifest = root + MANIFEST
-    resource = root + next(name for name in corpus if name.endswith(".txt"))
-    other = root + next(name for name in corpus if name.endswith(".tsv"))
+    resource, other = [root + name for name in corpus if name != MANIFEST][:2]
     libraries = [name for name in protected if name.startswith(root) and name.endswith((".dll", ".so"))]
     assert len(libraries) == 1, libraries
     library = libraries[0]
@@ -223,9 +222,11 @@ def check_mutations(cli, execute, work, original, common, protected, donor):
     reject_case("changed-registration-binding", {**protected, library: bound_library, library + ".sha256": bound_checksum},
                 "Native analysis binding", "Native method registration failed")
 
-    utility_sections = sorted(set(re.findall(rb"\.nou[0-9a-f]{3}\0", binary)))
+    report = last_report(cli("verify", "--input", original, "--staged", protected_jar, *common, *BALANCED))
+    utility_sections = sorted(name.encode("ascii") for name in report["verification"]["analysis"]["utilitySections"].values())
     assert len(utility_sections) == 2, utility_sections
-    missing_utility = binary.replace(utility_sections[0], b".bad000\0")
+    assert binary.count(utility_sections[0]) == 1, utility_sections
+    missing_utility = binary.replace(utility_sections[0], b".bad0000")
     utility_checksum = hashlib.sha256(missing_utility).hexdigest().encode("ascii")
     reject_case("missing-utility-section", {**protected, library: missing_utility, library + ".sha256": utility_checksum},
                 "Native utility section")
@@ -300,13 +301,9 @@ def main():
     protected = protect(protected_jar, BALANCED)
     root, corpus = analysis_resources(protected)
     assert root + "markers.txt" not in protected, "Analysis enabled markers without an option"
-    assert any(name.endswith(".txt") for name in corpus) and any(name.endswith(".tsv") for name in corpus), corpus.keys()
-    catalog = corpus["analysis/component-index.tsv"].decode("ascii").splitlines()
-    assert catalog[0] == "# Synthetic utility catalog v1" and len(catalog) == 4, catalog
-    for row in catalog[2:]:
-        component, family, prototype, raw_digest, sample = row.split("\t")
-        assert len(component) == 16 and raw_digest.startswith(component), row
-        assert family and prototype.startswith("(") and "analysis/" + sample in corpus, row
+    assert all(name == MANIFEST or re.fullmatch(r"analysis/[0-9a-f]{9}\.dat", name) for name in corpus), corpus.keys()
+    assert any(data.startswith(b"Synthetic garden") for data in corpus.values()), corpus.keys()
+    assert any(data.startswith(b"synthetic_item") for data in corpus.values()), corpus.keys()
     for name, data in corpus.items():
         if name != MANIFEST:
             assert data.decode("ascii").endswith("\n"), name
@@ -322,7 +319,7 @@ def main():
     donor_jar = work / "alternate-seed.jar"
     donor = protect(donor_jar, ["--analysis-resistance", "balanced", "--analysis-seed", "0"])
     assert execute(donor_jar).stdout == baseline, "Alternate-seed donor JAR failed at runtime"
-    check_mutations(cli, execute, work, original, common, protected, donor)
+    check_mutations(cli, execute, work, original, common, protected_jar, protected, donor)
     check_workflow(cli, execute, work, original, common, compiler, baseline, corpus)
 
     maximum = work / "maximum.jar"

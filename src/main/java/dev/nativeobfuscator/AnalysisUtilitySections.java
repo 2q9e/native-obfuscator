@@ -10,11 +10,10 @@ final class AnalysisUtilitySections {
 
     private AnalysisUtilitySections() {}
 
-    static Map<String, String> names(FilePadding.Generation utilities) {
+    static Map<String, String> names(FilePadding.Generation utilities, AnalysisNames layout) {
         var names = new LinkedHashMap<String, String>();
         for (String method : utilities.nativeMethods().keySet().stream().sorted().toList()) {
-            int tag = 0x1000 | ((method.hashCode() & 0xff) << 4) | names.size();
-            names.put(method, ".nou" + Integer.toHexString(tag).substring(1));
+            names.put(method, layout.utilitySection(names.size()));
         }
         return Collections.unmodifiableMap(names);
     }

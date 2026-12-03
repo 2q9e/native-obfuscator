@@ -124,21 +124,28 @@ def score(staged_jar, verification_log, ghidra_log, targets=None):
             edges = expected[target]
             sections = {section for edge in edges for section in edge}
             helper_sections = {dest for _, dest in edges}
-            require(count == len(sections), f"Section count differs from verified graph for {target}")
+            utility_map = final.get("analysis", {}).get("utilitySections")
+            utilities = set((utility_map or {}).values())
+            require(sections.isdisjoint(utilities), f"Utility section overlaps a helper for {target}")
+            candidates = sections | utilities
+            destinations = candidates if utility_map is not None else helper_sections
+            require(count == len(candidates), f"Section count differs from verified graph for {target}")
             summary = {}
             addresses = None
             for phase, rows in phases.items():
-                require(rows.keys() == sections, f"Missing or unexpected helper entries for {target} {phase}")
+                require(rows.keys() == candidates, f"Missing or unexpected helper entries for {target} {phase}")
                 phase_addresses = {section: row.address for section, row in rows.items()}
-                require(len(set(phase_addresses.values())) == len(sections)
+                require(len(set(phase_addresses.values())) == len(candidates)
                         and (addresses is None or phase_addresses == addresses), f"Invalid section addresses for {target} {phase}")
                 addresses = phase_addresses
-                observed = {(section, dest) for section, row in rows.items() for dest in row.calls}
-                require(all(dest in helper_sections for _, dest in observed), f"Unexpected call target for {target} {phase}")
+                require(all(dest in destinations for row in rows.values() for dest in row.calls),
+                        f"Unexpected call target for {target} {phase}")
+                observed = {(section, dest) for section in sections for dest in rows[section].calls
+                            if dest in helper_sections}
                 decompiled_edges = {edge for edge in edges if rows[edge[0]].decompiled}
                 summary[phase] = {
-                    "entriesDiscovered": sum(row.found for row in rows.values()),
-                    "functionsDecompiled": sum(row.decompiled for row in rows.values()),
+                    "entriesDiscovered": sum(rows[section].found for section in sections),
+                    "functionsDecompiled": sum(rows[section].decompiled for section in sections),
                     "exactEdgesRecovered": len(observed & edges),
                     "verifiedEdgesFromDecompiledSources": len(decompiled_edges),
                     "missingEdges": sorted(edges - observed),
