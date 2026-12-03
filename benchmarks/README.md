@@ -9,6 +9,38 @@ python3 benchmarks/compare.py --include-c --output build/comparison
 python3 benchmarks/test-comparison.py
 ```
 
+## Compare utility padding
+
+Use two installed CLI distributions and a new report directory. The default smoke run
+builds 12 padding classes with seed 42 on each of two runnable fixtures. The mixed
+fixture adds a second class with native methods to the arithmetic fixture.
+
+```sh
+python3 -B benchmarks/compare-padding.py --baseline /path/to/old/install/native-obfuscator \
+  --candidate /path/to/new/install/native-obfuscator --output build/padding-comparison
+```
+
+For a larger comparison, add `--count 0 --count 12 --count 100 --count 1000 --seed 42
+--seed 91 --repeats 2`. Use `--fixture arithmetic` or `--fixture mixed` to select one
+input. Set `CC` or pass `--zig PATH` to use a shared native compiler. Keep the baseline
+distribution in a separate directory so candidate builds cannot overwrite it.
+
+The runner snapshots both distributions' JARs before building. It uses the same compiled
+input bytes, exact method selectors, and padding settings for both tools. It times
+`harden` through staged verification and checks protected stdout
+against the original for each fixture entry point. Reports record input, distribution JAR,
+compiler, protected JAR, and scanner hashes. Each run preserves its archive, command logs,
+verified generated-class inventory, and full `ArchiveCheck` output locally.
+
+`summary.json` reports uncompressed class sizes, class shapes, shared Java method bodies,
+JAR size, build time, repeated-build equality when measured, and true positives, false
+positives, and missed generated classes. Both tools use the same blind scanner and its
+fixed thresholds. Classes outside the inventory include the injected runtime. These are
+fixture-specific measurements. A low flag count only reflects the patterns that
+`ArchiveCheck` measures. See [padding heuristics](../docs/padding-heuristics.md).
+
+## Compare Java and native execution
+
 `compare.py` checks every distinct successful build output against the original for its lane.
 Untimed probes record separate 64-bit digests for each operation across multiple input seeds.
 The JVM probes enable bytecode verification and JNI checks. The report includes these digests,
