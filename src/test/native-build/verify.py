@@ -82,7 +82,9 @@ def reject_mismatched_library(tool, common, staged, library_name, work):
             archive.writestr(item, data)
     result = run([tool, "verify", *common, "--staged", mismatch], expected=1)
     report = json.loads(result.stdout.splitlines()[-1])["verification"]
-    assert not report["structurallyValid"] and any("native export" in error for error in report["errors"]), report
+    expected_error = ("Missing Mach-O export _Java_" if library_name.endswith(".dylib")
+                      else "Expected exactly one native export Java_")
+    assert not report["structurallyValid"] and any(expected_error in error for error in report["errors"]), report
 
 
 def execute(java, jar):
