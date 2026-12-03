@@ -18,6 +18,7 @@ final class DecoyResources {
 
     private static final long SEED_DOMAIN = 0x6d6574612d646563L;
     private static final String META_INF_FILE = "meta-inf";
+    private static final String META_INF_PREFIX = META_INF_FILE + "/";
     private static final String[] ADJECTIVES = {
         "askew", "blorpy", "crooked", "drowsy", "flimsy", "gurgling", "hollow", "jittery",
         "lopsided", "mossy", "noisy", "puckered", "quizzical", "rumpled", "squeaky", "tangled",
@@ -38,9 +39,16 @@ final class DecoyResources {
         if (count == 0) return Map.of();
 
         var reserved = new HashSet<String>();
-        for (String path : occupied) reserved.add(Objects.requireNonNull(path, "occupied path").toLowerCase(Locale.ROOT));
-        if (reserved.contains(META_INF_FILE))
-            throw new IOException("Existing file conflicts with META-INF resource directory");
+        for (String path : occupied) {
+            String folded = Objects.requireNonNull(path, "occupied path").toLowerCase(Locale.ROOT);
+            if (folded.equals(META_INF_FILE))
+                throw new IOException("Existing file conflicts with META-INF resource directory");
+            if (!folded.startsWith(META_INF_PREFIX)) continue;
+            // The generator writes flat entries. A directory or any descendant
+            // reserves its immediate name under META-INF too.
+            int slash = folded.indexOf('/', META_INF_PREFIX.length());
+            reserved.add(slash < 0 ? folded : folded.substring(0, slash));
+        }
 
         var random = new SplittableRandom(seed ^ SEED_DOMAIN);
         var resources = new LinkedHashMap<String, byte[]>(count);
@@ -51,7 +59,7 @@ final class DecoyResources {
             String stem = "META-INF/" + adjective + "-" + noun + "-" + suffix + "-"
                 + Integer.toString(index, 36);
             String path = stem + ".txt";
-            for (int collision = 1; conflicts(path, reserved); collision++) {
+            for (int collision = 1; !reserved.add(path.toLowerCase(Locale.ROOT)); collision++) {
                 if (collision == Integer.MAX_VALUE)
                     throw new IOException("Unable to find an unused META-INF resource name");
                 path = stem + "-" + Integer.toString(collision, 36) + ".txt";
@@ -59,22 +67,8 @@ final class DecoyResources {
 
             byte[] payload = payload(random);
             resources.put(path, payload);
-            reserved.add(path.toLowerCase(Locale.ROOT));
         }
         return Collections.unmodifiableMap(resources);
-    }
-
-    private static boolean conflicts(String path, Set<String> occupied) {
-        String candidate = path.toLowerCase(Locale.ROOT);
-        if (occupied.contains(candidate) || occupied.contains(candidate + "/")) return true;
-        String childPrefix = candidate + "/";
-        for (String existing : occupied) {
-            if (existing.startsWith(childPrefix)) return true;
-        }
-        for (int slash = candidate.indexOf('/'); slash >= 0; slash = candidate.indexOf('/', slash + 1)) {
-            if (occupied.contains(candidate.substring(0, slash))) return true;
-        }
-        return false;
     }
 
     private static byte[] payload(SplittableRandom random) throws IOException {
