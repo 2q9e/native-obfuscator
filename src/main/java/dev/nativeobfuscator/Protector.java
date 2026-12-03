@@ -131,6 +131,8 @@ final class Protector {
         var exclusions = FabricExclusions.from(files);
         var jvmCandidates = config.jvmTransforms.candidates(files);
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
+        var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()
+            : config.jvmTransforms.decoyResources(files.keySet());
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
@@ -295,6 +297,9 @@ final class Protector {
             var packaged = DebugMetadata.strip(files);
             var jvmReport = config.jvmTransforms.applyTo(packaged, jvmCandidates);
             if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
+            packaged.putAll(metadataDecoys);
+            if (!metadataDecoys.isEmpty())
+                Archive.preflight(packaged, 0, config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             var llvmTargets = new ArrayList<LlvmTargetReport>();
@@ -353,6 +358,9 @@ final class Protector {
             reportJvmPass(report, "jvm-private-methods", jvmReport.privateMethodClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-private-fields", jvmReport.privateFieldClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-branches", jvmReport.branchClasses(), jvmReport.candidateClasses());
+            reportJvmPass(report, "metadata-decoy-classes", jvmReport.metadataDecoyClasses(), jvmReport.candidateClasses());
+            if (jvmReport.metadataDecoyResources() != null)
+                report.accept(new Decision(null, "metadata-decoy-resources", "Added " + metadataDecoys.size() + " entries"));
             nativeSizes.forEach(report);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,

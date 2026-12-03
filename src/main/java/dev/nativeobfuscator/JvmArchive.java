@@ -56,6 +56,7 @@ final class JvmArchive {
         var packaged = DebugMetadata.strip(entries);
         var report = transforms.applyTo(packaged, transforms.candidates(entries));
         if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
+        packaged.putAll(transforms.decoyResources(entries.keySet()));
         return new Plan(packaged, archive.storedNestedJars(), report);
     }
 

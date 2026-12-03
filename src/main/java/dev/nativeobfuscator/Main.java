@@ -105,6 +105,8 @@ public final class Main {
                 --jvm-private-method-seed UINT64  Rename eligible private JVM methods.
                 --jvm-private-field-seed UINT64   Rename eligible private static JVM fields.
                 --jvm-branch-seed UINT64  Invert equivalent conditional branches with primitive literal arms.
+                --metadata-decoy-seed UINT64  Add synthetic source labels, class metadata and inert resources.
+                --metadata-decoy-count N  Add 0-1000 decoy resources when using the seed (default 128).
                 --watermark ID           Embed an application or build ID in the output JAR.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.
@@ -232,7 +234,7 @@ public final class Main {
         var options = fileOptions(arguments, Set.of("--input", destination, "--class-map",
             "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep",
             "--jvm-private-method-seed", "--jvm-private-field-seed", "--jvm-branch-seed", "--jvm-all-seed",
-            "--watermark"));
+            "--metadata-decoy-seed", "--metadata-decoy-count", "--watermark"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
         var transforms = jvmTransforms(options);
@@ -472,7 +474,8 @@ public final class Main {
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
             "--analysis-decoy-methods", "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed",
             "--jvm-string-seed", "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed",
-            "--jvm-private-field-seed", "--jvm-branch-seed", "--jvm-all-seed", "--watermark");
+            "--jvm-private-field-seed", "--jvm-branch-seed", "--jvm-all-seed", "--metadata-decoy-seed",
+            "--metadata-decoy-count", "--watermark");
     }
 
     private static Map<String, String> workflowOptions(String[] arguments, boolean allowStaged,
@@ -599,7 +602,8 @@ public final class Main {
                      "--analysis-helper-methods", "--analysis-helpers-per-method", "--analysis-decoy-methods",
                      "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
                      "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed",
-                     "--jvm-branch-seed", "--jvm-all-seed", "--watermark" -> {
+                     "--jvm-branch-seed", "--jvm-all-seed", "--metadata-decoy-seed", "--metadata-decoy-count",
+                     "--watermark" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -715,11 +719,20 @@ public final class Main {
         var keep = options.containsKey("--jvm-keep") ? JvmTransforms.readKeep(path(options, "--jvm-keep"))
             : Set.<String>of();
         String watermark = options.get("--watermark");
+        Long metadataSeed = unsignedOption(options, "--metadata-decoy-seed");
+        String resourceCount = options.get("--metadata-decoy-count");
+        if (metadataSeed == null && resourceCount != null)
+            throw new IllegalArgumentException("--metadata-decoy-count requires --metadata-decoy-seed");
+        int decoyCount = metadataSeed == null ? 0 : resourceCount == null ? JvmTransforms.DEFAULT_METADATA_DECOYS
+            : Integer.parseInt(resourceCount);
         if (allSeed != null)
-            return new JvmTransforms(allSeed, allSeed, allSeed, allSeed, allSeed, allSeed, keep, watermark);
+            return new JvmTransforms(allSeed, allSeed, allSeed, allSeed, allSeed, allSeed, keep, watermark,
+                metadataSeed, decoyCount);
         return noiseSeed == null
-            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, keep, watermark)
-            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, keep, watermark);
+            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, keep, watermark,
+                metadataSeed, decoyCount)
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, keep, watermark,
+                metadataSeed, decoyCount);
     }
 
     private static Long unsignedOption(Map<String, String> options, String option) {
@@ -839,6 +852,8 @@ public final class Main {
                     case "jvmPrivateFieldSeed" -> "jvm-private-field-seed";
                     case "jvmBranchSeed" -> "jvm-branch-seed";
                     case "jvmAllSeed" -> "jvm-all-seed";
+                    case "metadataDecoySeed" -> "metadata-decoy-seed";
+                    case "metadataDecoyCount" -> "metadata-decoy-count";
                     case "analysisResourceBudget" -> "analysis-resource-budget";
                     case "analysisEntryBudget" -> "analysis-entry-budget";
                     case "analysisHelperMethods" -> "analysis-helper-methods";

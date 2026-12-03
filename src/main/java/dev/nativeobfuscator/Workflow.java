@@ -149,6 +149,7 @@ final class Workflow {
         Map<String, String> fabric;
         Set<String> jvmCandidates;
         byte[] watermark;
+        Map<String, byte[]> metadataDecoys;
         ReferenceHierarchy hierarchy;
         try {
             var archive = Archive.readWithLayout(original);
@@ -157,6 +158,7 @@ final class Workflow {
             fabric = FabricExclusions.from(originalEntries);
             jvmCandidates = jvmTransforms.candidates(originalEntries);
             watermark = JarWatermark.plan(originalEntries, jvmTransforms.watermark());
+            metadataDecoys = jvmTransforms.decoyResources(originalEntries.keySet());
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
@@ -177,6 +179,10 @@ final class Workflow {
             errors.add("Staged JAR changed during verification");
         if (watermark != null && !Arrays.equals(watermark, stagedEntries.get(JarWatermark.ENTRY)))
             errors.add("Missing or unexpected release watermark");
+        for (var decoy : metadataDecoys.entrySet()) {
+            if (!Arrays.equals(decoy.getValue(), stagedEntries.get(decoy.getKey())))
+                errors.add("Missing or unexpected metadata decoy resource: " + decoy.getKey());
+        }
         var nestedJars = new TreeSet<>(storedOriginalNestedJars);
         nestedJars.addAll(storedStagedNestedJars);
         for (String name : nestedJars) {
@@ -407,7 +413,8 @@ final class Workflow {
                 }
             }
             for (String name : stagedEntries.keySet()) {
-                if (originalEntries.containsKey(name) || generatedEntries.containsKey(name)) continue;
+                if (originalEntries.containsKey(name) || generatedEntries.containsKey(name)
+                        || metadataDecoys.containsKey(name)) continue;
                 if (watermark != null && name.equals(JarWatermark.ENTRY)) continue;
                 Matcher runtimeClass = RUNTIME_CLASS.matcher(name);
                 if (runtimeClass.matches() && runtimeClass.group(1).equals(runtimeId)) continue;
