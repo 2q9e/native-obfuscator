@@ -10,14 +10,19 @@ import static org.objectweb.asm.Opcodes.*;
 /** Deterministic utility generation. The inventory is a build input, never a JAR resource. */
 final class FilePadding {
     record Generation(Map<String, byte[]> classes, Map<String, String> nativeMethods) {}
-    private record Reference(String name, int version, int bytes, int fields, int methods, int natives) {}
+    private record Reference(String name, int version, PaddingFit.Shape shape) {}
+    private record Companion(String owner, String name, String descriptor) {}
+    private record Candidate(byte[] bytes, PaddingFit.Shape fit, Map<String, String> selected,
+                             List<MethodNode> methods, Companion companion) {}
+    private record Fingerprints(String shape, Set<String> bodies, Set<String> retained, boolean unique) {}
     private static final String CALIBRATION_LOADER = "dev/nativeobfuscator/runtime/Runtime0123456789abcdef0123456789abcdef";
+    private static final int MAX_CLASS_ATTEMPTS = 128;
+    private static final int MAX_RETAINED_REPETITIONS = 2;
     private static final String[] FIRST = {"Range", "Index", "Window", "Value", "Sample", "Batch", "Buffer", "Sequence", "Bucket", "Interval", "Segment", "Vector", "Stream", "Record", "Block", "Page", "Entry", "Offset", "Count", "Point", "Span", "Grid", "Frame", "Table", "Metric", "Limit", "Bound", "Slice", "Chunk", "Group", "Series", "Scale"};
     private static final String[] LAST = {"Math", "Support", "Operations", "Values", "Policy", "Rules", "Calculator", "Helper", "Summary", "Statistics", "Limits", "Bounds", "Accumulator", "Measure", "Layout", "Sizing", "Mapping", "Reduction", "Counter", "Analysis", "Transform", "Selection", "Search", "Checks", "Model", "State", "Options", "Format", "Ordering", "Projection", "Estimate", "Adapter"};
     private FilePadding() {}
 
     static Generation generate(Map<String, byte[]> input, int count, long seed) throws IOException {
-        if (count < 0 || count > 1000) throw new IllegalArgumentException("padding count must be between 0 and 1000");
         return generate(input, count, seed, Set.of());
     }
 
@@ -33,146 +38,182 @@ final class FilePadding {
         var classes = new LinkedHashMap<String, byte[]>();
         var selected = new LinkedHashMap<String, String>();
         if (count == 0) return new Generation(classes, selected);
-        var occupied = new HashSet<String>();
+        var occupied = occupiedPaths(input.keySet());
+        var fabric = FabricExclusions.from(input);
+        var versioned = Protector.versionedClasses(input.keySet());
         var references = new ArrayList<Reference>();
+        var fallbackReferences = new ArrayList<Reference>();
         for (var entry : input.entrySet()) {
             if (!entry.getKey().endsWith(".class")) continue;
             try {
                 var node = new ClassNode();
-                new ClassReader(entry.getValue()).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                occupied.add(node.name);
-                if (entry.getKey().startsWith("META-INF/") || node.name.equals("module-info") || (node.access & (ACC_INTERFACE | ACC_ANNOTATION)) != 0) continue;
-                int methods = (int) node.methods.stream().filter(m -> !m.name.startsWith("<")).count();
-                int natives = 0;
+                new ClassReader(entry.getValue()).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                occupied.add((node.name + ".class").toLowerCase(Locale.ROOT));
+                if (!entry.getKey().equals(node.name + ".class") || node.name.equals("module-info")
+                        || entry.getKey().startsWith("META-INF/") || (node.access & ACC_INTERFACE) != 0)
+                    continue;
+                boolean fallback = fabric.containsKey(node.name) || versioned.contains(node.name)
+                    || (node.access & (ACC_ABSTRACT | ACC_ENUM | ACC_RECORD)) != 0;
                 var planned = new HashSet<String>();
+                boolean alreadyNative = false;
                 for (MethodNode method : node.methods) {
-                    if (plannedNativeMethods.contains(node.name + "#" + method.name + method.desc)) {
+                    if (!plannedNativeMethods.isEmpty()
+                            && plannedNativeMethods.contains(node.name + "#" + method.name + method.desc))
                         planned.add(method.name + method.desc);
-                    }
-                    if ((method.access & ACC_NATIVE) != 0 || planned.contains(method.name + method.desc)) natives++;
+                    alreadyNative |= (method.access & ACC_NATIVE) != 0;
                 }
-                byte[] finalReference = planned.isEmpty() ? entry.getValue()
-                    : Protector.rewriteExpected(entry.getValue(), CALIBRATION_LOADER, 0, planned, hierarchy);
-                references.add(new Reference(node.name, node.version, finalReference.length, node.fields.size(), methods, natives));
+                byte[] finalReference = entry.getValue();
+                if (!planned.isEmpty())
+                    finalReference = Protector.rewriteExpected(finalReference, CALIBRATION_LOADER, 0, planned, hierarchy);
+                if (!planned.isEmpty() || alreadyNative) {
+                    finalReference = DebugMetadata.stripClass(entry.getKey(), finalReference, fabric);
+                    node = new ClassNode();
+                    new ClassReader(finalReference).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                }
+                int methods = (int) node.methods.stream().filter(m -> !m.name.startsWith("<")).count();
+                int natives = (int) node.methods.stream().filter(m -> (m.access & ACC_NATIVE) != 0).count();
+                var pool = fallback && natives == 0 ? fallbackReferences : references;
+                pool.add(new Reference(node.name, node.version,
+                    new PaddingFit.Shape(finalReference.length, node.fields.size(), methods, natives)));
             } catch (RuntimeException failure) {
                 throw new IOException("Cannot inspect padding size reference " + entry.getKey(), failure);
             }
         }
-        if (references.isEmpty()) throw new IOException("Padding requires a genuine concrete input class as its version and structure reference");
-        var nativeReferences = references.stream().filter(r -> r.natives > 0).toList();
+        if (references.isEmpty()) references.addAll(fallbackReferences);
+        if (references.isEmpty()) throw new IOException("Padding requires a genuine input class as its version and structure reference");
+        var nativeReferences = references.stream().filter(r -> r.shape.natives() > 0).toList();
         List<Reference> pool = nativeReferences.isEmpty() ? references : nativeReferences;
         var random = new Random(seed);
         var shapes = new HashSet<String>();
         var bodies = new HashSet<String>();
-        var normalizedBodies = new HashSet<String>();
+        var retainedCounts = new HashMap<String, Integer>();
+        var companions = new HashMap<String, Companion>();
         // A shuffled traversal avoids a small sample repeatedly selecting the same class shape.
         var schedule = new ArrayList<>(pool);
         for (int index = 0; index < count; index++) {
             if (index % schedule.size() == 0) Collections.shuffle(schedule, random);
             Reference sample = schedule.get(index % schedule.size());
-            String name;
-            int attempts = 0;
-            do {
-                String base = sample.name.substring(0, Math.max(0, sample.name.lastIndexOf('/') + 1));
-                String leaf = FIRST[random.nextInt(FIRST.length)] + LAST[random.nextInt(LAST.length)];
-                if (random.nextInt(4) == 0) leaf = FIRST[random.nextInt(FIRST.length)] + leaf;
-                name = base + leaf;
-                if (++attempts > 100000) throw new IOException("Unable to allocate an unused utility class name");
-            } while (occupied.contains(name) || input.containsKey(name + ".class"));
-            occupied.add(name);
-            int methodCount = Math.max(2, Math.min(64, sample.methods));
-            // Preserve the observed Java/native mix where available; ordinary Java inputs need one conversion.
-            int nativeCount = Math.max(1, Math.min(methodCount - 1, sample.natives));
-            long classSeed = random.nextLong();
+            String base = sample.name.substring(0, sample.name.lastIndexOf('/') + 1);
+            String name = allocateName(base, occupied, random);
+            var target = PaddingFit.target(sample.shape, pool.size(), index, count, random);
+            Companion previous = index % 3 == 2 ? companions.get(base) : null;
             Candidate best = null;
-            // Size comparisons use stripped native bodies rather than the pre-conversion bytecode.
-            // Use the production rewriter so registration initializer and constant-pool costs are included.
-            for (int retry = 0; retry < 1000; retry++) {
-                best = null;
-                for (int candidateMethods = nativeCount + 1; candidateMethods <= Math.min(64, methodCount + 2); candidateMethods++) {
-                    Candidate candidate = create(name, sample, candidateMethods, nativeCount, classSeed);
-                    if (best == null || Math.abs(candidate.stubBytes - sample.bytes) < Math.abs(best.stubBytes - sample.bytes)) best = candidate;
-                }
-                var candidateBodies = bodies(best);
-                var candidateNormalized = normalizedBodies(best);
-                if (!shapes.contains(shape(best)) && candidateBodies.size() == substantiveMethodCount(best)
-                    && candidateNormalized.size() == retainedMethodCount(best)
-                    && Collections.disjoint(bodies, candidateBodies) && Collections.disjoint(normalizedBodies, candidateNormalized)) {
-                    shapes.add(shape(best)); bodies.addAll(candidateBodies); normalizedBodies.addAll(candidateNormalized); break;
-                }
-                classSeed = random.nextLong();
-                if (retry == 999) throw new IOException("Unable to diversify utility implementations at the requested structure budget");
+            for (int retry = 0; retry < MAX_CLASS_ATTEMPTS; retry++) {
+                Candidate candidate = fit(name, sample.version, target, previous, random.nextLong());
+                var fingerprints = fingerprints(name, candidate);
+                if (!fingerprints.unique || shapes.contains(fingerprints.shape) || !Collections.disjoint(bodies, fingerprints.bodies)
+                        || fingerprints.retained.stream().anyMatch(body -> retainedCounts.getOrDefault(body, 0) >= MAX_RETAINED_REPETITIONS))
+                    continue;
+                shapes.add(fingerprints.shape);
+                bodies.addAll(fingerprints.bodies);
+                fingerprints.retained.forEach(body -> retainedCounts.merge(body, 1, Integer::sum));
+                best = candidate;
+                break;
             }
+            if (best == null) throw new IOException("Unable to diversify utility implementations at the requested structure budget");
             classes.put(name + ".class", best.bytes);
             selected.putAll(best.selected);
+            if (best.companion != null) companions.put(base, best.companion);
         }
         return new Generation(Collections.unmodifiableMap(classes), Collections.unmodifiableMap(selected));
     }
 
-    private record Candidate(byte[] bytes, int stubBytes, Map<String, String> selected) {}
-    private static int substantiveMethodCount(Candidate candidate) {
-        var node = new ClassNode(); new ClassReader(candidate.bytes).accept(node, 0);
-        return (int) node.methods.stream().filter(m -> !m.name.startsWith("<") && !m.name.equals("translate")).count();
+    private static Set<String> occupiedPaths(Set<String> paths) {
+        var occupied = new HashSet<String>();
+        for (String path : paths) {
+            String folded = path.toLowerCase(Locale.ROOT);
+            occupied.add(folded);
+            for (int at = folded.indexOf(".class/"); at >= 0; at = folded.indexOf(".class/", at + 7))
+                occupied.add(folded.substring(0, at + 6));
+        }
+        return occupied;
     }
-    private static Set<String> bodies(Candidate candidate) {
-        var node = new ClassNode(); new ClassReader(candidate.bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        var bodies = new HashSet<String>();
-        for (MethodNode method : node.methods) {
-            if (method.name.startsWith("<") || method.name.equals("translate")) continue;
-            var body = new StringBuilder(method.desc).append(':');
-            for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction.getOpcode() < 0) continue;
-                body.append(instruction.getOpcode()).append(',');
-                if (instruction instanceof VarInsnNode variable) body.append(variable.var);
-                if (instruction instanceof LdcInsnNode constant) body.append(constant.cst);
-                if (instruction instanceof IntInsnNode operand) body.append(operand.operand);
-                if (instruction instanceof IincInsnNode increment) body.append(increment.var).append(':').append(increment.incr);
-                if (instruction instanceof JumpInsnNode branch) body.append(method.instructions.indexOf(branch.label));
-                body.append(';');
+
+    private static String allocateName(String base, Set<String> occupied, Random random) throws IOException {
+        for (int attempt = 0; attempt < 100_000; attempt++) {
+            String leaf = FIRST[random.nextInt(FIRST.length)] + LAST[random.nextInt(LAST.length)];
+            if (random.nextInt(4) == 0) leaf = FIRST[random.nextInt(FIRST.length)] + leaf;
+            String name = base + leaf;
+            if (occupied.add((name + ".class").toLowerCase(Locale.ROOT))) return name;
+        }
+        throw new IOException("Unable to allocate an unused utility class name");
+    }
+
+    private static Candidate fit(String name, int version, PaddingFit.Shape target, Companion previous, long seed)
+            throws IOException {
+        int javaMethods = target.methods() - target.natives();
+        int complexity = Math.clamp(target.bytes() / (javaMethods * 6 + 32), 2, 96);
+        var best = create(name, version, target, complexity, previous, seed);
+        long score = PaddingFit.distance(target, best.fit);
+        int error = target.bytes() - best.fit.bytes();
+        int tolerance = Math.max(96, target.bytes() / 12);
+        if (Math.abs(error) <= tolerance) return best;
+
+        int adjusted = Math.clamp(complexity + error / (javaMethods * 3), 2, 96);
+        if (adjusted != complexity) {
+            var candidate = create(name, version, target, adjusted, previous, seed);
+            long adjustedScore = PaddingFit.distance(target, candidate.fit);
+            if (adjustedScore < score) {
+                best = candidate;
+                score = adjustedScore;
+                complexity = adjusted;
             }
-            bodies.add(body.toString());
         }
-        return bodies;
-    }
-    private static int retainedMethodCount(Candidate candidate) {
-        var node = new ClassNode(); new ClassReader(candidate.bytes).accept(node, 0);
-        return (int) node.methods.stream().filter(m -> !m.name.startsWith("<") && !m.name.equals("translate") && !candidate.selected.containsKey(node.name + "#" + m.name + m.desc)).count();
-    }
-    private static Set<String> normalizedBodies(Candidate candidate) {
-        var node = new ClassNode(); new ClassReader(candidate.bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        var bodies = new HashSet<String>();
-        for (MethodNode method : node.methods) {
-            if (method.name.startsWith("<") || method.name.equals("translate") || candidate.selected.containsKey(node.name + "#" + method.name + method.desc)) continue;
-            var body = new StringBuilder(method.desc).append(':');
-            for (AbstractInsnNode instruction : method.instructions) if (instruction.getOpcode() >= 0) body.append(instruction.getOpcode()).append(',');
-            bodies.add(body.toString());
+        int remaining = target.bytes() - best.fit.bytes();
+        int methods = Math.clamp(target.methods() + (remaining < 0 ? -1 : 1), target.natives() + 1, 64);
+        if (methods != target.methods() && Math.abs(remaining) > tolerance) {
+            var adjustedShape = new PaddingFit.Shape(target.bytes(), target.fields(), methods, target.natives());
+            var candidate = create(name, version, adjustedShape, complexity, previous, seed);
+            if (PaddingFit.distance(target, candidate.fit) < score) best = candidate;
         }
-        return bodies;
+        return best;
     }
-    private static String shape(Candidate candidate) {
-        var node = new ClassNode(); new ClassReader(candidate.bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
+    private static Fingerprints fingerprints(String owner, Candidate candidate) {
         var shape = new StringBuilder();
-        for (MethodNode method : node.methods) {
+        var bodies = new HashSet<String>();
+        var retained = new HashSet<String>();
+        boolean unique = true;
+        for (MethodNode method : candidate.methods) {
             if (method.name.startsWith("<")) continue;
             shape.append(method.desc).append(':');
-            if (candidate.selected.containsKey(node.name + "#" + method.name + method.desc)) { shape.append("native;"); continue; }
+            boolean nativeMethod = candidate.selected.containsKey(owner + "#" + method.name + method.desc);
+            var detail = new StringBuilder(method.desc).append(':');
+            var skeleton = new StringBuilder(method.desc).append(':');
             for (AbstractInsnNode instruction : method.instructions) {
-                if (instruction.getOpcode() < 0) continue;
-                shape.append(instruction.getOpcode()).append(',');
-                if (instruction instanceof VarInsnNode variable) shape.append(variable.var).append(',');
+                int opcode = instruction.getOpcode();
+                if (opcode < 0) continue;
+                skeleton.append(opcode).append(',');
+                detail.append(opcode).append(',');
+                if (instruction instanceof VarInsnNode variable) detail.append(variable.var);
+                if (instruction instanceof LdcInsnNode constant) detail.append(constant.cst);
+                if (instruction instanceof IntInsnNode operand) detail.append(operand.operand);
+                if (instruction instanceof IincInsnNode increment) detail.append(increment.var).append(':').append(increment.incr);
+                if (instruction instanceof JumpInsnNode branch) detail.append(method.instructions.indexOf(branch.label));
+                if (instruction instanceof MethodInsnNode call) {
+                    String invocation = call.owner + "#" + call.name + call.desc;
+                    skeleton.append(invocation).append(',');
+                    detail.append(invocation);
+                }
+                detail.append(';');
             }
-            shape.append(';');
+            shape.append(nativeMethod ? "native" : skeleton).append(';');
+            if (method.name.equals("translate")) continue;
+            unique &= bodies.add(detail.toString());
+            if (!nativeMethod) unique &= retained.add(skeleton.toString());
         }
-        return shape.toString();
+        return new Fingerprints(shape.toString(), bodies, retained, unique);
     }
-    private static Candidate create(String name, Reference sample, int methods, int nativeCount, long seed) throws IOException {
+
+    private static Candidate create(String name, int version, PaddingFit.Shape design, int complexity,
+                                    Companion previous, long seed) throws IOException {
         var random = new Random(seed);
         var node = new ClassNode();
-        node.version = sample.version;
+        node.version = version;
         node.access = ACC_PUBLIC | ACC_SUPER | (random.nextBoolean() ? ACC_FINAL : 0);
         node.name = name;
         node.superName = "java/lang/Object";
-        int fieldCount = Math.max(0, Math.min(64, sample.fields + random.nextInt(3) - 1));
+        int fieldCount = design.fields();
         for (int i = 0; i < fieldCount; i++) {
             int constant = 2 + random.nextInt(4095);
             String fieldName = FIRST[i % FIRST.length].toLowerCase(java.util.Locale.ROOT) + LAST[i / FIRST.length];
@@ -191,6 +232,10 @@ final class FilePadding {
         MethodNode init = new MethodNode(random.nextBoolean() ? ACC_PUBLIC : ACC_PRIVATE, "<init>", "()V", null, null);
         init.visitCode(); init.visitVarInsn(ALOAD, 0); init.visitMethodInsn(INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false); init.visitInsn(RETURN); init.visitMaxs(0, 0); init.visitEnd(); node.methods.add(init);
         var selected = new LinkedHashMap<String, String>();
+        Companion companion = null;
+        int methods = design.methods();
+        int nativeCount = design.natives();
+        int utilityOffset = Math.floorMod(seed, 64);
         boolean state = node.fields.stream().anyMatch(f -> f.name.equals("offset"));
         if (state) {
             MethodNode constructor = new MethodNode(ACC_PUBLIC, "<init>", "(J)V", null, null);
@@ -206,7 +251,15 @@ final class FilePadding {
                 if (state && i == nativeCount) {
                     method = new MethodNode(ACC_PUBLIC, "translate", "(J)J", null, null); method.visitCode();
                     method.visitVarInsn(ALOAD, 0); method.visitFieldInsn(GETFIELD, name, "offset", "J"); method.visitVarInsn(LLOAD, 1); method.visitInsn(LADD); method.visitInsn(LRETURN); end(method);
-                } else method = random.nextBoolean() ? array(family, i, random, Math.max(4, Math.min(96, sample.bytes / methods / 4))) : otherArray(i, random);
+                } else if (previous != null && methods - nativeCount >= 2 && i == methods - 1) {
+                    method = boundedResult(previous, i, random);
+                } else {
+                    method = switch (random.nextInt(4)) {
+                        case 0 -> PaddingUtilityBodies.create(utilityOffset + i, random, complexity);
+                        case 1 -> otherArray(i, random);
+                        default -> array(family, i, random, complexity);
+                    };
+                }
             }
             String operation = method.name.replaceAll("[0-9]+$", "");
             String[] alternatives = switch (operation) {
@@ -221,12 +274,48 @@ final class FilePadding {
             int suffix = 2;
             while (contains(node.methods, method.name, method.desc)) method.name = baseName + suffix++;
             if (i < nativeCount) selected.put(name + "#" + method.name + method.desc, switch (family) { case 0 -> "range"; case 1 -> "collection"; default -> "summary"; });
+            else if (companion == null && (method.access & ACC_STATIC) != 0) {
+                int result = Type.getReturnType(method.desc).getSort();
+                if (result == Type.INT || result == Type.LONG)
+                    companion = new Companion(name, method.name, method.desc);
+            }
             node.methods.add(method);
         }
         byte[] original = write(node);
         var signatures = new HashSet<String>();
         for (MethodNode m : node.methods) if (selected.containsKey(name + "#" + m.name + m.desc)) signatures.add(m.name + m.desc);
-        return new Candidate(original, Protector.rewriteExpected(original, CALIBRATION_LOADER, 0, signatures).length, selected);
+        int stubBytes = Protector.rewriteExpected(original, CALIBRATION_LOADER, 0, signatures).length;
+        return new Candidate(original, new PaddingFit.Shape(stubBytes, fieldCount, methods, nativeCount),
+            selected, node.methods, companion);
+    }
+
+    /** Bound a related utility's result to a caller-facing range. */
+    private static MethodNode boundedResult(Companion previous, int index, Random random) {
+        MethodNode method = begin("bounded" + index, previous.descriptor);
+        int local = 0;
+        for (Type argument : Type.getArgumentTypes(previous.descriptor)) {
+            method.visitVarInsn(argument.getOpcode(ILOAD), local);
+            local += argument.getSize();
+        }
+        method.visitMethodInsn(INVOKESTATIC, previous.owner, previous.name, previous.descriptor, false);
+        boolean wide = Type.getReturnType(previous.descriptor).getSort() == Type.LONG;
+        int floor = -random.nextInt(1024);
+        int ceiling = 1 + random.nextInt(4096);
+        if (random.nextBoolean()) {
+            bound(method, "max", floor, wide);
+            bound(method, "min", ceiling, wide);
+        } else {
+            bound(method, "min", ceiling, wide);
+            bound(method, "max", floor, wide);
+        }
+        method.visitInsn(wide ? LRETURN : IRETURN);
+        return end(method);
+    }
+
+    private static void bound(MethodNode method, String operation, int limit, boolean wide) {
+        if (wide) method.visitLdcInsn((long) limit);
+        else number(method, limit);
+        method.visitMethodInsn(INVOKESTATIC, "java/lang/Math", operation, wide ? "(JJ)J" : "(II)I", false);
     }
     private static boolean contains(List<MethodNode> methods, String name, String descriptor) {
         return methods.stream().anyMatch(method -> method.name.equals(name) && method.desc.equals(descriptor));
