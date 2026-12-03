@@ -7,6 +7,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -70,8 +71,20 @@ bool readFunctionFile(llvm::StringRef Basename, llvm::StringSet<> &Functions) {
     return false;
   }
   auto Names = (*File)->getBuffer();
-  if (Names == "\n" || Names.ends_with("\n\n") ||
-      !readFunctions(Names, '\n', Functions)) {
+  std::string NormalizedNames;
+  NormalizedNames.reserve(Names.size());
+  for (std::size_t Index = 0; Index < Names.size(); ++Index) {
+    if (Names[Index] == '\r') {
+      if (Index + 1 == Names.size() || Names[Index + 1] != '\n') {
+        llvm::errs() << "invalid function list " << Basename
+                     << ": expected unique LLVM symbols, one per line\n";
+        return false;
+      }
+      continue;
+    }
+    NormalizedNames.push_back(Names[Index]);
+  }
+  if (!readFunctions(NormalizedNames, '\n', Functions)) {
     llvm::errs() << "invalid function list " << Basename
                  << ": expected unique LLVM symbols, one per line\n";
     return false;

@@ -46,7 +46,9 @@ done
 (
   cd "$work"
   printf 'method_sum\nunselected\n' > llvm-functions.txt
-  for selection in 'functions=method_sum+unselected' 'functions-file=llvm-functions.txt'; do
+  printf 'method_sum\r\nunselected\r\n' > crlf-functions.txt
+  for selection in 'functions=method_sum+unselected' 'functions-file=llvm-functions.txt' \
+      'functions-file=crlf-functions.txt'; do
     "$llvm_bin/opt" -load-pass-plugin="$plugin" -verify-each \
       "-passes=native-encode<prefix=method_;$selection>" reports.ll -o scoped.bc 2> scoped.log
     test "$(grep -c '^native-obfuscator-function:' scoped.log)" -eq 1
@@ -60,9 +62,14 @@ done
 
   printf 'method_sum\nmethod_sum\n' > duplicate.txt
   printf 'method_sum\n\n' > blank.txt
+  printf 'method_sum\r' > bare-cr.txt
+  printf 'method_sum\r\nmethod_sum\r\n' > duplicate-crlf.txt
+  printf 'method_sum\r\n\r\n' > blank-crlf.txt
   for selection in 'functions=method_sum+' 'functions=method_sum+method_sum' \
       'functions=method_sum;functions-file=llvm-functions.txt' 'functions-file=missing.txt' \
-      'functions-file=../llvm-functions.txt' 'functions-file=duplicate.txt' 'functions-file=blank.txt'; do
+      'functions-file=../llvm-functions.txt' 'functions-file=duplicate.txt' 'functions-file=blank.txt' \
+      'functions-file=bare-cr.txt' 'functions-file=duplicate-crlf.txt' \
+      'functions-file=blank-crlf.txt'; do
     if "$llvm_bin/opt" -load-pass-plugin="$plugin" \
         "-passes=native-encode<$selection>" reports.ll -disable-output 2> invalid.log; then
       echo "Accepted invalid option $selection" >&2
