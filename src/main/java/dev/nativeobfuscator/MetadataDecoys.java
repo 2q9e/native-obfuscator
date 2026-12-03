@@ -1,0 +1,132 @@
+package dev.nativeobfuscator;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import org.objectweb.asm.Attribute;
+import org.objectweb.asm.ByteVector;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+
+final class MetadataDecoys {
+    static final String ATTRIBUTE = "dev.nativeobfuscator.MetadataDecoy";
+
+    private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
+    private static final byte[] DOMAIN = "dev.nativeobfuscator.metadata-decoys.v1\0"
+        .getBytes(StandardCharsets.US_ASCII);
+    private static final String[] ADJECTIVES = {
+        "Crooked", "Crumbly", "Feral", "Lopsided", "Mossy", "Murmuring",
+        "Soggy", "Sleepy", "Squeaky", "Velvet", "Wobbly", "Unlicensed"
+    };
+    private static final String[] OBJECTS = {
+        "Anvil", "Axolotl", "Badger", "Biscuit", "Cobbler", "Gasket",
+        "Marmalade", "Pancake", "Saucer", "Sprocket", "Teapot", "Turnip"
+    };
+    private static final int MAX_SOURCE_FILE_BYTES = 96;
+    private static final int ATTRIBUTE_HEADER_BYTES = 3;
+    private static final int MAX_ATTRIBUTE_BYTES = 128;
+
+    private MetadataDecoys() {}
+
+    static byte[] apply(String entry, byte[] bytes, long seed) throws IOException {
+        try {
+            var reader = new ClassReader(bytes);
+            var node = new ClassNode();
+            reader.accept(node, 0);
+            if (!eligible(node)) return bytes;
+
+            byte[] key = classKey(entry, seed);
+            String sourceFile = sourceFile(key);
+            byte[] payload = payload(key);
+            node.sourceFile = sourceFile;
+            var attributes = node.attrs == null ? new ArrayList<Attribute>() : new ArrayList<>(node.attrs);
+            attributes.add(new MetadataAttribute(payload));
+            node.attrs = attributes;
+
+            var writer = new ClassWriter(reader, 0);
+            node.accept(writer);
+            return writer.toByteArray();
+        } catch (RuntimeException failure) {
+            throw new IOException("Cannot add metadata decoys to " + entry, failure);
+        }
+    }
+
+    private static boolean eligible(ClassNode node) {
+        int specialForms = Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM | Opcodes.ACC_RECORD | Opcodes.ACC_MODULE;
+        return (node.access & specialForms) == 0
+            && !"module-info".equals(node.name)
+            && node.module == null
+            && node.recordComponents == null
+            && !hasMixin(node.visibleAnnotations)
+            && !hasMixin(node.invisibleAnnotations)
+            && knownClassAttributes(node.attrs)
+            && node.fields.stream().noneMatch(field -> hasAttributes(field.attrs))
+            && node.methods.stream().noneMatch(method -> hasAttributes(method.attrs));
+    }
+
+    private static boolean hasAttributes(List<Attribute> attributes) {
+        return attributes != null && !attributes.isEmpty();
+    }
+
+    private static boolean knownClassAttributes(List<Attribute> attributes) {
+        return attributes == null || attributes.stream()
+            .allMatch(attribute -> MetadataPresentation.LAYOUT_ATTRIBUTE.equals(attribute.type));
+    }
+
+    private static boolean hasMixin(List<AnnotationNode> annotations) {
+        return annotations != null && annotations.stream().anyMatch(annotation -> MIXIN.equals(annotation.desc));
+    }
+
+    private static byte[] classKey(String entry, long seed) {
+        var digest = Archive.sha256();
+        digest.update(DOMAIN);
+        digest.update(ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
+        digest.update(entry.getBytes(StandardCharsets.UTF_8));
+        return digest.digest();
+    }
+
+    private static String sourceFile(byte[] key) throws IOException {
+        String name = word(ADJECTIVES, key[0]) + word(OBJECTS, key[1]) + "__"
+            + word(ADJECTIVES, key[2]) + word(OBJECTS, key[3]) + "_"
+            + HexFormat.of().formatHex(key, 4, 12) + ".java";
+        if (name.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_FILE_BYTES)
+            throw new IOException("Generated source file name exceeds its size limit");
+        return name;
+    }
+
+    private static byte[] payload(byte[] key) throws IOException {
+        String text = word(ADJECTIVES, key[12]) + word(OBJECTS, key[13]) + "__"
+            + word(ADJECTIVES, key[14]) + word(OBJECTS, key[15]) + "_"
+            + HexFormat.of().formatHex(key, 16, 24);
+        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+        if (content.length > MAX_ATTRIBUTE_BYTES - ATTRIBUTE_HEADER_BYTES)
+            throw new IOException("Generated metadata decoy exceeds its size limit");
+        // Payload format: one version byte, an unsigned two-byte UTF-8 length, then bounded filler text.
+        return ByteBuffer.allocate(ATTRIBUTE_HEADER_BYTES + content.length)
+            .put((byte) 1).putShort((short) content.length).put(content).array();
+    }
+
+    private static String word(String[] words, byte value) {
+        return words[Byte.toUnsignedInt(value) % words.length];
+    }
+
+    private static final class MetadataAttribute extends Attribute {
+        private final byte[] payload;
+
+        MetadataAttribute(byte[] payload) {
+            super(ATTRIBUTE);
+            this.payload = payload.clone();
+        }
+
+        @Override
+        protected ByteVector write(ClassWriter writer, byte[] code, int codeLength, int maxStack, int maxLocals) {
+            return new ByteVector(payload.length).putByteArray(payload, 0, payload.length);
+        }
+    }
+}
