@@ -16,8 +16,9 @@ the startup and steady-state checksums, the tool commands and their captured
 output, build attempts and successful-build medians, artifact hashes and sizes, and JVM native
 method coverage. Coverage counts native access flags from the packaged classes for the seven
 requested methods. When a tool renames these methods or their owner, the coverage result is
-unavailable. The coverage `workloads` map identifies the selected method for each timed workload
-and marks it `native`, `retained`, or `unavailable`. Startup calls the same method as `step`.
+unavailable. Each successful build attempt records its own coverage. The coverage `workloads`
+map identifies the selected method for each timed workload and marks it `native`, `retained`,
+or `unavailable`. Startup calls the same method as `step`.
 It also records GNU time's command peak RSS where available. This is a per-command peak rather
 than the sum of process-tree memory. Reports include the samples behind each median.
 
@@ -100,11 +101,14 @@ records the `opt` version and the plugin's SHA-256.
 
 ## Budgets and interpretation
 
-Use `--native-limit minNativeCoveragePercent=85` to set a budget on the built-in
-native-obfuscator case. Repeat `--native-limit` to set multiple budgets. Adapters
-can set the same metrics in `limits`.
+Use `--native-limit minNativeCoveragePercent=85` to require at least 85% of the selected
+methods to be native in every successful build of the built-in case. Add
+`--native-limit minTimedNativeCoveragePercent=100` to also require all three timed methods
+to be native in every successful build. Adapters can set the same metrics in `limits`.
+If any successful build has unavailable coverage, its corresponding coverage budget fails.
 
-Available metrics include `maxBuildMs`, `minBuildSuccessPercent`, `minNativeCoveragePercent` (Java only),
+Available metrics include `maxBuildMs`, `minBuildSuccessPercent`, `minNativeCoveragePercent` and
+`minTimedNativeCoveragePercent` (Java only),
 `maxArtifactGrowthPercent`, `maxStartupIncreaseMs`, `maxRuntimeOverheadPercent`, and
 `maxPeakRssOverheadPercent`. A successful build command exits zero and produces a nonempty
 artifact. The build time cap applies to the median elapsed time of those commands.
@@ -125,10 +129,10 @@ process differences cautiously. For comparable runs, keep versions, target, CPU,
 build settings, and sample counts fixed. Prefer multiple independent runs before adopting
 machine-specific CI thresholds.
 
-This runner does not assign reconstruction-difficulty scores. Use the existing
-`analysis-resistance.py` linked-code metrics and `ghidra/` helper-recovery fixtures for
-this project's analysis profiles. A comparative reconstruction study needs a common
-ground truth, controlled analyst access, and a reproducible scoring procedure.
+Use `analysis-resistance.py` to check application method transformations and linked-code evidence.
+Use the `ghidra/` benchmark to measure helper recovery. A comparative reconstruction study needs a
+common ground truth, controlled analyst access, and a reproducible scoring procedure. See the
+[analysis resistance guide](../docs/analysis-resistance.md#measurements) for these measurements.
 
 The [comparative evaluation](../docs/competitive-evaluation.md) gives measured
 results and build settings for Radioegor146 and Hikari. Pass `--llvm-objdump`

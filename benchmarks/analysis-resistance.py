@@ -45,6 +45,12 @@ MACHO_EXPORT = re.compile(r"\s*0x[0-9a-f]+\s+(\S+)(?:\s+.*)?", re.I)
 DYNAMIC_SYMBOL = re.compile(r"[0-9a-f]+\s+[gw]\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(.*)", re.I)
 IMMEDIATE = re.compile(r"(?:\$|#)(-?(?:0x[0-9a-f]+|[0-9]+))\b", re.I)
 BRANCH_TARGET = re.compile(r"(?:^|,)\s*0x([0-9a-f]+)(?=\s|$)", re.I)
+LLVM_COUNTS = ("candidates", "eligible", "transformed")
+LLVM_COUNTS_PATTERN = r" candidates=(\d+) eligible=(\d+) transformed=(\d+)(?: |$)"
+LLVM_FUNCTION = re.compile(r"^target=(\S+) native-obfuscator-function: pass=(\S+) function=(\S+)"
+                           + LLVM_COUNTS_PATTERN)
+LLVM_SUMMARY = re.compile(r"^target=(\S+) native-obfuscator: (\S+)" + LLVM_COUNTS_PATTERN)
+LLVM_METHOD = re.compile(r" method=(\S+)$")
 
 
 def run(argv, log, env, timeout=180):
@@ -111,6 +117,8 @@ def arguments():
     parser.add_argument("--llvm-opt", help="matching opt executable")
     parser.add_argument("--llvm-plugin", help="matching local LLVM pass plugin")
     parser.add_argument("--max-growth", type=int, help="cap executable growth against each LLVM build's frontend baseline")
+    parser.add_argument("--min-llvm-application-methods", type=int,
+                        help="require this many fixture methods with LLVM rewrites and changed linked executable bytes")
     parser.add_argument("--max-runtime-overhead-percent", type=float,
                         help="optional per-workload steady-state median limit relative to native off")
     parser.add_argument("--max-startup-overhead-ms", type=float,
@@ -129,6 +137,11 @@ def arguments():
         parser.error("pass --clang, --llvm-opt, and --llvm-plugin together")
     if args.max_growth is not None and (args.max_growth < 0 or args.llvm_profile == "compatibility"):
         parser.error("--max-growth requires a non-negative percentage and an LLVM transformation profile")
+    if args.min_llvm_application_methods is not None:
+        if not 1 <= args.min_llvm_application_methods <= len(NATIVE_METHODS):
+            parser.error(f"--min-llvm-application-methods must be between 1 and {len(NATIVE_METHODS)}")
+        if not all(compiler) or args.llvm_profile == "compatibility":
+            parser.error("--min-llvm-application-methods requires an LLVM transformation profile and toolchain")
     for limit in (args.max_runtime_overhead_percent, args.max_startup_overhead_ms):
         if limit is not None and (not math.isfinite(limit) or limit < 0):
             parser.error("overhead limits must be finite and non-negative")
@@ -404,6 +417,62 @@ def checked_targets(report, native_targets, llvm_enabled):
             }
 
 
+def llvm_application_evidence(stderr, native_targets, application_methods):
+    """Attribute LLVM diagnostics to application methods and check them against the build report."""
+    pending = defaultdict(dict)
+    passes = defaultdict(list)
+    for line in stderr.splitlines():
+        if match := LLVM_FUNCTION.match(line):
+            target, name, symbol, *values = match.groups()
+            require(target in native_targets and symbol not in pending[target],
+                    f"Unexpected LLVM function diagnostic for {target}: {symbol}")
+            method = LLVM_METHOD.search(line)
+            pending[target][symbol] = name, method[1] if method else None, tuple(map(int, values))
+        elif match := LLVM_SUMMARY.match(line):
+            target, name, *values = match.groups()
+            require(target in native_targets, f"Unexpected LLVM pass target {target}")
+            functions = pending.pop(target, {})
+            index = len(passes[target])
+            summaries = native_targets[target]["llvmPasses"]
+            require(index < len(summaries), f"Unexpected LLVM pass {name} for {target}")
+            summary = summaries[index]
+            counts = tuple(map(int, values))
+            require(name == summary["pass"] and counts == tuple(summary[key] for key in LLVM_COUNTS),
+                    f"LLVM pass diagnostics differ from the build report for {target}: {name}")
+            require(all(entry[0] == name for entry in functions.values())
+                    and counts == tuple(sum(entry[2][i] for entry in functions.values()) for i in range(len(LLVM_COUNTS))),
+                    f"LLVM function counts do not add up for {target}: {name}")
+            methods = {}
+            for _, method, function_counts in functions.values():
+                if method in application_methods:
+                    require(method not in methods, f"Multiple LLVM functions attributed to {method} for {target}: {name}")
+                    methods[method] = dict(zip(LLVM_COUNTS, function_counts))
+            passes[target].append({"pass": name, "methods": methods})
+    require(not pending, "LLVM diagnostics ended before a pass summary")
+    for target, metrics in native_targets.items():
+        require(len(passes[target]) == len(metrics["llvmPasses"]), f"Missing LLVM diagnostics for {target}")
+        totals = dict.fromkeys(sorted(application_methods), 0)
+        for entry in passes[target]:
+            for method, counts in entry["methods"].items():
+                totals[method] += counts["transformed"]
+        metrics["llvmApplicationPasses"] = passes[target]
+        metrics["llvmApplicationTransformedSitesByMethod"] = totals
+
+
+def llvm_protection_checks(cases, minimum):
+    violations = []
+    if minimum is None:
+        return violations
+    for label, stats in cases.items():
+        for target, metrics in stats["nativeTargets"].items():
+            transformed = sum(count > 0 for count in metrics["llvmApplicationTransformedSitesByMethod"].values())
+            if transformed < minimum:
+                violations.append(f"{label} {target}: LLVM transformed {transformed} application methods, need {minimum}")
+            if not metrics["llvmComparison"]["executableChanged"]:
+                violations.append(f"{label} {target}: LLVM left linked executable bytes unchanged")
+    return violations
+
+
 def checked_build(stdout, stats, profile, seed, *, llvm_enabled):
     records = [json.loads(line) for line in stdout.splitlines() if line.strip()]
     decisions = [record for record in records if "method" in record and "result" in record]
@@ -582,6 +651,7 @@ def main():
     elif not args.clang:
         commands["cc"] = [os.environ.get("CC") or "cc", "--version"]
     compiler = []
+    llvm_enabled = bool(args.llvm_plugin) and args.llvm_profile != "compatibility"
     if args.clang:
         commands["clang"] = [args.clang, "--version"]
         compiler = ["--clang", args.clang, "--llvm-opt", args.llvm_opt, "--llvm-plugin", args.llvm_plugin]
@@ -631,17 +701,22 @@ def main():
         if seed is not None:
             options.extend(["--analysis-seed", seed])
         print(f"Building {label}", flush=True)
-        stdout, _, elapsed = run([*tool, "protect", *common, *options, "--output", output],
-                                 directory / "protect", env, timeout=900)
+        stdout, stderr, elapsed = run([*tool, "protect", *common, *options, "--output", output],
+                                      directory / "protect", env, timeout=900)
         stats = jar_metrics(output, directory, targets, args.llvm_objdump, truth, env)
-        checked_build(stdout, stats, profile, seed, llvm_enabled=bool(args.llvm_plugin))
+        checked_build(stdout, stats, profile, seed, llvm_enabled=llvm_enabled)
+        if llvm_enabled:
+            llvm_application_evidence(stderr, stats["nativeTargets"], {f"{OWNER}#{method}" for method in NATIVE_METHODS})
         cases[label] = {"analysisProfile": profile, "analysisSeed": seed, "protectMs": elapsed / 1e6, **stats}
 
     print("Timing startup and steady state in fresh JVMs", flush=True)
     checksums = timed_cases(cases, args, work, jvm, env)
     violations = overhead_checks(cases, args)
+    protection_violations = llvm_protection_checks(cases, args.min_llvm_application_methods)
     report = {
-        "result": "budget-failed" if violations else "pass",
+        "result": "protection-failed" if protection_violations else "budget-failed" if violations else "pass",
+        "llvmProtectionViolations": protection_violations,
+        "minLlvmApplicationMethods": args.min_llvm_application_methods,
         "overheadBudgetViolations": violations,
         "maxRuntimeOverheadPercent": args.max_runtime_overhead_percent,
         "maxStartupOverheadMs": args.max_startup_overhead_ms,
@@ -650,6 +725,7 @@ def main():
         "toolVersions": versions,
         "distributionJarSha256": distribution_digest,
         "llvmCompilerOptions": [str(item) for item in compiler],
+        "llvmEnabled": llvm_enabled,
         "benchmarkScriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "workloadOutputSha256": hashlib.sha256(Path(__file__).with_name("workload_output.py").read_bytes()).hexdigest(),
         "fixtureSourceSha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
@@ -669,6 +745,7 @@ def main():
             "steadyState": "Median of per-fork medians after warmup. The per_call and batched_32 kernels run the same recurrence with one protected call per update or per 32 updates. JIT and native optimization can also affect the difference.",
             "nativeCode": "Linear disassembly of executable sections includes registration, toolchain code, and padding. Block-leader estimates count section entries, visible labels, local branch targets, and decoded successors after branches and returns. Decoded helper transfers match section entries directly, with reachability checked by the protection CLI.",
             "utilityDetection": "Counts executable .nou sections visible to llvm-objdump. These sections make the utility locations identifiable in the current artifact format.",
+            "llvmApplicationEvidence": "Per-method counts come from LLVM IR diagnostics. The matched linked comparison fingerprints whole executable sections and cannot attribute a byte change to a specific method.",
             "literalRecall": "Counts exact 32-bit fixture literals in javap ldc entries or native disassembly immediate operands. On ARM64, moveWideLiteralRecall separately counts values reconstructed from adjacent 32-bit MOVZ or MOVN followed by MOVK to the same register, with no known entry between them. These metrics report presence anywhere in the scanned code.",
         },
         "cases": cases,
@@ -676,8 +753,8 @@ def main():
     output = work / "summary.json"
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Analysis benchmark complete. Summary at {output}")
-    if violations:
-        raise SystemExit("\n".join(violations))
+    if protection_violations or violations:
+        raise SystemExit("\n".join(protection_violations + violations))
 
 
 if __name__ == "__main__":

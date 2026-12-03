@@ -170,6 +170,8 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-argument-failure:true/12", "constructor-expression:38/true/33/12234",
                 "constructor-field-handler:-1/44/122344", "constructor-literal-skipped:true/0",
                 "constructor-literal-resolution:2/1", "constructor-reflection:method/argument",
+                "constructor-dynamic-skipped:true/0", "constructor-dynamic-failure:true/12",
+                "constructor-dynamic:dynamic:null/-9223372036854775798/1223",
                 "constructor-array:array", "reference-monitor:true/true", "nested-monitor-retained:true",
                 "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true", "unknown-assignments:true",
                 "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",

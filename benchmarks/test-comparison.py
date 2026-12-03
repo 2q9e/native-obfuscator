@@ -92,6 +92,31 @@ def check_analysis_reporting():
     assert llvm["llvmGrowth"] == {"frontendExecutableBytes": 64, "transformedExecutableBytes": 80,
                                   "frontendLibraryBytes": 256, "transformedLibraryBytes": 288}, llvm
 
+    target_prefix = "target=aarch64-linux native-obfuscator"
+    method = f"{analysis.OWNER}#step(I)I"
+    diagnostics = "\n".join([
+        f"{target_prefix}-function: pass=native-encode function=method_a candidates=3 eligible=2 transformed=2 method={method}",
+        f"{target_prefix}-function: pass=native-encode function=register candidates=17 eligible=9 transformed=9",
+        f"{target_prefix}: native-encode candidates=20 eligible=11 transformed=11",
+        f"{target_prefix}-function: pass=native-encode function=method_a candidates=49 eligible=40 transformed=0 method={method}",
+        f"{target_prefix}: native-encode candidates=49 eligible=40 transformed=0",
+    ])
+    other = f"{analysis.OWNER}#conditional(I)I"
+    analysis.llvm_application_evidence(diagnostics, stats["nativeTargets"], {method, other})
+    assert llvm["llvmApplicationTransformedSitesByMethod"] == {method: 2, other: 0}, llvm
+    assert [entry["methods"][method]["transformed"] for entry in llvm["llvmApplicationPasses"]] == [2, 0], llvm
+    assert not analysis.llvm_protection_checks({"off": stats}, 1)
+    assert "transformed 1 application methods" in analysis.llvm_protection_checks({"off": stats}, 2)[0]
+    llvm["llvmComparison"] = {**comparison, "executableChanged": False}
+    assert "left linked executable bytes unchanged" in analysis.llvm_protection_checks({"off": stats}, 1)[0]
+    for broken in (diagnostics.replace("transformed=9", "transformed=8"), diagnostics.split("\n", 1)[1]):
+        try:
+            analysis.llvm_application_evidence(broken, stats["nativeTargets"], {method, other})
+        except ValueError as error:
+            assert "function counts do not add up" in str(error)
+        else:
+            raise AssertionError("Accepted incomplete LLVM function diagnostics")
+
 
 def check_workload_budgets():
     def semantic_case(step, call, batch):
@@ -141,7 +166,7 @@ def run(args, root, name, entries, *options):
     manifest.write_text(json.dumps(entries), encoding="utf-8")
     output = root / name
     command = [
-        sys.executable, str(HERE / "compare.py"), "--distribution", str(args.distribution),
+        sys.executable, "-B", str(HERE / "compare.py"), "--distribution", str(args.distribution),
         "--cc", args.cc, "--adapters", str(manifest), "--output", str(output), "--include-c",
         "--build-runs", "2", "--startup-runs", "1", "--forks", "1", "--warmups", "2",
         "--trials", "3", "--iterations", "65536", *options,
@@ -196,6 +221,7 @@ def main():
             "step": "retained", "per_call": "retained", "batched_32": "retained",
         }, retained
         assert all(value["status"] == "native" for value in native["workloads"].values()), native
+        assert cases["native-obfuscator"]["buildMetrics"]["minimumTimedNativeCoveragePercent"] == 100, report
         assert set(cases["c-control"]["comparison"]["workloadKernelEncodingStatus"].values()) == {"unavailable"}, report
 
         mutant = {
@@ -215,7 +241,25 @@ def main():
                         "build": [*mutant["build"][:-1], "first"]}
         fail = {**clone, "name": "empty-build", "build": [sys.executable, "-c", "pass", "{input}", "{output}"]}
         coverage_limit = {**clone, "limits": {"minNativeCoveragePercent": 1}}
-        result, report = run(args, root, "failures", [mutant, intermittent, fail, coverage_limit],
+        varied_coverage = {
+            **clone, "name": "varied-coverage",
+            "build": [
+                sys.executable, "-c",
+                "from pathlib import Path; import shutil, subprocess, sys\n"
+                "marker = Path('built-once')\n"
+                "if not marker.exists():\n"
+                "    shutil.copyfile(*sys.argv[1:3])\n"
+                "    marker.touch()\n"
+                "else:\n"
+                "    subprocess.run([*sys.argv[3:], '--input', sys.argv[1], '--output', sys.argv[2]], check=True)\n",
+                "{input}", "{output}", java_tool("java"), "-cp", str(args.distribution.resolve() / "lib" / "*"),
+                "dev.nativeobfuscator.Main", "protect", "--padding", "off", "--include", "AnalysisWorkload$Kernel#*",
+                "--unsupported", "retain", "--exclude", "AnalysisWorkload$Kernel#excluded(I)I",
+                *(["--zig", str(args.zig.resolve())] if args.zig else []),
+            ],
+            "limits": {"minNativeCoveragePercent": 100, "minTimedNativeCoveragePercent": 100},
+        }
+        result, report = run(args, root, "failures", [mutant, intermittent, fail, coverage_limit, varied_coverage],
                              "--native-limit", "maxArtifactGrowthPercent=0")
         assert result.returncode == 1 and report["status"] == "failed", report
         assert report["cases"]["c-mutant"]["semanticMatch"] is False, report
@@ -231,6 +275,14 @@ def main():
         assert all(Path(attempt["artifact"]).is_file() for attempt in (bad, good)), mixed
         assert any(error.startswith("c-intermittent build-1: checksum mismatch") for error in report["errors"]), report
         assert report["cases"]["empty-build"]["buildMetrics"]["successPercent"] == 0, report
+        varied = report["cases"]["varied-coverage"]
+        assert varied["semanticMatch"] and varied["artifact"]["coverage"]["percent"] == 100, varied
+        assert [attempt["coverage"]["percent"] for attempt in varied["buildMetrics"]["attempts"]] == [0, 100], varied
+        assert varied["buildMetrics"]["minimumNativeCoveragePercent"] == 0, varied
+        assert varied["buildMetrics"]["minimumTimedNativeCoveragePercent"] == 0, varied
+        for metric in ("minNativeCoveragePercent", "minTimedNativeCoveragePercent"):
+            assert any(error.startswith("varied-coverage") and metric in error
+                       for error in report["budgetViolations"]), report
         assert any("checksum mismatch" in error for error in report["errors"]), report
         assert any("minNativeCoveragePercent=1" in error for error in report["budgetViolations"]), report
         assert any(error.startswith("native-obfuscator") for error in report["budgetViolations"]), report

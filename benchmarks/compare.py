@@ -35,7 +35,8 @@ MACH_O_MAGICS = {
 }
 BATCH = 32
 LIMITS = {
-    "maxBuildMs", "minBuildSuccessPercent", "minNativeCoveragePercent", "maxArtifactGrowthPercent",
+    "maxBuildMs", "minBuildSuccessPercent", "minNativeCoveragePercent", "minTimedNativeCoveragePercent",
+    "maxArtifactGrowthPercent",
     "maxStartupIncreaseMs", "maxRuntimeOverheadPercent", "maxPeakRssOverheadPercent",
     "maxStepOverheadNs", "maxPerCallOverheadPercent", "maxBatchOverheadPercent",
 }
@@ -90,7 +91,7 @@ def load_adapters(path):
         require(adapter.get("relativeTo", "") != name, f"{name} cannot compare against itself")
         limits = adapter.get("limits", {})
         validate_limits(name, limits)
-        require(lane == "java" or "minNativeCoveragePercent" not in limits,
+        require(lane == "java" or not limits.keys() & {"minNativeCoveragePercent", "minTimedNativeCoveragePercent"},
                 f"Native JVM coverage is unavailable in the C lane ({name})")
     scopes = {"java-original": "java", "native-obfuscator": "java", "c-original": "c"}
     scopes.update((adapter["name"], adapter["lane"]) for adapter in adapters)
@@ -151,8 +152,7 @@ def workload_methods(inspected):
     }
 
 
-def coverage(runner, artifact, directory):
-    log = directory / "javap"
+def coverage(runner, artifact, log):
     result, out, _ = runner.run([java_tool("javap"), "-p", "-s", "-classpath", artifact, OWNER], log)
     if result["returnCode"] != 0:
         return {"status": "unavailable", "reason": f"Could not inspect the selected JVM owner. See {log}.*",
@@ -166,13 +166,31 @@ def coverage(runner, artifact, directory):
             declaration = None
         elif match := re.search(r"^\s*(.*?)\b(\w+)\([^)]*\)(?:\s+throws [^;]+)?;\s*$", line):
             declaration = match[2], "native" in match[1].split()
+    report = {"workloads": workload_methods(inspected)}
+    timed_methods = WORKLOAD_METHODS.values()
+    if all(method in inspected for method in timed_methods):
+        report["timedPercent"] = 100 * sum(inspected[method] for method in timed_methods) / len(timed_methods)
     missing = set(METHODS) - inspected.keys()
     if missing:
-        return {"status": "unavailable", "reason": "Selected fixture names or descriptors changed",
-                "missingMethods": sorted(missing), "workloads": workload_methods(inspected)}
+        return {**report, "status": "unavailable", "reason": "Selected fixture names or descriptors changed",
+                "missingMethods": sorted(missing)}
     native = [method for method in METHODS if inspected[method]]
-    return {"status": "measured", "requestedMethods": len(METHODS), "nativeMethods": native,
-            "percent": 100 * len(native) / len(METHODS), "workloads": workload_methods(inspected)}
+    return {**report, "status": "measured", "requestedMethods": len(METHODS), "nativeMethods": native,
+            "percent": 100 * len(native) / len(METHODS)}
+
+
+def build_coverage(runner, artifact, outputs, build_metrics, directory):
+    reports = {}
+    for saved, attempts in outputs.items():
+        log = directory / ("javap" if saved == artifact else f"build-{attempts[0]['number']}-javap")
+        reports[saved] = coverage(runner, saved, log)
+        for attempt in attempts:
+            attempt["coverage"] = reports[saved]
+    for metric, key in (("minimumNativeCoveragePercent", "percent"),
+                        ("minimumTimedNativeCoveragePercent", "timedPercent")):
+        values = [report.get(key) for report in reports.values()]
+        build_metrics[metric] = min(values, default=None) if all(value is not None for value in values) else None
+    return reports.get(artifact)
 
 
 def kernel_encodings(disassembly):
@@ -204,8 +222,7 @@ def artifact_metrics(runner, artifact, lane, directory, objdump=None):
                 {"entry": entry.filename, "bytes": entry.file_size, "compressedBytes": entry.compress_size}
                 for entry in archive.infolist() if entry.filename.endswith((".so", ".dll", ".dylib"))
             ]
-        report.update(nativePayload=payload, nativePayloadBytes=sum(item["bytes"] for item in payload),
-                      coverage=coverage(runner, artifact, directory))
+        report.update(nativePayload=payload, nativePayloadBytes=sum(item["bytes"] for item in payload))
     elif objdump:
         with artifact.open("rb") as stream:
             symbol_prefix = "_" if stream.read(4) in MACH_O_MAGICS else ""
@@ -406,12 +423,12 @@ def compare(case, reference):
 
 def budget_errors(case, comparison):
     build = case.get("buildMetrics", {})
-    artifact = case.get("artifact", {})
     runtime_percent = comparison.get("runtimeOverheadPercent", {})
     runtime_ns = comparison.get("runtimeIncreaseNsPerUpdate", {})
     measured = {
         "maxBuildMs": build.get("medianMs"), "minBuildSuccessPercent": build.get("successPercent"),
-        "minNativeCoveragePercent": artifact.get("coverage", {}).get("percent"),
+        "minNativeCoveragePercent": build.get("minimumNativeCoveragePercent"),
+        "minTimedNativeCoveragePercent": build.get("minimumTimedNativeCoveragePercent"),
         "maxArtifactGrowthPercent": comparison.get("artifactGrowthPercent"),
         "maxStartupIncreaseMs": comparison.get("startupIncreaseMs"),
         "maxRuntimeOverheadPercent": comparison.get("runtimeOverheadPercent"),
@@ -520,7 +537,7 @@ def main(args):
     _, compiler_out, compiler_err = checked(runner.run(compiler, root / "native-compiler"))
     c_source = HERE / "comparison-workload.c"
     cases = [
-        {"name": "native-obfuscator", "lane": "java", "build": command, "version": [*tool, "--help"],
+        {"name": "native-obfuscator", "lane": "java", "build": command, "version": [*tool, "--version"],
          "limits": args.native_limit},
     ]
     if args.include_c or any(case["lane"] == "c" for case in external):
@@ -533,13 +550,17 @@ def main(args):
     outputs = {"java-original": {artifact: []}}
     report_cases = {"java-original": {
         "name": "java-original", "lane": "java", "fixtureBuildMs": javac["elapsedMs"] + jar["elapsedMs"],
-        "artifact": artifact_metrics(runner, artifact, "java", java_root),
+        "artifact": {**artifact_metrics(runner, artifact, "java", java_root),
+                     "coverage": coverage(runner, artifact, java_root / "javap")},
     }}
     report_cases.update((case["name"], case) for case in cases)
     errors = []
     for case in cases:
         name, lane = case["name"], case["lane"]
+        directory = root / name
         package, outputs[name] = compile_case(case, sources[lane], selection, root, runner, args.build_runs)
+        if lane == "java":
+            native_coverage = build_coverage(runner, package, outputs[name], case["buildMetrics"], directory)
         if not case["toolVersion"]["completed"]:
             errors.append(f"{name}: tool version command failed. See {case['toolVersion']['log']}.*")
         if case["buildMetrics"]["successPercent"] < 100 and "minBuildSuccessPercent" not in case.get("limits", {}):
@@ -549,7 +570,9 @@ def main(args):
             continue
         runtimes[lane][name] = package
         try:
-            case["artifact"] = artifact_metrics(runner, package, lane, root / name, args.llvm_objdump)
+            case["artifact"] = artifact_metrics(runner, package, lane, directory, args.llvm_objdump)
+            if lane == "java":
+                case["artifact"]["coverage"] = native_coverage
         except (OSError, zipfile.BadZipFile) as error:
             errors.append(f"{name}: invalid build artifact: {error}")
     for lane, packages in runtimes.items():

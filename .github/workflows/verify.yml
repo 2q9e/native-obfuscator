@@ -180,14 +180,17 @@ jobs:
         run: python3 src/test/native-build/verify.py build/install/native-obfuscator/bin/native-obfuscator
       - name: Check benchmark equivalence and budget enforcement
         if: matrix.java == '25'
-        run: python3 -B benchmarks/test-comparison.py
+        run: |
+          python3 -B benchmarks/test-comparison.py
+          python3 -B benchmarks/ghidra/test-score-recovery.py
       - name: Check Java-to-native performance budgets
         if: matrix.java == '25'
         shell: bash
         run: |
           python3 -B benchmarks/compare.py --output build/performance-results \
             --build-runs 3 --startup-runs 5 --forks 3 --warmups 6 --trials 7 --iterations 2097152 \
-            --native-limit minNativeCoveragePercent=85 --native-limit maxBuildMs=6000 \
+            --native-limit minNativeCoveragePercent=85 --native-limit minTimedNativeCoveragePercent=100 \
+            --native-limit maxBuildMs=6000 \
             --native-limit maxStartupIncreaseMs=750 --native-limit maxStepOverheadNs=12 \
             --native-limit maxPerCallOverheadPercent=700 --native-limit maxBatchOverheadPercent=100 \
             --native-limit maxArtifactGrowthPercent=400

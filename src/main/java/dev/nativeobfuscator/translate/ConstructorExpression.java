@@ -8,6 +8,7 @@ import java.util.Set;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -142,6 +143,10 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 var call = (MethodInsnNode) instruction;
                 yield call.name.startsWith("<") ? -1 : Type.getArgumentCount(call.desc)
                     + (call.getOpcode() == INVOKESTATIC ? 0 : 1);
+            }
+            case INVOKEDYNAMIC -> {
+                var call = (InvokeDynamicInsnNode) instruction;
+                yield JvmBridges.supportsDynamic(call) ? Type.getArgumentCount(call.desc) : -1;
             }
             default -> -1;
         };

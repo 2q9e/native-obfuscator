@@ -342,6 +342,27 @@ public class Coverage {
             .toString();
     }
 
+    private static int dynamicConstructionTrace;
+
+    private record DynamicAllocation(String label, LongSupplier supplier) {
+        static { recordDynamicStep(1); }
+        private DynamicAllocation { recordDynamicStep(3); }
+    }
+
+    private static void recordDynamicStep(int step) {
+        dynamicConstructionTrace = dynamicConstructionTrace * 10 + step;
+    }
+
+    private static Object dynamicConstructionArgument(Object value) {
+        recordDynamicStep(2);
+        return value;
+    }
+
+    private static DynamicAllocation covConstructDynamic(boolean take, Object value, long amount) {
+        if (!take) return null;
+        return new DynamicAllocation("dynamic:" + dynamicConstructionArgument(value), () -> amount + 11);
+    }
+
     private long covConstructField(int divisor) {
         try { return 41L + new ExpressionAllocation(count / divisor, "field", wide + 11L).value(); }
         catch (ArithmeticException failure) { return -1; }
@@ -811,6 +832,24 @@ public class Coverage {
         show(() -> "constructor-literal-skipped:" + (RawOps.covMissingConstructorLiteral(false) == null)
             + "/" + constructorLiteralInitializations);
         show(() -> "constructor-array:" + covConstructFromArray(new double[]{3.5}, 0, "array"));
+        show(() -> "constructor-dynamic-skipped:" + (covConstructDynamic(false, null, 7) == null)
+            + "/" + dynamicConstructionTrace);
+        show(() -> {
+            var failure = new IllegalArgumentException();
+            Object cannotConvert = new Object() {
+                @Override public String toString() { throw failure; }
+            };
+            try { covConstructDynamic(true, cannotConvert, 7); }
+            catch (IllegalArgumentException caught) {
+                return "constructor-dynamic-failure:" + (caught == failure) + "/" + dynamicConstructionTrace;
+            }
+            throw new AssertionError("Expected string conversion to fail");
+        });
+        show(() -> {
+            var result = covConstructDynamic(true, null, Long.MAX_VALUE);
+            return "constructor-dynamic:" + result.label() + "/" + result.supplier().getAsLong()
+                + "/" + dynamicConstructionTrace;
+        });
         show(() -> "nested-monitor-retained:" + rejectNestedMonitor(new Object(), new Object()));
         show(() -> covConstructFromArray(new double[0], 1, "unused"));
         show(() -> covConstructFromArray(new double[]{3.5}, 0, null));
