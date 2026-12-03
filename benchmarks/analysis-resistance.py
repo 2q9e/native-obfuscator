@@ -45,6 +45,7 @@ MACHO_EXPORT = re.compile(r"\s*0x[0-9a-f]+\s+(\S+)(?:\s+.*)?", re.I)
 DYNAMIC_SYMBOL = re.compile(r"[0-9a-f]+\s+[gw]\s+.*?\s(\.[\w.]+)\s+[0-9a-f]+\s+(.*)", re.I)
 IMMEDIATE = re.compile(r"(?:\$|#)(-?(?:0x[0-9a-f]+|[0-9]+))\b", re.I)
 BRANCH_TARGET = re.compile(r"(?:^|,)\s*0x([0-9a-f]+)(?=\s|$)", re.I)
+ARM_REGISTER_COPY = re.compile(r"[wx](\d+),\s*[wx](?:\d+|zr)", re.I)
 LLVM_COUNTS = ("candidates", "eligible", "transformed")
 LLVM_COUNTS_PATTERN = r" candidates=(\d+) eligible=(\d+) transformed=(\d+)(?: |$)"
 LLVM_FUNCTION = re.compile(r"^target=(\S+) native-obfuscator-function: pass=(\S+) function=(\S+)"
@@ -100,6 +101,8 @@ def unsigned(bits):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distribution", type=Path, nargs="?", default=ROOT / "build/install/native-obfuscator")
+    parser.add_argument("--baseline-distribution", type=Path,
+                        help="compare a second installed distribution under the same protection settings")
     parser.add_argument("--zig", default=shutil.which("zig"), help="Zig path, required on Windows and for cross-builds")
     parser.add_argument("--llvm-objdump", default=os.environ.get("LLVM_OBJDUMP") or shutil.which("llvm-objdump"),
                         help="LLVM objdump path (or set LLVM_OBJDUMP)")
@@ -130,6 +133,10 @@ def arguments():
     args.distribution = args.distribution.resolve()
     if not (args.distribution / "lib/native-obfuscator.jar").is_file():
         parser.error("run installDist or pass an installed distribution directory")
+    if args.baseline_distribution is not None:
+        args.baseline_distribution = args.baseline_distribution.resolve()
+        if not (args.baseline_distribution / "lib/native-obfuscator.jar").is_file():
+            parser.error("--baseline-distribution must name an installed distribution directory")
     if not args.llvm_objdump:
         parser.error("pass --llvm-objdump or set LLVM_OBJDUMP")
     compiler = (args.clang, args.llvm_opt, args.llvm_plugin)
@@ -232,14 +239,24 @@ def arm_move_wide(raw):
     return register, patch_mask, value
 
 
-def move_wide_literals(moves, entries):
+def move_wide_literals(moves, entries, register_copies):
     observations = Counter()
-    for address, (register, patch_mask, value) in moves.items():
-        if not patch_mask or address in entries:
+    pending = {}
+    previous = -4
+    for address in sorted(moves.keys() | register_copies.keys()):
+        # Recognize only contiguous sequences of known writes. Clear at any
+        # possible entry or unrecognized instruction, including calls.
+        if address != previous + 4 or address in entries:
+            pending.clear()
+        previous = address
+        if address in register_copies:
+            pending.pop(register_copies[address], None)
             continue
-        initial = moves.get(address - 4)
-        if initial is not None and initial[:2] == (register, 0):
-            observations[(initial[2] & ~patch_mask) | value] += 1
+        register, patch_mask, value = moves[address]
+        if not patch_mask:
+            pending[register] = value
+        elif (initial := pending.pop(register, None)) is not None:
+            observations[(initial & ~patch_mask) | value] += 1
     return observations
 
 
@@ -291,6 +308,7 @@ def linked_metrics(disassembly, target, truth, *, exports_trie=None):
     labels = defaultdict(set)
     arm = target.startswith("aarch64-")
     wide_moves = defaultdict(dict)
+    register_copies = defaultdict(dict)
     observations = Counter()
     active = None
     for line in lines:
@@ -314,6 +332,8 @@ def linked_metrics(disassembly, target, truth, *, exports_trie=None):
             if arm and size == 4 and mnemonic in {"mov", "movn", "movz", "movk"}:
                 if (move := arm_move_wide(match[2])) is not None:
                     wide_moves[active][address] = move
+                elif mnemonic == "mov" and (copy := ARM_REGISTER_COPY.fullmatch(operands.strip())):
+                    register_copies[active][address] = int(copy[1])
             for operand in IMMEDIATE.findall(operands):
                 value = int(operand, 16 if "0x" in operand.lower() else 10)
                 if -(1 << 31) <= value < 1 << 32:
@@ -346,7 +366,7 @@ def linked_metrics(disassembly, target, truth, *, exports_trie=None):
                         if kind in {"conditional", "branch", "call"} and dest is not None}
         reconstructed = Counter()
         for name, moves in wide_moves.items():
-            reconstructed.update(move_wide_literals(moves, destinations | labels[name]))
+            reconstructed.update(move_wide_literals(moves, destinations | labels[name], register_copies[name]))
         result["moveWideLiteralRecall"] = score_literals(reconstructed, truth)
     return result
 
@@ -567,6 +587,7 @@ def timed_cases(cases, args, work, jvm, env):
         for repeat in range(repeats):
             order = list(cases)
             rng.shuffle(order)
+            run_checksums = {}
             for case in order:
                 directory = work / case
                 argv = list(jvm)
@@ -577,14 +598,16 @@ def timed_cases(cases, args, work, jvm, env):
                     argv.extend([args.iterations, args.warmups, args.trials])
                 log = directory / f"{phase}-{seed}-{repeat + 1}"
                 checksum, timings, elapsed = samples(argv, phase, log, env, args.trials)
-                reference = expected.setdefault((phase, seed), checksum)
-                require(checksum == reference, f"Fixture behavior differs across cases. See {log}.*")
+                run_checksums[case] = checksum, log
                 if phase == "startup":
                     measured[case]["processMs"].append(elapsed / 1e6)
                     measured[case]["firstInvocationMs"].append(timings["startup"][0] / 1e6)
                 if phase == "steady":
                     for name in WORKLOADS:
                         measured[case][name].append(median(timings[name]) / args.iterations)
+            reference = expected.setdefault((phase, seed), run_checksums["original"][0])
+            for case, (checksum, log) in run_checksums.items():
+                require(checksum == reference, f"Fixture behavior for {case} differs from the original. See {log}.*")
     for case, stats in cases.items():
         timing = measured[case]
         stats["startup"] = {name: {"median": median(timing[name]), "samples": timing[name]}
@@ -626,6 +649,34 @@ def overhead_checks(cases, args):
     return violations
 
 
+def compare_versions(candidate, baseline):
+    """Compare matched profiles after their runtime samples have been interleaved."""
+    def visible_literals(target):
+        return (target["integerLiteralRecall"]["matchedLiteralOccurrences"].keys()
+                | target.get("moveWideLiteralRecall", {}).get("matchedLiteralOccurrences", {}).keys())
+
+    linked = {}
+    for target, after in candidate["nativeTargets"].items():
+        before = baseline["nativeTargets"][target]
+        before_literals, after_literals = visible_literals(before), visible_literals(after)
+        linked[target] = {
+            "executableBytesDelta": after["wholeLibraryExecutableTotals"]["bytes"]
+            - before["wholeLibraryExecutableTotals"]["bytes"],
+            "visibleFixtureLiteralsRemoved": sorted(before_literals - after_literals),
+            "visibleFixtureLiteralsAdded": sorted(after_literals - before_literals),
+            "verifiedHelperEdgesBefore": before.get("verifiedHelperEdges", 0),
+            "verifiedHelperEdgesAfter": after.get("verifiedHelperEdges", 0),
+        }
+    return {
+        "startupMedianDeltaMs": {name: candidate["startup"][name]["median"] - baseline["startup"][name]["median"]
+                                 for name in ("processMs", "firstInvocationMs")},
+        "steadyMedianDeltaNsPerUpdate": {
+            name: candidate["steadyState"][name]["medianNsPerUpdate"] - baseline["steadyState"][name]["medianNsPerUpdate"]
+            for name in WORKLOADS},
+        "nativeTargets": linked,
+    }
+
+
 def main():
     args = arguments()
     build = ROOT / "build"
@@ -634,12 +685,18 @@ def main():
     print(f"Writing analysis benchmark artifacts to {work}", flush=True)
     java_tmp = work / "tmp"
     java_tmp.mkdir()
-    distribution = work / "distribution" / "lib"
-    shutil.copytree(args.distribution / "lib", distribution)
-    distribution_digest = hashlib.sha256((distribution / "native-obfuscator.jar").read_bytes()).hexdigest()
     env = {**os.environ, "LLVM_OBJDUMP": str(args.llvm_objdump), "LC_ALL": "C"}
     jvm = [java_tool("java"), f"-Djava.io.tmpdir={java_tmp}", "--enable-native-access=ALL-UNNAMED"]
-    tool = [*jvm, "-cp", distribution / "*", "dev.nativeobfuscator.Main"]
+    distributions = {"": args.distribution}
+    if args.baseline_distribution is not None:
+        distributions["reference-"] = args.baseline_distribution
+    tools = {}
+    digests = {}
+    for prefix, distribution in distributions.items():
+        libs = work / (prefix + "distribution") / "lib"
+        shutil.copytree(distribution / "lib", libs)
+        tools[prefix] = [*jvm, "-cp", libs / "*", "dev.nativeobfuscator.Main"]
+        digests[prefix] = hashlib.sha256((libs / "native-obfuscator.jar").read_bytes()).hexdigest()
     _, properties, _ = run([java_tool("java"), "-XshowSettings:properties", "-version"], work / "java-properties", env)
     host = java_host(properties)
     targets = list(dict.fromkeys([host, *args.target]))
@@ -694,25 +751,33 @@ def main():
     matrix = [("off", None)] + [(profile, seed) for seed in args.analysis_seed for profile in ("balanced", "maximum")]
     for profile, seed in matrix:
         label = profile if seed is None else f"{profile}-{seed}"
-        directory = work / label
-        directory.mkdir()
-        output = directory / "fixture.jar"
         options = ["--analysis-resistance", profile]
         if seed is not None:
             options.extend(["--analysis-seed", seed])
-        print(f"Building {label}", flush=True)
-        stdout, stderr, elapsed = run([*tool, "protect", *common, *options, "--output", output],
-                                      directory / "protect", env, timeout=900)
-        stats = jar_metrics(output, directory, targets, args.llvm_objdump, truth, env)
-        checked_build(stdout, stats, profile, seed, llvm_enabled=llvm_enabled)
-        if llvm_enabled:
-            llvm_application_evidence(stderr, stats["nativeTargets"], {f"{OWNER}#{method}" for method in NATIVE_METHODS})
-        cases[label] = {"analysisProfile": profile, "analysisSeed": seed, "protectMs": elapsed / 1e6, **stats}
+        for prefix, tool in tools.items():
+            case = prefix + label
+            directory = work / case
+            directory.mkdir()
+            output = directory / "fixture.jar"
+            print(f"Building {case}", flush=True)
+            stdout, stderr, elapsed = run([*tool, "protect", *common, *options, "--output", output],
+                                          directory / "protect", env, timeout=900)
+            stats = jar_metrics(output, directory, targets, args.llvm_objdump, truth, env)
+            checked_build(stdout, stats, profile, seed, llvm_enabled=llvm_enabled)
+            if llvm_enabled:
+                application_methods = {f"{OWNER}#{method}" for method in NATIVE_METHODS}
+                llvm_application_evidence(stderr, stats["nativeTargets"], application_methods)
+            cases[case] = {"analysisProfile": profile, "analysisSeed": seed, "protectMs": elapsed / 1e6, **stats}
 
     print("Timing startup and steady state in fresh JVMs", flush=True)
     checksums = timed_cases(cases, args, work, jvm, env)
-    violations = overhead_checks(cases, args)
-    protection_violations = llvm_protection_checks(cases, args.min_llvm_application_methods)
+    candidate_cases = {label: stats for label, stats in cases.items() if not label.startswith("reference-")}
+    if args.baseline_distribution is not None:
+        for label, stats in candidate_cases.items():
+            if label != "original":
+                stats["comparedToReference"] = compare_versions(stats, cases["reference-" + label])
+    violations = overhead_checks(candidate_cases, args)
+    protection_violations = llvm_protection_checks(candidate_cases, args.min_llvm_application_methods)
     report = {
         "result": "protection-failed" if protection_violations else "budget-failed" if violations else "pass",
         "llvmProtectionViolations": protection_violations,
@@ -723,7 +788,8 @@ def main():
         "hostTarget": host,
         "crossBuiltTargets": targets[1:],
         "toolVersions": versions,
-        "distributionJarSha256": distribution_digest,
+        "distributionJarSha256": digests[""],
+        "referenceDistributionJarSha256": digests.get("reference-"),
         "llvmCompilerOptions": [str(item) for item in compiler],
         "llvmEnabled": llvm_enabled,
         "benchmarkScriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -746,7 +812,7 @@ def main():
             "nativeCode": "Linear disassembly of executable sections includes registration, toolchain code, and padding. Block-leader estimates count section entries, visible labels, local branch targets, and decoded successors after branches and returns. Decoded helper transfers match section entries directly, with reachability checked by the protection CLI.",
             "utilityDetection": "Counts executable .nou sections visible to llvm-objdump. These sections make the utility locations identifiable in the current artifact format.",
             "llvmApplicationEvidence": "Per-method counts come from LLVM IR diagnostics. The matched linked comparison fingerprints whole executable sections and cannot attribute a byte change to a specific method.",
-            "literalRecall": "Counts exact 32-bit fixture literals in javap ldc entries or native disassembly immediate operands. On ARM64, moveWideLiteralRecall separately counts values reconstructed from adjacent 32-bit MOVZ or MOVN followed by MOVK to the same register, with no known entry between them. These metrics report presence anywhere in the scanned code.",
+            "literalRecall": "Counts exact 32-bit fixture literals in javap ldc entries or native disassembly immediate operands. On ARM64, moveWideLiteralRecall also counts MOVZ or MOVN followed by MOVK to the same 32-bit register. It allows recognized writes to other registers in between and stops at unknown instructions or known entries. These metrics report presence anywhere in the scanned code.",
         },
         "cases": cases,
     }

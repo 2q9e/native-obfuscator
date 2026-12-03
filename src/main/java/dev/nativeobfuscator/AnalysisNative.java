@@ -59,13 +59,14 @@ final class AnalysisNative {
     private record HelperSource(String declaration, String definition) {}
 
     record Selection(String root, String reason, int instructionIndex, int opcode, String rootSection,
-                     List<Helper> helpers, boolean reversed, boolean partitionLeft) {
+                     List<Helper> helpers, boolean reversed, boolean partitionLeft, List<Long> literalShares) {
         Selection {
             helpers = List.copyOf(helpers);
+            literalShares = List.copyOf(literalShares);
         }
 
         private static Selection skipped(String root, String reason) {
-            return new Selection(root, reason, -1, -1, "", List.of(), false, false);
+            return new Selection(root, reason, -1, -1, "", List.of(), false, false, List.of());
         }
 
         boolean enabled() {
@@ -98,22 +99,25 @@ final class AnalysisNative {
             String type = wide(opcode) ? "uint64_t" : "uint32_t";
             // Hidden linkage keeps the arithmetic generic during frontend optimization.
             return "__attribute__((noinline, visibility(\"hidden\"), section(NATIVE_CODE_SECTION(\"" + part.section() + "\")))) "
-                + type + " " + part.name() + "(" + type + " a, " + type + " b)";
+                + type + " " + part.name() + "(" + type + " a" + (literalShares.isEmpty() ? ", " + type + " b" : "") + ")";
         }
 
         String definition(int i) {
+            Helper part = helpers.get(i);
+            var code = new StringBuilder(header(part)).append(" {\n");
+            if (!literalShares.isEmpty()) {
+                String updated = "a " + operator(opcode) + " " + constant(opcode, literalShares.get(i));
+                if (i + 1 < helpers.size()) updated = helpers.get(i + 1).name() + "(" + updated + ")";
+                return code.append("    return ").append(updated).append(";\n}\n\n").toString();
+            }
             boolean split = helpers.size() > 1;
             boolean longOperation = wide(opcode);
             String type = longOperation ? "uint64_t" : "uint32_t";
             String left = reversed ? "b" : "a";
             String right = reversed ? "a" : "b";
-            Helper part = helpers.get(i);
-            var code = new StringBuilder(header(part)).append(" {\n");
             if (split) {
-                String mask = longOperation ? "UINT64_C(0x" + HexFormat.of().toHexDigits(part.mask()) + ")"
-                    : "UINT32_C(0x" + HexFormat.of().toHexDigits((int) part.mask()) + ")";
                 code.append("    ").append(type).append(" part = ")
-                    .append(partitionLeft ? left : right).append(" & ").append(mask).append(";\n");
+                    .append(partitionLeft ? left : right).append(" & ").append(constant(opcode, part.mask())).append(";\n");
             }
             String leftPart = split && partitionLeft ? "part" : left;
             String rightPart = split && !partitionLeft ? "part" : right;
@@ -131,6 +135,7 @@ final class AnalysisNative {
 
         String lower(int index, int operation, String left, String right) {
             if (!enabled() || index != instructionIndex || operation != opcode) return null;
+            if (!literalShares.isEmpty()) return helper() + "(" + left + ")";
             return helper() + "(" + (reversed ? right + ", " + left : left + ", " + right) + ")";
         }
     }
@@ -151,7 +156,7 @@ final class AnalysisNative {
             return expression;
         var site = AnalysisReturnSite.find(method, MAX_INSTRUCTIONS);
         return site == null ? expression
-            : outline(method, root, signature, site.operation(), site.leftRuntime(), site.rightRuntime());
+            : outline(method, root, signature, site.operation(), site.leftRuntime(), site.rightRuntime(), null);
     }
 
     private Selection prepareExpression(MethodNode method, String root, String signature) {
@@ -182,6 +187,7 @@ final class AnalysisNative {
         int visited = 1;
         boolean leftReadsArgument = false;
         boolean rightReadsArgument = false;
+        Long rightLiteral = null;
         // This subset leaves a single expression on the stack, with no unused inputs or side effects.
         for (AbstractInsnNode insn = method.instructions.getFirst(); insn != terminal; insn = insn.getNext()) {
             int opcode = insn.getOpcode();
@@ -217,7 +223,8 @@ final class AnalysisNative {
             if (insn == operation) {
                 leftReadsArgument = readsArgument[depth - 2];
                 rightReadsArgument = readsArgument[depth - 1];
-                if ((leftReadsArgument || rightReadsArgument) && trivial(opcode, literals[depth - 2], literals[depth - 1]))
+                rightLiteral = literals[depth - 1];
+                if ((leftReadsArgument || rightReadsArgument) && trivial(opcode, literals[depth - 2], rightLiteral))
                     return Selection.skipped(root, "terminal operation has an identity or annihilating literal operand");
             }
             for (int i = depth - inputs; i < depth; i++) reads |= readsArgument[i];
@@ -230,11 +237,11 @@ final class AnalysisNative {
         if (selected.size() >= methodLimit) return Selection.skipped(root, "native helper method limit reached");
         if (helpersPerRoot == 0) return Selection.skipped(root, "native helpers per root limit reached");
 
-        return outline(method, root, signature, operation, leftReadsArgument, rightReadsArgument);
+        return outline(method, root, signature, operation, leftReadsArgument, rightReadsArgument, rightLiteral);
     }
 
     private Selection outline(MethodNode method, String root, String signature, AbstractInsnNode operation,
-                              boolean leftRuntime, boolean rightRuntime) {
+                              boolean leftRuntime, boolean rightRuntime, Long rightLiteral) {
         int methodHash = signature.hashCode();
         int offset = selected.size() * (helpersPerRoot + 1);
         var random = new SplittableRandom(seed ^ 0x5694a91d56c7ef02L ^ methodHash);
@@ -242,13 +249,44 @@ final class AnalysisNative {
         boolean partitionLeft = leftRuntime && (!rightRuntime || random.nextBoolean());
         int opcode = operation.getOpcode();
         List<Long> masks = partition(wide(opcode) ? 64 : 32, helpersPerRoot, random);
+        List<Long> shares = traceReturns && helpersPerRoot > 1 && leftRuntime && rightLiteral != null
+            && (rightLiteral < Short.MIN_VALUE || rightLiteral > Short.MAX_VALUE)
+            ? splitLiteral(opcode, rightLiteral, helpersPerRoot, random) : List.of();
         var helpers = new ArrayList<Helper>(helpersPerRoot);
         for (int i = 0; i < helpersPerRoot; i++) {
             String helperSuffix = sectionIds[offset + i + 1];
             helpers.add(new Helper(".nah" + helperSuffix, "native_analysis_" + helperSuffix, masks.get(i)));
         }
         return new Selection(root, "", method.instructions.indexOf(operation), opcode, ".nar" + sectionIds[offset],
-            helpers, reversed, partitionLeft);
+            helpers, reversed, partitionLeft, shares);
+    }
+
+    private static List<Long> splitLiteral(int opcode, long literal, int count, SplittableRandom random) {
+        boolean xor = opcode == IXOR || opcode == LXOR;
+        if (!xor && opcode != IADD && opcode != LADD && opcode != ISUB && opcode != LSUB) return List.of();
+        long widthMask = wide(opcode) ? -1L : 0xffff_ffffL;
+        long original = literal & widthMask;
+        long negated = -literal & widthMask;
+        var shares = new ArrayList<Long>(count);
+        // Each helper does one part of the operation before transferring to the next.
+        // Across the chain, the shares sum (or XOR) to the original word.
+        for (int attempt = 0; attempt < 8; attempt++) {
+            shares.clear();
+            long remaining = original;
+            for (int i = 1; i < count; i++) {
+                long share = random.nextLong() & widthMask;
+                shares.add(share);
+                remaining = (xor ? remaining ^ share : remaining - share) & widthMask;
+            }
+            shares.add(remaining);
+            if (shares.stream().noneMatch(share -> share == 0 || share == original || share == negated)) return shares;
+        }
+        return List.of();
+    }
+
+    private static String constant(int opcode, long value) {
+        return wide(opcode) ? "UINT64_C(0x" + HexFormat.of().toHexDigits(value) + ")"
+            : "UINT32_C(0x" + HexFormat.of().toHexDigits((int) value) + ")";
     }
 
     private static String[] sectionIds(long seed, int count) {

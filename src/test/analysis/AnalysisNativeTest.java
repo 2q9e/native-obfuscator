@@ -24,6 +24,7 @@ public final class AnalysisNativeTest {
         checkSelection(narrow, wide);
         checkReturnSites();
         checkGraphPlans(narrow);
+        checkLiteralShares();
         if (args.length != 0) {
             require(args.length == 3, "usage: AnalysisNativeTest [zig llvm-objdump scratch-directory]");
             checkLinked(Path.of(args[2]), args[0], args[1], narrow, wide);
@@ -180,6 +181,35 @@ public final class AnalysisNativeTest {
         return method;
     }
 
+    private static void checkLiteralShares() throws Exception {
+        int[] operators = { IADD, ISUB, IXOR, LADD, LSUB, LXOR };
+        for (int depth = 1; depth <= AnalysisNative.MAX_HELPERS_PER_ROOT; depth++) {
+            for (int opcode : operators) {
+                boolean wide = opcode == LADD || opcode == LSUB || opcode == LXOR;
+                long literal = wide ? 0xb019_6ef2_1327_1953L : 0x9327_1953;
+                var method = withLargeLiteral("literal", opcode, wide, literal);
+                var config = AnalysisConfig.resolve("maximum", "42", null, null, "1", Integer.toString(depth), null, null);
+                var site = new AnalysisNative(config).prepare(method, "method_literal", method.name + method.desc);
+                require(site.enabled() && site.helperCount() == depth, "literal lost its helper graph");
+                if (depth == 1) {
+                    require(site.literalShares().isEmpty(), "a single helper should keep the existing argument path");
+                    continue;
+                }
+                long expected = wide ? literal : Integer.toUnsignedLong((int) literal);
+                long composed = 0;
+                for (long share : site.literalShares()) {
+                    require(share != expected && share != 0, "a helper received the whole literal or an identity share");
+                    composed = opcode == IXOR || opcode == LXOR ? composed ^ share : composed + share;
+                }
+                if (!wide) composed &= 0xffffffffL;
+                require(composed == expected && site.literalShares().size() == depth, "shares did not compose to the literal");
+                require(site.lower(site.instructionIndex(), opcode, "left", "right").equals(site.helper() + "(left)"),
+                    "the caller still materializes the literal as a helper argument");
+                require(compile(method, site).contains(site.rootSection()), "literal path did not compile");
+            }
+        }
+    }
+
     private static MethodNode multiplication() {
         var method = method("multiply", "(JJ)J");
         method.visitVarInsn(LLOAD, 0);
@@ -242,7 +272,8 @@ public final class AnalysisNativeTest {
         var methods = new ArrayList<>(List.of(narrow, wide));
         methods.addAll(List.of(
             branchingAddition(), operation("or", LOR, true), operation("and", LAND, true),
-            operation("xor", IXOR, false), withConstant("constant", IADD, false), withConstant("negate", ISUB, true)));
+            operation("xor", IXOR, false), withLargeLiteral("constant", IADD, false, 0x13271953),
+            withConstant("negate", ISUB, true)));
         var sites = new ArrayList<AnalysisNative.Selection>();
         var support = new StringBuilder(MethodCompiler.runtimeSupport());
         var roots = new StringBuilder();
@@ -334,7 +365,7 @@ public final class AnalysisNativeTest {
                 if ((uint32_t)method_test_subtract(0, 0, 5, 12) != UINT32_C(0xfffffff9)) return 2;
                 if ((uint64_t)method_test_multiply(0, 0, INT64_MIN, 3) != UINT64_C(0x8000000000000000)) return 3;
                 if ((uint64_t)method_test_multiply(0, 0, -7, 17) != 119) return 4;
-                if (method_test_constant(0, 0, INT32_MAX) != INT32_MIN) return 5;
+                if ((uint32_t)method_test_constant(0, 0, INT32_MAX) != UINT32_C(0x93271952)) return 5;
                 if (method_test_negate(0, 0, -7) != 7) return 6;
                 if (method_test_add(0, 0, 0, 7) != 7) return 7;
                 if (method_test_add(0, 0, 1, INT32_MIN) != 0) return 8;
@@ -385,6 +416,17 @@ public final class AnalysisNativeTest {
         method.visitInsn(opcode);
         method.visitInsn(IRETURN);
         method.visitMaxs(2, 1);
+        return method;
+    }
+
+    private static MethodNode withLargeLiteral(String name, int opcode, boolean wide, long literal) {
+        var method = method(name, wide ? "(J)J" : "(I)I");
+        method.visitVarInsn(wide ? LLOAD : ILOAD, 0);
+        if (wide) method.visitLdcInsn(literal);
+        else method.visitLdcInsn((int) literal);
+        method.visitInsn(opcode);
+        method.visitInsn(wide ? LRETURN : IRETURN);
+        method.visitMaxs(wide ? 4 : 2, wide ? 2 : 1);
         return method;
     }
 

@@ -70,6 +70,26 @@ def check_analysis_reporting():
     assert analysis.java_host("    os.arch = aarch64\n    os.name = Mac OS X\n") == "aarch64-macos"
     assert analysis.java_host("    os.arch = amd64\n    os.name = Darwin\n") == "x86_64-macos"
 
+    def recall(intervening, extra_label=""):
+        disassembly = (
+            "fixture.so: file format elf64-littleaarch64\n"
+            "  0 .text 00000010 0000000000001000 TEXT\n"
+            "Disassembly of section .text:\n"
+            "1000 <.text>:\n"
+            "  1000: 52832a60 mov w0, #0x1953\n"
+            f"  1004: {intervening}\n"
+            f"{extra_label}"
+            "  1008: 72a264e0 movk w0, #0x1327, lsl #16\n"
+            "  100c: d65f03c0 ret\n"
+        )
+        metrics = analysis.linked_metrics(disassembly, "aarch64-linux", {0x13271953})
+        return metrics["moveWideLiteralRecall"]["distinctFixtureLiteralsSeen"]
+
+    assert recall("2a0203e1 mov w1, w2") == 1
+    assert recall("aa0203e0 mov x0, x2") == 0
+    assert recall("11000400 add w0, w0, #1") == 0
+    assert recall("2a0203e1 mov w1, w2", "1008 <other-entry>:\n") == 0
+
     decisions = [{"method": f"{analysis.OWNER}#{method}", "result": "selected"}
                  for method in analysis.NATIVE_METHODS]
     decisions.append({"method": f"{analysis.OWNER}#{analysis.EXCLUDED}", "result": "excluded"})
