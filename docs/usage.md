@@ -182,6 +182,35 @@ layout changes, integer and string masking, private method and static field rena
 branch inversion. Each pass still checks class eligibility. This profile accepts keep rules,
 a class map, and a release watermark. Repeat the seed and other options during verification.
 
+## Optional metadata decoys
+
+Set `--metadata-decoy-seed 42` (JSON `metadataDecoySeed`) to give eligible classes
+synthetic source filenames and add small custom class attributes with nonsense
+records. The same seed also generates 128 inert entries with unusual names and
+contents under `META-INF/`. Use `--metadata-decoy-count 384` (JSON
+`metadataDecoyCount`) to choose 0 to 1,000 entries. Zero enables just the class
+metadata. Identical inputs and settings reproduce the same decoys.
+
+For unusual class names as well, generate a class map for eligible Java classes.
+
+```sh
+"$tool" generate-class-map --input mod.jar --include 'my/mod/internal/Kernel' \
+  --seed 42 --style absurd > aliases.map
+"$tool" protect-jvm --input mod.jar --output decorated.jar --class-map aliases.map \
+  --metadata-decoy-seed 42 --metadata-decoy-count 384
+```
+
+With `protect` or `harden`, select native methods by their names after the class
+map. Repeat the map, seed, and count on `verify-jvm`, `verify`, or `apply`.
+Verification reconstructs the expected classes and resource bytes and rejects
+missing, changed, or unexpected entries.
+
+The mode runs after the usual debug cleanup and uses the JVM keep rules.
+Loader entry points and Mixin classes keep the metadata they need. Existing
+resources retain their paths and contents. Synthetic source filenames can appear
+in stack traces. Use `audit-release` to check for specific original strings,
+including paths embedded in recognized resources or JVM string constants.
+
 ## Minecraft mods
 
 Give Native Obfuscator the packaged mod in its production mappings. For Fabric

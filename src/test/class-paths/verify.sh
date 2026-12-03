@@ -196,3 +196,4 @@ if "$tool" analyze --input "$work/input.jar" --class-map "$work/class.map" --inc
 fi
 grep -q 'externally registered class: sensitive/engine/HiddenLogic' "$work/rejected.log"
 printf 'Class path remapping and nested metadata passed (%s)\n' "$(cat "$work/actual")"
+python3 -B "$here/../metadata-decoys/verify.py" "$tool"
