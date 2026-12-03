@@ -12,6 +12,49 @@ printf 'Gradle compiler cache fixture' > "$work/classes/previous-compilation-dat
 "$jdk/jar" --create --file "$work/input.jar" --main-class fixture.Launcher -C "$work/classes" .
 "$jdk/java" -Xverify:all -jar "$work/input.jar" > "$work/expected"
 
+mkdir "$work/alias-classes"
+cat > "$work/AliasCandidate.java" <<'JAVA'
+package fixture.internal;
+
+public class AliasCandidate {
+    public static void main(String[] args) {
+        System.out.println(42);
+    }
+}
+JAVA
+"$jdk/javac" --release 21 -d "$work/alias-classes" "$work/AliasCandidate.java"
+"$jdk/jar" --create --file "$work/alias-input.jar" -C "$work/alias-classes" .
+alias_args=(--input "$work/alias-input.jar" --include 'fixture/internal/AliasCandidate')
+"$tool" generate-class-map "${alias_args[@]}" --seed 42 > "$work/default.map"
+printf 'fixture/internal/AliasCandidate=fixture/internal/V4N7D4R8H4P8X9\n' > "$work/expected-default.map"
+cmp "$work/expected-default.map" "$work/default.map"
+"$tool" generate-class-map "${alias_args[@]}" --seed 42 --style absurd > "$work/absurd.map"
+"$tool" generate-class-map "${alias_args[@]}" --seed 42 --style absurd > "$work/repeated.map"
+"$tool" generate-class-map "${alias_args[@]}" --seed 43 --style absurd > "$work/another-seed.map"
+cmp "$work/absurd.map" "$work/repeated.map"
+if cmp -s "$work/absurd.map" "$work/another-seed.map"; then
+    echo 'Different alias seeds produced the same map' >&2
+    exit 1
+fi
+grep -Eq '^fixture/internal/AliasCandidate=fixture/internal/[A-Z][a-z]+[A-Z][a-z]+[0-9a-f]{8}$' "$work/absurd.map"
+"$tool" strip-metadata --input "$work/alias-input.jar" --output "$work/aliased.jar" --class-map "$work/absurd.map"
+alias_path=$(cut -d= -f2 "$work/absurd.map")
+"$jdk/java" -Xverify:all -cp "$work/aliased.jar" "${alias_path//\//.}" > "$work/alias-output"
+printf '42\n' | cmp - "$work/alias-output"
+collision_path=$(printf '%s.class' "$alias_path" | tr '[:lower:]' '[:upper:]')
+mkdir -p "$work/alias-collision/$collision_path"
+"$jdk/jar" --update --file "$work/alias-input.jar" -C "$work/alias-collision" .
+"$tool" generate-class-map "${alias_args[@]}" --seed 42 --style absurd > "$work/collision.map"
+if cmp -s "$work/absurd.map" "$work/collision.map"; then
+    echo 'Class alias collided with an existing directory' >&2
+    exit 1
+fi
+if "$tool" generate-class-map "${alias_args[@]}" --seed 42 --style unknown > "$work/rejected.log" 2>&1; then
+    echo 'Unknown class alias style unexpectedly succeeded' >&2
+    exit 1
+fi
+grep -q -- '--style must be absurd' "$work/rejected.log"
+
 for package in q7 sensitive/engine; do
     cat > "$work/class.map" <<MAP
 sensitive/engine/HiddenLogic=$package/A8

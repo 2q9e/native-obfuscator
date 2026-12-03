@@ -45,7 +45,7 @@ public final class Main {
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
                   native-obfuscator read-watermark --input RELEASE.jar
-                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64
+                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64 [--style absurd]
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
@@ -206,7 +206,7 @@ public final class Main {
             String value = arguments[index + 1];
             switch (option) {
                 case "--include" -> includes.add(glob(value));
-                case "--input", "--seed" -> {
+                case "--input", "--seed", "--style" -> {
                     if (options.putIfAbsent(option, value) != null)
                         throw new IllegalArgumentException("Repeated option " + option);
                 }
@@ -215,7 +215,10 @@ public final class Main {
         }
         Long seed = unsignedOption(options, "--seed");
         if (seed == null) throw new IllegalArgumentException("Required option --seed");
-        var aliases = ClassAliasPlan.plan(Archive.read(path(options, "--input")), includes, seed);
+        String style = options.get("--style");
+        if (style != null && !style.equals("absurd"))
+            throw new IllegalArgumentException("--style must be absurd");
+        var aliases = ClassAliasPlan.plan(Archive.read(path(options, "--input")), includes, seed, style != null);
         var mapping = new StringBuilder();
         aliases.forEach((owner, alias) -> mapping.append(owner).append('=').append(alias).append('\n'));
         System.out.write(mapping.toString().getBytes(StandardCharsets.UTF_8));
