@@ -23,6 +23,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import static org.objectweb.asm.Opcodes.*;
 
 /** Local differential/build matrix. Outputs and maintainer inventory stay under build/. */
@@ -32,7 +33,10 @@ public final class PaddingPipelineTest {
     private static int assertions;
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 3) throw new IllegalArgumentException("Usage: PaddingPipelineTest original.jar output-dir zig [clang opt plugin passes]");
+        boolean hostOnly = args.length > 0 && args[0].equals("--host-only");
+        if (hostOnly) args = Arrays.copyOfRange(args, 1, args.length);
+        if (args.length < 3)
+            throw new IllegalArgumentException("Usage: PaddingPipelineTest [--host-only] original.jar output-dir zig [clang opt plugin passes]");
         Path input = Path.of(args[0]).toAbsolutePath();
         Path work = Files.createDirectories(Path.of(args[1]).toAbsolutePath());
         String zig = args[2];
@@ -45,7 +49,7 @@ public final class PaddingPipelineTest {
         generatorTests(original);
         String baseline = applicationOutput(input);
         for (int count : new int[] {0, 1, 12, 1000}) {
-            var targets = count == 1000 ? List.of(NativeTarget.values()) : List.of(NativeTarget.host());
+            var targets = count == 1000 && !hostOnly ? List.of(NativeTarget.values()) : List.of(NativeTarget.host());
             Path output = work.resolve("padding-" + count + ".jar");
             var config = new Protector.Config(input, output, List.of(Pattern.compile("Arithmetic#calcOverload.*")),
                 List.of(), targets, zig, true, false, false, clang, opt, plugin,
@@ -200,6 +204,7 @@ public final class PaddingPipelineTest {
             Map<String, String> nativeMethods, Path jar) throws Exception {
         var families = new TreeSet<String>();
         int calls = 0;
+        int companionCalls = 0;
         try (var nativeLoader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
             ClassLoader javaLoader = new ClassLoader(ClassLoader.getPlatformClassLoader()) {
                 @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
@@ -228,8 +233,32 @@ public final class PaddingPipelineTest {
                 }
                 families.add(entry.getValue());
             }
+            for (byte[] bytes : originals.values()) {
+                ClassNode source = node(bytes);
+                for (var method : source.methods) {
+                    boolean hasCompanion = false;
+                    for (var instruction : method.instructions) {
+                        if (instruction instanceof MethodInsnNode call && !call.owner.equals(source.name)
+                                && originals.containsKey(call.owner + ".class")) {
+                            hasCompanion = true;
+                            break;
+                        }
+                    }
+                    if (!hasCompanion) continue;
+                    String owner = source.name.replace('/', '.');
+                    Method expected = findMethod(javaLoader.loadClass(owner), method.name, method.desc);
+                    Method actual = findMethod(nativeLoader.loadClass(owner), method.name, method.desc);
+                    for (int sample = 1; sample <= 4; sample++) {
+                        Object e = outcome(expected, arguments(expected.getParameterTypes(), sample));
+                        Object a = outcome(actual, arguments(actual.getParameterTypes(), sample));
+                        require(java.util.Objects.deepEquals(e, a), "Companion differential " + owner + "#" + method.name);
+                        companionCalls++;
+                    }
+                }
+            }
         }
-        return Map.of("calls", calls, "families", families, "methods", nativeMethods.size(), "samplesPerMethod", 24);
+        return Map.of("calls", calls, "companionCalls", companionCalls, "families", families,
+            "methods", nativeMethods.size(), "samplesPerMethod", 24);
     }
 
     private static Method findMethod(Class<?> owner, String name, String descriptor) {

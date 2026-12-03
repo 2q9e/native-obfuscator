@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import java.lang.reflect.Array;
 import java.nio.file.*;
 import java.util.*;
 import org.objectweb.asm.*;
@@ -29,12 +30,26 @@ public final class GeneratorChecks {
             var families = new HashSet<String>();
             var sizes = new ArrayList<Integer>();
             var signatures = new HashSet<String>();
+            var defined = new HashSet<String>();
+            int collaboratingClasses = 0;
             var loader = new Loader();
             for (var entry : generation.classes().entrySet()) {
                 if (!Arrays.equals(entry.getValue(), repeated.classes().get(entry.getKey()))) throw new AssertionError("bytes nondeterministic");
                 var node = new ClassNode(); new ClassReader(entry.getValue()).accept(node, 0);
                 if (node.version != V1_8 || !entry.getKey().equals(node.name + ".class")) throw new AssertionError("version/name");
+                boolean linked = false;
+                for (var method : node.methods) {
+                    for (var instruction : method.instructions) {
+                        if (instruction instanceof MethodInsnNode call && !node.name.equals(call.owner)
+                                && generation.classes().containsKey(call.owner + ".class")) {
+                            if (!defined.contains(call.owner)) throw new AssertionError("utility uses an unavailable companion");
+                            linked = true;
+                        }
+                    }
+                }
+                if (linked) collaboratingClasses++;
                 Class<?> type = loader.define(entry.getValue());
+                defined.add(node.name);
                 boolean hasNative = false;
                 for (var method : type.getDeclaredMethods()) {
                     signatures.add(org.objectweb.asm.Type.getMethodDescriptor(method));
@@ -43,14 +58,14 @@ public final class GeneratorChecks {
                     var parameters = method.getParameterTypes(); Object[] values = new Object[parameters.length];
                     for (int i = 0; i < values.length; i++) {
                         Class<?> parameter = parameters[i];
-                        if (parameter == int.class) values[i] = i == 2 ? 100 : 4;
-                        else if (parameter == long.class) values[i] = 17L;
+                        if (parameter == long.class) values[i] = 17L;
                         else if (parameter == double.class) values[i] = 3.5;
-                        else if (parameter == int[].class) values[i] = new int[]{1,2,3,4,5,6};
-                        else if (parameter == byte[].class) values[i] = new byte[]{1,2,3,4,5,6};
-                        else if (parameter == long[].class) values[i] = new long[]{1,2,3,4,5,6};
-                        else if (parameter == double[].class) values[i] = new double[]{1,2,3,4,5,6};
-                        else throw new AssertionError(parameter);
+                        else if (parameter.isArray() && parameter.getComponentType().isPrimitive()) {
+                            Class<?> component = parameter.getComponentType();
+                            Object array = Array.newInstance(component, 6);
+                            for (int j = 0; j < 6; j++) Array.set(array, j, number(component, j + 1));
+                            values[i] = array;
+                        } else values[i] = number(parameter, i == 2 ? 100 : 4);
                     }
                     if (java.lang.reflect.Modifier.isStatic(method.getModifiers())) method.invoke(null, values);
                     else { var constructor = type.getConstructor(long.class); Object instance = constructor.newInstance(20L); if (!method.invoke(instance,values).equals(37L)) throw new AssertionError("state"); }
@@ -59,6 +74,7 @@ public final class GeneratorChecks {
                 sizes.add(entry.getValue().length);
             }
             if (count >= 12 && families.size() != 3) throw new AssertionError("families " + families);
+            if (count >= 12 && collaboratingClasses == 0) throw new AssertionError("no companion calls");
             if (count >= 1000 && signatures.size() < 7) throw new AssertionError("signature diversity");
             Collections.sort(sizes);
             System.out.println("count=" + count + " families=" + families + " descriptors=" + signatures.size() + " sourceSizes=" + (sizes.isEmpty() ? "[]" : sizes.getFirst()+"/"+sizes.get(sizes.size()/2)+"/"+sizes.getLast()) + " ms=" + ((System.nanoTime()-started)/1_000_000));
@@ -68,6 +84,11 @@ public final class GeneratorChecks {
         first.classes().forEach((name, bytes) -> versioned.put("META-INF/versions/17/" + name, bytes));
         if (FilePadding.generate(versioned,1,145).classes().keySet().equals(first.classes().keySet()))
             throw new AssertionError("collision with a versioned owner");
+        var directories = new LinkedHashMap<>(inputs);
+        String firstName = first.classes().keySet().iterator().next();
+        directories.put(firstName.toUpperCase(Locale.ROOT) + "/resource.txt", new byte[0]);
+        if (FilePadding.generate(directories,1,145).classes().keySet().equals(first.classes().keySet()))
+            throw new AssertionError("case-insensitive collision with a directory");
         inputs.putAll(first.classes());
         var collision = FilePadding.generate(inputs,1000,145);
         if (collision.classes().keySet().stream().anyMatch(inputs::containsKey)) throw new AssertionError("collision");
@@ -76,5 +97,17 @@ public final class GeneratorChecks {
             try { FilePadding.generate(inputs,invalid,0); throw new AssertionError("invalid count accepted"); } catch (IllegalArgumentException expected) {}
         }
         System.out.println("Generator checks passed");
+    }
+
+    private static Object number(Class<?> type, int value) {
+        if (type == int.class) return value;
+        if (type == long.class) return (long) value;
+        if (type == float.class) return (float) value;
+        if (type == double.class) return (double) value;
+        if (type == boolean.class) return (value & 1) != 0;
+        if (type == byte.class) return (byte) value;
+        if (type == short.class) return (short) value;
+        if (type == char.class) return (char) value;
+        throw new AssertionError(type);
     }
 }
