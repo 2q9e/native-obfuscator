@@ -12,7 +12,23 @@ The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64
 
 ## Benchmarks
 
-These measurements are from the same Linux ARM64 host. **Bold marks a clear measured advantage for Native Obfuscator over the competitor.** Conversion coverage and binary sizes are exact for the tested artifacts. Timings and memory are medians for the fixture and run settings.
+### JNI call frequency on Linux x64
+
+The December 4 run used an AMD EPYC 9V74, Temurin 25, GCC 14.2, and Clang 22.1.8. All seven requested methods converted in each protected build. Both runs matched the original checksums and reproduced their JARs byte for byte. The LLVM control uses the same Clang frontend, code generation, and link settings as the three presets and runs only the verifier. Padding and the analysis-resistance profile were off.
+
+These are steady-state medians in ns/update from seven JVM forks. Each fork ran nine warmups and nine timed trials with 2,097,152 updates per trial.
+
+| Workload | Original Java | GCC JNI | LLVM control | Balanced | Aggressive | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct call per update | 1.45 | 4.58 | 4.62 | 4.76 | 7.06 | 6.89 |
+| 4 updates per batch call | 1.45 | 1.50 | 1.48 | 1.72 | 1.88 | 7.00 |
+| 8 updates per batch call | 1.44 | 1.47 | 1.45 | 1.72 | 1.94 | 5.30 |
+| 32 updates per batch call | 1.42 | 1.53 | 1.47 | 1.64 | 1.90 | 3.88 |
+| 128 updates per batch call | 1.44 | 1.46 | 1.43 | 1.66 | 1.95 | 3.74 |
+
+At 32 updates per call, Maximum took 2.64× as long as the LLVM control in the first run and 3.02× in the five-fork repeat. Maximum increased the linked library's executable code from 3,973 to 5,621 bytes. The results describe the arithmetic fixture and host. [Both runs, raw samples, and hashes](benchmarks/results/jni-batch-sweep-linux-x64-2026-12-04.json) · [Reproduction steps](benchmarks/README.md#java-batch-sweep)
+
+The comparative measurements below are from the November 27 Linux ARM64 run. **Bold marks a clear measured advantage for Native Obfuscator over the competitor.** Conversion coverage and binary sizes are exact for the tested artifacts. Timings and memory are medians for the fixture and run settings.
 
 ### Java-to-native comparison with Radioegor146
 
