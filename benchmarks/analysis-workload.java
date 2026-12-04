@@ -1,3 +1,4 @@
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.IntSupplier;
 
@@ -65,9 +66,9 @@ final class AnalysisWorkload {
         return value;
     }
 
-    private static int batchedTrial(int seed, int iterations) {
+    private static int batchedTrial(int seed, int iterations, int batchSize) {
         int value = seed;
-        for (int i = 0; i < iterations; i += BATCH) value = Kernel.batch(value, i, BATCH);
+        for (int i = 0; i < iterations; i += batchSize) value = Kernel.batch(value, i, batchSize);
         return value;
     }
 
@@ -154,10 +155,19 @@ final class AnalysisWorkload {
         int iterations = Integer.parseInt(args[2]);
         int warmups = Integer.parseInt(args[3]);
         int trials = Integer.parseInt(args[4]);
-        if (iterations < BATCH || iterations % BATCH != 0 || warmups < 1 || trials < 1)
+        int[] batchSizes = args.length == 5
+            ? new int[] {BATCH}
+            : Arrays.stream(args, 5, args.length).mapToInt(Integer::parseInt).toArray();
+        if (iterations < 1 || warmups < 1 || trials < 1)
             throw new IllegalArgumentException("invalid measurement arguments");
+        for (int batchSize : batchSizes) {
+            if (batchSize < 1 || iterations % batchSize != 0)
+                throw new IllegalArgumentException("iterations must be divisible by batch size " + batchSize);
+        }
         measure("step", warmups, trials, () -> stepTrial(seed, iterations));
         measure("per_call", warmups, trials, () -> perCallTrial(seed, iterations));
-        measure("batched_32", warmups, trials, () -> batchedTrial(seed, iterations));
+        for (int batchSize : batchSizes) {
+            measure("batched_" + batchSize, warmups, trials, () -> batchedTrial(seed, iterations, batchSize));
+        }
     }
 }

@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from compare import budget_errors, compare, java_tool, kernel_encodings, summarize_timings
-from workload_output import COMMON_PROBES, JAVA_PROBES, read_samples
+from workload_output import BATCH_SWEEP_SIZES, BATCH_SWEEP_WORKLOADS, COMMON_PROBES, JAVA_PROBES, WORKLOADS, read_samples
 
 
 HERE = Path(__file__).resolve().parent
@@ -172,6 +172,19 @@ def check_workload_budgets():
     assert len(errors) == 3 and all("required measurement unavailable" in error for error in errors), errors
 
 
+def check_batch_checksums():
+    lines = [
+        f"{name} 1 {'00000001' if name == 'batched_4' else '00000000'}"
+        for name in BATCH_SWEEP_WORKLOADS
+    ]
+    try:
+        read_samples("\n".join(lines), "", "steady", 1, "fixture", lane="java", workloads=BATCH_SWEEP_WORKLOADS)
+    except ValueError as error:
+        assert "Batched recurrence differs for batched_4" in str(error), error
+    else:
+        raise AssertionError("Accepted a batch with a different checksum")
+
+
 def check_conditional_probe(root):
     source = (HERE / "analysis-workload.java").read_text(encoding="utf-8")
     original = "return value < 0 ? value ^ 0x97c364b1 : value + 0x29abf15d;"
@@ -218,6 +231,7 @@ def run(args, root, name, entries, *options):
 def main():
     check_timing_dispersion()
     check_workload_budgets()
+    check_batch_checksums()
     check_analysis_reporting()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--distribution", type=Path, default=HERE.parent / "build/install/native-obfuscator")
@@ -241,16 +255,19 @@ def main():
         root = Path(tmp)
         check_conditional_probe(root)
         result, report = run(args, root, "control", [clone, c_clone],
+                             "--batch-sweep",
                              "--native-limit", "minNativeCoveragePercent=100")
         assert result.returncode == 0 and report["status"] == "passed", report
         assert report["commonLaneChecksums"], report
+        assert report["settings"]["javaBatchSizes"] == list(BATCH_SWEEP_SIZES), report
         cases = report["cases"]
         assert set(report["commonLaneChecksums"]["probe-637-1"]) == set(COMMON_PROBES), report
         assert set(cases["java-original"]["checksums"]["probe-637-1"]) == set(JAVA_PROBES), report
         assert all(case["semanticMatch"] for case in cases.values()), report
         for case in cases.values():
             assert case["startup"]["madProcessMs"] == 0, case
-            assert case["steady"]["madNsPerUpdate"] == {"step": 0, "per_call": 0, "batched_32": 0}, case
+            workloads = BATCH_SWEEP_WORKLOADS if case["lane"] == "java" else WORKLOADS
+            assert case["steady"]["madNsPerUpdate"] == dict.fromkeys(workloads, 0), case
         control = cases["jar-control"]["buildMetrics"]
         assert control["reproducibleBytes"] and control["artifactAttempt"] == 2, report
         assert all(attempt["semanticMatch"] for attempt in control["attempts"]), report
@@ -258,10 +275,10 @@ def main():
         retained = cases["jar-control"]["artifact"]["coverage"]
         native = cases["native-obfuscator"]["artifact"]["coverage"]
         assert retained["percent"] == 0 and native["percent"] == 100, report
-        assert {name: value["status"] for name, value in retained["workloads"].items()} == {
-            "step": "retained", "per_call": "retained", "batched_32": "retained",
-        }, retained
+        assert {name: value["status"] for name, value in retained["workloads"].items()} == dict.fromkeys(
+            BATCH_SWEEP_WORKLOADS, "retained"), retained
         assert all(value["status"] == "native" for value in native["workloads"].values()), native
+        assert native["workloads"]["batched_128"]["method"] == "batch(III)I", native
         assert cases["native-obfuscator"]["buildMetrics"]["minimumTimedNativeCoveragePercent"] == 100, report
         assert set(cases["c-control"]["comparison"]["workloadKernelEncodingStatus"].values()) == {"unavailable"}, report
 

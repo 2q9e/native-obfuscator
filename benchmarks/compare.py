@@ -17,14 +17,16 @@ import subprocess
 from time import perf_counter_ns
 import zipfile
 
-from workload_output import WORKLOADS, read_samples, require
+from workload_output import BATCH_SWEEP_SIZES, BATCH_SWEEP_WORKLOADS, WORKLOADS, read_samples, require
 
 
 HERE = Path(__file__).resolve().parent
 OWNER = "AnalysisWorkload$Kernel"
-WORKLOAD_METHODS = {"step": "step(I)I", "per_call": "mix(II)I", "batched_32": "batch(III)I"}
+WORKLOAD_METHODS = {"step": "step(I)I", "per_call": "mix(II)I",
+                    **{f"batched_{size}": "batch(III)I" for size in BATCH_SWEEP_SIZES}}
+TIMED_METHODS = tuple(WORKLOAD_METHODS[name] for name in WORKLOADS)
 METHODS = (
-    *WORKLOAD_METHODS.values(), "conditional(I)I", "accumulate(I)I", "arrayUpdate([III)I", "retainedWithMonitor([II)I",
+    *TIMED_METHODS, "conditional(I)I", "accumulate(I)I", "arrayUpdate([III)I", "retainedWithMonitor([II)I",
 )
 WORKLOAD_SYMBOLS = {"step": "workload_step", "per_call": "workload_mix", "batched_32": "workload_batch"}
 KERNEL_SYMBOLS = tuple(WORKLOAD_SYMBOLS.values())
@@ -144,19 +146,20 @@ def checked(result):
     return execution, out, err
 
 
-def workload_methods(inspected):
+def workload_methods(inspected, workloads):
     status = {None: "unavailable", False: "retained", True: "native"}
-    return {
-        workload: {"method": method, "status": status[inspected.get(method)]}
-        for workload, method in WORKLOAD_METHODS.items()
-    }
+    report = {}
+    for workload in workloads:
+        method = WORKLOAD_METHODS[workload]
+        report[workload] = {"method": method, "status": status[inspected.get(method)]}
+    return report
 
 
-def coverage(runner, artifact, log):
+def coverage(runner, artifact, log, workloads):
     result, out, _ = runner.run([java_tool("javap"), "-p", "-s", "-classpath", artifact, OWNER], log)
     if result["returnCode"] != 0:
         return {"status": "unavailable", "reason": f"Could not inspect the selected JVM owner. See {log}.*",
-                "workloads": workload_methods({})}
+                "workloads": workload_methods({}, workloads)}
     inspected = {}
     declaration = None
     for line in out.splitlines():
@@ -166,10 +169,9 @@ def coverage(runner, artifact, log):
             declaration = None
         elif match := re.search(r"^\s*(.*?)\b(\w+)\([^)]*\)(?:\s+throws [^;]+)?;\s*$", line):
             declaration = match[2], "native" in match[1].split()
-    report = {"workloads": workload_methods(inspected)}
-    timed_methods = WORKLOAD_METHODS.values()
-    if all(method in inspected for method in timed_methods):
-        report["timedPercent"] = 100 * sum(inspected[method] for method in timed_methods) / len(timed_methods)
+    report = {"workloads": workload_methods(inspected, workloads)}
+    if all(method in inspected for method in TIMED_METHODS):
+        report["timedPercent"] = 100 * sum(inspected[method] for method in TIMED_METHODS) / len(TIMED_METHODS)
     missing = set(METHODS) - inspected.keys()
     if missing:
         return {**report, "status": "unavailable", "reason": "Selected fixture names or descriptors changed",
@@ -179,11 +181,11 @@ def coverage(runner, artifact, log):
             "percent": 100 * len(native) / len(METHODS)}
 
 
-def build_coverage(runner, artifact, outputs, build_metrics, directory):
+def build_coverage(runner, artifact, outputs, build_metrics, directory, workloads):
     reports = {}
     for saved, attempts in outputs.items():
         log = directory / ("javap" if saved == artifact else f"build-{attempts[0]['number']}-javap")
-        reports[saved] = coverage(runner, saved, log)
+        reports[saved] = coverage(runner, saved, log, workloads)
         for attempt in attempts:
             attempt["coverage"] = reports[saved]
     for metric, key in (("minimumNativeCoveragePercent", "percent"),
@@ -292,6 +294,7 @@ def compile_case(case, source, selection, root, runner, attempts):
 
 def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False):
     argv = [str(artifact)]
+    workloads = WORKLOADS
     if lane == "java":
         argv = [java_tool("java"), "--enable-native-access=ALL-UNNAMED"]
         if phase == "probe":
@@ -300,8 +303,11 @@ def run_sample(lane, artifact, phase, seed, args, runner, log, *, measure=False)
     argv += [phase, seed]
     if phase == "steady":
         argv += [args.iterations, args.warmups, args.trials]
+        if lane == "java" and args.batch_sweep:
+            argv += BATCH_SWEEP_SIZES
+            workloads = BATCH_SWEEP_WORKLOADS
     result, out, err = checked(runner.run(argv, log, rss=measure))
-    checksums, times = read_samples(out, err, phase, args.trials, log, lane=lane)
+    checksums, times = read_samples(out, err, phase, args.trials, log, lane=lane, workloads=workloads)
     return checksums, {
         "processMs": result["elapsedMs"], "peakRssKiB": result["peakRssKiB"], "samplesNs": times,
     }
@@ -316,7 +322,7 @@ def summarize_timings(startup, steady, iterations):
     process_median, process_mad = median_and_mad([sample["processMs"] for sample in startup])
     workload_timings = {
         workload: median_and_mad([median(sample["samplesNs"][workload]) for sample in steady])
-        for workload in WORKLOADS
+        for workload in steady[0]["samplesNs"]
     }
     rss = [sample["peakRssKiB"] for sample in steady]
     return {
@@ -428,13 +434,12 @@ def compare(case, reference):
     if case.get("semanticMatch") and reference.get("semanticMatch"):
         result["startupIncreaseMs"] = case["startup"]["medianProcessMs"] - reference["startup"]["medianProcessMs"]
         measured, standard = case["steady"], reference["steady"]
+        measured_ns, standard_ns = measured["medianNsPerUpdate"], standard["medianNsPerUpdate"]
         result["runtimeOverheadPercent"] = {
-            workload: overhead(measured["medianNsPerUpdate"][workload], standard["medianNsPerUpdate"][workload])
-            for workload in WORKLOADS
+            workload: overhead(value, standard_ns[workload]) for workload, value in measured_ns.items()
         }
         result["runtimeIncreaseNsPerUpdate"] = {
-            workload: measured["medianNsPerUpdate"][workload] - standard["medianNsPerUpdate"][workload]
-            for workload in WORKLOADS
+            workload: value - standard_ns[workload] for workload, value in measured_ns.items()
         }
         result["peakRssOverheadPercent"] = overhead(measured["medianPeakRssKiB"], standard["medianPeakRssKiB"])
     return result
@@ -478,6 +483,8 @@ def arguments():
     parser.add_argument("--distribution", type=Path, default=HERE.parent / "build/install/native-obfuscator")
     parser.add_argument("--zig", type=Path)
     parser.add_argument("--include-c", action="store_true", help="also compile and run the C baseline")
+    parser.add_argument("--batch-sweep", action="store_true",
+                        help="measure Java batches of 1, 2, 4, 8, 16, 32, 64, and 128 updates per call")
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--gnu-time", help="GNU time executable for peak RSS (autodetected on Linux)")
     parser.add_argument("--llvm-objdump", help="LLVM disassembler for optional linked C kernel measurements")
@@ -493,8 +500,9 @@ def arguments():
     counts = (args.build_runs, args.startup_runs, args.forks, args.warmups, args.trials, args.timeout)
     if any(not 0 < count < 1 << 31 for count in counts):
         parser.error("measurement counts and timeout must be positive signed 32-bit integers")
-    if not BATCH <= args.iterations < 1 << 31 or args.iterations % BATCH:
-        parser.error(f"iterations must be positive, signed 32-bit and divisible by {BATCH}")
+    batch_multiple = BATCH_SWEEP_SIZES[-1] if args.batch_sweep else BATCH
+    if not batch_multiple <= args.iterations < 1 << 31 or args.iterations % batch_multiple:
+        parser.error(f"iterations must be positive, signed 32-bit and divisible by {batch_multiple}")
     args.seed = list(dict.fromkeys(args.seed or [637, 2309737967]))
     if any(not 0 <= seed < 1 << 32 for seed in args.seed):
         parser.error("seeds must be unsigned 32-bit integers")
@@ -565,12 +573,13 @@ def main(args):
                       "version": [args.cc, "--version"]})
     cases.extend(external)
     sources = {"java": artifact, "c": c_source}
+    java_workloads = BATCH_SWEEP_WORKLOADS if args.batch_sweep else WORKLOADS
     runtimes = {"java": {"java-original": artifact}, "c": {}}
     outputs = {"java-original": {artifact: []}}
     report_cases = {"java-original": {
         "name": "java-original", "lane": "java", "fixtureBuildMs": javac["elapsedMs"] + jar["elapsedMs"],
         "artifact": {**artifact_metrics(runner, artifact, "java", java_root),
-                     "coverage": coverage(runner, artifact, java_root / "javap")},
+                     "coverage": coverage(runner, artifact, java_root / "javap", java_workloads)},
     }}
     report_cases.update((case["name"], case) for case in cases)
     errors = []
@@ -579,7 +588,8 @@ def main(args):
         directory = root / name
         package, outputs[name] = compile_case(case, sources[lane], selection, root, runner, args.build_runs)
         if lane == "java":
-            native_coverage = build_coverage(runner, package, outputs[name], case["buildMetrics"], directory)
+            native_coverage = build_coverage(runner, package, outputs[name], case["buildMetrics"], directory,
+                                             java_workloads)
         if not case["toolVersion"]["completed"]:
             errors.append(f"{name}: tool version command failed. See {case['toolVersion']['log']}.*")
         if case["buildMetrics"]["successPercent"] < 100 and "minBuildSuccessPercent" not in case.get("limits", {}):
@@ -624,6 +634,7 @@ def main(args):
         "distributionJarSha256": digest(libs / "native-obfuscator.jar") if (libs / "native-obfuscator.jar").is_file() else None,
         "settings": {"seeds": args.seed, "buildRuns": args.build_runs, "startupRuns": args.startup_runs,
                      "steadyForks": args.forks, "warmups": args.warmups, "trials": args.trials,
+                     "javaBatchSizes": BATCH_SWEEP_SIZES if args.batch_sweep else (BATCH,),
                      "updatesPerTrial": args.iterations, "gnuTime": time_executable, "llvmObjdump": objdump_info},
         "errors": errors, "budgetViolations": violations, "commonLaneChecksums": common_checksums,
         "cases": report_cases,

@@ -62,6 +62,30 @@ instance-state, array, monitor, and exception behavior. Compare runtimes and siz
 lane. JNI transitions, JIT compilation, JAR packaging, and linked executable contents make
 cross-lane performance and size ratios difficult to interpret.
 
+### Java batch sweep
+
+Use `--batch-sweep` to measure the same arithmetic recurrence at 1, 2, 4, 8,
+16, 32, 64, and 128 updates per call. The direct `mix` workload remains a
+separate reference. Each batch uses the same `batch` method and the runner
+requires its checksum to match `mix`. C fixtures keep their standard workloads.
+
+```sh
+python3 benchmarks/compare.py --batch-sweep --include-c --output build/batch-sweep \
+  --build-runs 3 --startup-runs 15 --forks 7 --warmups 9 --trials 9 --iterations 2097152 \
+  --native-limit minNativeCoveragePercent=100 --native-limit minTimedNativeCoveragePercent=100
+```
+
+Choose an iteration count divisible by 128 for the sweep. Compare the same batch size
+between cases so each row performs the same number of calls. The report includes per-fork
+samples and median absolute deviation. These timings describe the arithmetic fixture and
+host. A Minecraft frame includes rendering, allocation, and game I/O outside this workload.
+
+To compare LLVM presets, use Java adapters with the same seven method signatures recorded
+in `selected-methods.txt`, padding off, and matching Clang, `opt`, and plugin paths. Add a
+control adapter using `--profile balanced --llvm-passes verify` and use it as `relativeTo`
+for the Balanced, Aggressive, and Maximum adapters. This keeps the Clang frontend, backend,
+and link settings the same across the LLVM cases. Use the same `--seed` for each preset.
+
 ## External adapters
 
 Use `--adapters PATH` with a JSON array. Each entry names one pinned tool configuration.
