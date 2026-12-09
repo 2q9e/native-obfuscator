@@ -1042,6 +1042,20 @@ public final class MethodCompiler {
                 return;
             }
         }
+        if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
+            && insn.name.equals("equals") && insn.desc.equals("(Ljava/lang/Object;)Z")) {
+            int receiverIndex = frame.getStackSize() - 2;
+            String slot = stack(receiverIndex);
+            Type receiver = frame.getStack(receiverIndex).getType();
+            // String is final, so this call cannot dispatch to application code.
+            if (Type.getType(String.class).equals(receiver) || isNull(receiver)) {
+                if (!NonNullValues.at(facts, receiverIndex)) nullCheck(code, slot + ".r", failure);
+                line(code, slot + ".i = string_equals(env, (jstring)" + slot + ".r, "
+                    + stack(receiverIndex + 1) + ".r);");
+                pending(code, failure);
+                return;
+            }
+        }
         if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/Object")
             && insn.name.equals("getClass") && insn.desc.equals("()Ljava/lang/Class;")) {
             int receiverIndex = frame.getStackSize() - 1;
@@ -1329,6 +1343,28 @@ public final class MethodCompiler {
                 if ((*env)->MonitorExit(env, lock) == JNI_OK && failure != NULL)
                     (*env)->Throw(env, failure);
                 if (failure != NULL) (*env)->DeleteLocalRef(env, failure);
+            }
+
+            static jboolean string_equals(JNIEnv *env, jstring self, jobject other) {
+                if (other == NULL) return JNI_FALSE;
+                if ((*env)->IsSameObject(env, self, other)) return JNI_TRUE;
+                jclass type = (*env)->GetObjectClass(env, self);
+                if (type == NULL) return JNI_FALSE;
+                jboolean is_string = (*env)->IsInstanceOf(env, other, type);
+                (*env)->DeleteLocalRef(env, type);
+                if (!is_string) return JNI_FALSE;
+                jsize length = (*env)->GetStringLength(env, self);
+                if (length != (*env)->GetStringLength(env, (jstring)other)) return JNI_FALSE;
+                jchar left[128];
+                jchar right[128];
+                for (jsize offset = 0; offset < length; offset += 128) {
+                    jsize count = length - offset < 128 ? length - offset : 128;
+                    (*env)->GetStringRegion(env, self, offset, count, left);
+                    (*env)->GetStringRegion(env, (jstring)other, offset, count, right);
+                    for (jsize i = 0; i < count; i++)
+                        if (left[i] != right[i]) return JNI_FALSE;
+                }
+                return JNI_TRUE;
             }
 
             static inline void null_error(JNIEnv *env) {
