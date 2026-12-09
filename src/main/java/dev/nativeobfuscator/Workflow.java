@@ -157,7 +157,7 @@ final class Workflow {
         Set<String> storedOriginalNestedJars;
         Set<String> storedStagedNestedJars;
         Map<String, String> fabric;
-        Set<String> jvmCandidates;
+        JvmTransforms.Candidates jvmCandidates;
         byte[] watermark;
         Map<String, byte[]> metadataDecoys;
         ReferenceHierarchy hierarchy;
@@ -272,7 +272,7 @@ final class Workflow {
                 if (entry.getKey().endsWith(".class")) {
                     try {
                         trusted = DebugMetadata.stripClass(entry.getKey(), trusted, fabric);
-                        if (jvmCandidates.contains(entry.getKey())) trusted = jvmTransforms.apply(entry.getKey(), trusted).bytes();
+                        if (jvmCandidates.entries().contains(entry.getKey())) trusted = jvmTransforms.apply(entry.getKey(), trusted, jvmCandidates.archiveNames()).bytes();
                     } catch (IOException invalid) {
                         errors.add("Original JAR: " + invalid.getMessage());
                         continue;
@@ -437,7 +437,7 @@ final class Workflow {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
                         "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy, nativeStringSeed);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
-                    if (jvmCandidates.contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass).bytes();
+                    if (jvmCandidates.entries().contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass, jvmCandidates.archiveNames()).bytes();
                     if (!sameClass(expectedClass, actual))
                         errors.add("Selected class does not match trusted build inputs: " + classEntry);
                 } catch (IOException | RuntimeException invalid) {

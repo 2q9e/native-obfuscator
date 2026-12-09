@@ -79,8 +79,10 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             : DecoyResources.generate(occupied, metadataDecoySeed, metadataDecoyCount);
     }
 
-    Set<String> candidates(Map<String, byte[]> files) throws IOException {
-        if (!enabled()) return Set.of();
+    record Candidates(Set<String> entries, Set<String> archiveNames) {}
+
+    Candidates candidates(Map<String, byte[]> files) throws IOException {
+        if (!enabled()) return new Candidates(Set.of(), Set.of());
         var kept = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
         kept.addAll(keep);
         var versioned = Protector.versionedClasses(files.keySet());
@@ -92,12 +94,17 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             String name = entry.substring(0, entry.length() - ".class".length());
             if (!kept.contains(name) && !versioned.contains(name)) candidates.add(entry);
         }
-        return Set.copyOf(candidates);
+        return new Candidates(Set.copyOf(candidates), privateMethodSeed == null && privateFieldSeed == null
+            ? Set.of() : JvmPrivateNames.archiveNames(files));
     }
 
     Applied apply(String entry, byte[] bytes) throws IOException {
-        byte[] named = privateMethodSeed == null ? bytes : JvmPrivateNames.apply(entry, bytes, privateMethodSeed);
-        byte[] fields = privateFieldSeed == null ? named : JvmPrivateNames.applyFields(entry, named, privateFieldSeed);
+        return apply(entry, bytes, Set.of());
+    }
+
+    Applied apply(String entry, byte[] bytes, Set<String> archiveNames) throws IOException {
+        byte[] named = privateMethodSeed == null ? bytes : JvmPrivateNames.apply(entry, bytes, privateMethodSeed, archiveNames);
+        byte[] fields = privateFieldSeed == null ? named : JvmPrivateNames.applyFields(entry, named, privateFieldSeed, archiveNames);
         byte[] branches = branchSeed == null ? fields : JvmBranchLayout.apply(entry, fields, branchSeed);
         byte[] masked = integerSeed == null ? branches : JvmConstantMask.apply(entry, branches, integerSeed);
         byte[] strings = stringSeed == null ? masked : JvmStringMask.apply(entry, masked, stringSeed);
@@ -107,7 +114,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             fields != named, branches != fields, decoys != presented);
     }
 
-    Report applyTo(Map<String, byte[]> packaged, Set<String> candidates) throws IOException {
+    Report applyTo(Map<String, byte[]> packaged, Candidates candidates) throws IOException {
         int layout = 0;
         int integers = 0;
         int strings = 0;
@@ -115,9 +122,9 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         int privateFields = 0;
         int branches = 0;
         int metadataDecoys = 0;
-        for (String entry : candidates) {
+        for (String entry : candidates.entries()) {
             byte[] bytes = packaged.get(entry);
-            var applied = apply(entry, bytes);
+            var applied = apply(entry, bytes, candidates.archiveNames());
             if (applied.bytes() != bytes) packaged.put(entry, applied.bytes());
             if (applied.layout()) layout++;
             if (applied.integers()) integers++;
@@ -127,7 +134,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             if (applied.branches()) branches++;
             if (applied.metadataDecoys()) metadataDecoys++;
         }
-        return new Report(candidates.size(), layoutSeed == null ? null : layout,
+        return new Report(candidates.entries().size(), layoutSeed == null ? null : layout,
             integerSeed == null ? null : integers, stringSeed == null ? null : strings,
             privateMethodSeed == null ? null : privateMethods, privateFieldSeed == null ? null : privateFields,
             branchSeed == null ? null : branches, metadataDecoySeed == null ? null : metadataDecoys,

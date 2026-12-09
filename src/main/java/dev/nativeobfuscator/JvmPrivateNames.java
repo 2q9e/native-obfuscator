@@ -1,5 +1,7 @@
 package dev.nativeobfuscator;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -7,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
 import org.objectweb.asm.ClassReader;
@@ -44,15 +47,59 @@ final class JvmPrivateNames {
 
     private JvmPrivateNames() {}
 
-    static byte[] apply(String entry, byte[] input, long seed) throws IOException {
-        return rename(entry, input, seed, false);
+    static Set<String> archiveNames(Map<String, byte[]> files) throws IOException {
+        var names = new HashSet<String>();
+        for (var file : files.entrySet()) {
+            if (!file.getKey().endsWith(".class")) continue;
+            try {
+                stringConstants(file.getValue(), names);
+            } catch (IOException | RuntimeException invalid) {
+                throw new IOException("Cannot read private-name lookup signals in " + file.getKey(), invalid);
+            }
+        }
+        return Set.copyOf(names);
     }
 
-    static byte[] applyFields(String entry, byte[] input, long seed) throws IOException {
-        return rename(entry, input, seed, true);
+    /**
+     * Collect the UTF-8 values of every CONSTANT_String entry. A reflective lookup
+     * names its member with a string literal, so scanning string constants covers
+     * cross-class lookups without freezing ordinary member names that merely appear
+     * in another class's constant pool.
+     */
+    private static void stringConstants(byte[] bytes, Set<String> names) throws IOException {
+        var input = new DataInputStream(new ByteArrayInputStream(bytes));
+        input.skipNBytes(8);
+        int count = input.readUnsignedShort();
+        String[] utf8 = new String[count];
+        int[] references = new int[count];
+        int strings = 0;
+        for (int index = 1; index < count; index++) {
+            int tag = input.readUnsignedByte();
+            switch (tag) {
+                case 1 -> utf8[index] = input.readUTF();
+                case CONSTANT_STRING -> references[strings++] = input.readUnsignedShort();
+                case 7, 16, 19, 20 -> input.skipNBytes(2);
+                case 15 -> input.skipNBytes(3);
+                case 3, 4, 9, 10, 11, 12, 17, 18 -> input.skipNBytes(4);
+                case 5, 6 -> { input.skipNBytes(8); index++; }
+                default -> throw new IOException("Unknown constant pool tag " + tag);
+            }
+        }
+        for (int i = 0; i < strings; i++) {
+            String value = utf8[references[i]];
+            if (value != null) names.add(value);
+        }
     }
 
-    private static byte[] rename(String entry, byte[] input, long seed, boolean fields) throws IOException {
+    static byte[] apply(String entry, byte[] input, long seed, Set<String> archiveNames) throws IOException {
+        return rename(entry, input, seed, false, archiveNames);
+    }
+
+    static byte[] applyFields(String entry, byte[] input, long seed, Set<String> archiveNames) throws IOException {
+        return rename(entry, input, seed, true, archiveNames);
+    }
+
+    private static byte[] rename(String entry, byte[] input, long seed, boolean fields, Set<String> archiveNames) throws IOException {
         try {
             var reader = new ClassReader(input);
             var node = new ClassNode();
@@ -67,14 +114,14 @@ final class JvmPrivateNames {
                 for (var field : node.fields) if (!occupied.add(field.name)) overloaded.add(field.name);
                 var retained = retainedNames(reader, node, occupied, true);
                 for (var field : node.fields) {
-                    if (eligible(field) && !retained.contains(field.name) && !overloaded.contains(field.name))
+                    if (eligible(field) && !archiveNames.contains(field.name) && !retained.contains(field.name) && !overloaded.contains(field.name))
                         mappings.put(node.name + "." + field.name, alias("f", occupied, random));
                 }
             } else {
                 for (var method : node.methods) occupied.add(method.name);
                 var retained = retainedNames(reader, node, occupied, false);
                 for (var method : node.methods) {
-                    if (eligible(method) && !retained.contains(method.name))
+                    if (eligible(method) && !archiveNames.contains(method.name) && !retained.contains(method.name))
                         mappings.put(node.name + "." + method.name + method.desc, alias("m", occupied, random));
                 }
             }
