@@ -8,11 +8,13 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** Copied into the protected JAR under an input-specific name. */
 public final class NativeRuntime {
+    private static final int MAX_LIBRARY_BYTES = 128 * 1024 * 1024;
     public static final int MAX_REGISTRATION_BYTES = 16 * 1024 * 1024;
 
     static {
@@ -55,24 +57,23 @@ public final class NativeRuntime {
         } else {
             throw new UnsatisfiedLinkError("Unsupported native target " + os + "/" + arch);
         }
-        String machine = switch (arch) {
-            case "amd64", "x86_64" -> "x86_64";
-            case "aarch64", "arm64" -> "aarch64";
-            default -> "";
-        };
+        String machine;
+        if (arch.equals("amd64") || arch.equals("x86_64")) machine = "x86_64";
+        else if (arch.equals("aarch64") || arch.equals("arm64")) machine = "aarch64";
+        else machine = "";
         if (machine.isEmpty())
             throw new UnsatisfiedLinkError("Unsupported native target " + os + "/" + arch);
 
         // This code runs on the first native call. Avoid linking dynamic
         // string concatenation call sites just to look up the two resources.
-        String libraryPath = new StringBuilder(resourceRoot()).append(machine).append('-')
-            .append(platform).append('/').append(binary).toString();
+        String targetPath = new StringBuilder(machine).append('-').append(platform).append('/').append(binary).toString();
+        String libraryPath = resourceRoot().concat(targetPath);
         try {
             byte[] expected;
             try (InputStream sha = resource(libraryPath.concat(".sha256"))) {
                 byte[] hex = sha.readNBytes(65);
                 if (hex.length != 64) throw new IOException("Invalid native library checksum length");
-                expected = HexFormat.of().parseHex(new String(hex, java.nio.charset.StandardCharsets.US_ASCII));
+                expected = decodeSha256(hex);
             }
             Path directory;
             if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
@@ -85,14 +86,14 @@ public final class NativeRuntime {
             Path file = directory.resolve(binary);
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try {
-                try (InputStream input = resource(libraryPath);
+                try (InputStream input = library(libraryPath, targetPath);
                      var output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
                     byte[] buffer = new byte[16384];
                     long total = 0;
                     for (int read; (read = input.read(buffer)) != -1;) {
                         total += read;
-                        if (total > 128L * 1024 * 1024) throw new IOException("Native resource exceeds size limit");
+                        if (total > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
                         digest.update(buffer, 0, read);
                         output.write(buffer, 0, read);
                     }
@@ -114,6 +115,44 @@ public final class NativeRuntime {
             var error = new UnsatisfiedLinkError("Cannot load " + libraryPath + ": " + failure.getMessage());
             error.initCause(failure);
             throw error;
+        }
+    }
+
+    private static byte[] decodeSha256(byte[] hex) throws IOException {
+        byte[] digest = new byte[32];
+        for (int i = 0; i < digest.length; i++) {
+            int high = Character.digit(hex[2 * i], 16);
+            int low = Character.digit(hex[2 * i + 1], 16);
+            if (high < 0 || low < 0) throw new IOException("Invalid native library checksum");
+            digest[i] = (byte) (high << 4 | low);
+        }
+        return digest;
+    }
+
+    private static InputStream library(String path, String target) throws IOException {
+        InputStream bundled = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("libraries.zip"));
+        if (bundled == null) return resource(path);
+        var zip = new ZipInputStream(bundled);
+        try {
+            int remaining = MAX_LIBRARY_BYTES;
+            for (int count = 0; count < 6; count++) {
+                ZipEntry entry = zip.getNextEntry();
+                if (entry == null) break;
+                long size = entry.getSize();
+                if (entry.getMethod() != ZipEntry.STORED || size <= 0 || size > remaining)
+                    throw new IOException("Invalid native bundle entry");
+                if (entry.getName().equals(target)) return zip;
+                zip.closeEntry();
+                remaining -= (int) size;
+            }
+            throw new IOException("Missing native bundle target " + target);
+        } catch (IOException | RuntimeException exception) {
+            try {
+                zip.close();
+            } catch (IOException cleanup) {
+                exception.addSuppressed(cleanup);
+            }
+            throw exception;
         }
     }
 

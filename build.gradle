@@ -36,6 +36,19 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// Protected applications only load these templates, so their runtime baseline is independent of the CLI.
+def compileRuntimeTemplates = tasks.register('compileRuntimeTemplates', JavaCompile) {
+    source = fileTree('src/main/java') { include 'dev/nativeobfuscator/runtime/**' }
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('classes/java/runtimeTemplates')
+    options.release = 11
+}
+sourceSets.main.java.exclude('dev/nativeobfuscator/runtime/**')
+sourceSets.main.output.dir(compileRuntimeTemplates.flatMap { it.destinationDirectory })
+tasks.named('compileJava') {
+    classpath += files(compileRuntimeTemplates.flatMap { it.destinationDirectory })
+}
+
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
