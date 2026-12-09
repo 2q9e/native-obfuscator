@@ -265,4 +265,43 @@ cmp "$work/equals.expected" "$work/equals.actual"
 "$tool" protect --input "$work/equals.jar" --output "$work/equals.c" --include 'EqualsFixture#same*' \
     --emit-c "$@" > /dev/null
 grep -q 'string_equals(env' "$work/equals.c"
+mkdir -p "$work/flow/classes"
+cat > "$work/flow/FlowFixture.java" <<'JAVA'
+public final class FlowFixture {
+    public static int run(int seed) {
+        int total = 0;
+        for (int i = 0; i < 64; i++) {
+            switch ((i + seed) & 3) {
+                case 0 -> total += i;
+                case 1 -> total -= 2 * i;
+                case 2 -> total ^= i;
+                default -> total += 7;
+            }
+            try {
+                if ((i & 7) == 3) throw new IllegalStateException();
+                total += 1;
+            } catch (IllegalStateException expected) {
+                total -= 3;
+            }
+        }
+        return total;
+    }
+
+    public static void main(String[] arguments) {
+        System.out.println(run(5) + " " + run(11) + " " + run(-2));
+    }
+}
+JAVA
+"$java_home/bin/javac" --release "$release" -d "$work/flow/classes" "$work/flow/FlowFixture.java"
+"$java_home/bin/jar" --create --file "$work/flow.jar" --main-class FlowFixture -C "$work/flow/classes" .
+"$java_home/bin/java" -Xverify:all -jar "$work/flow.jar" > "$work/flow.expected"
+"$tool" protect --input "$work/flow.jar" --output "$work/flow-protected.jar" --include 'FlowFixture#run*' \
+    --native-flow-seed 3 --padding off "$@" > "$work/flow.jsonl"
+"$java_home/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar "$work/flow-protected.jar" \
+    > "$work/flow.actual"
+cmp "$work/flow.expected" "$work/flow.actual"
+"$tool" protect --input "$work/flow.jar" --output "$work/flow.c" --include 'FlowFixture#run*' \
+    --native-flow-seed 3 --emit-c "$@" > /dev/null
+grep -q 'dispatch_jump' "$work/flow.c"
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
+
