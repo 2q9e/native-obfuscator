@@ -1042,6 +1042,22 @@ public final class MethodCompiler {
                 return;
             }
         }
+        if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")) {
+            boolean charAt = insn.name.equals("charAt") && insn.desc.equals("(I)C");
+            if (charAt || insn.name.equals("hashCode") && insn.desc.equals("()I")) {
+                int receiverIndex = frame.getStackSize() - (charAt ? 2 : 1);
+                Type receiver = frame.getStack(receiverIndex).getType();
+                if (Type.getType(String.class).equals(receiver) || isNull(receiver)) {
+                    String slot = stack(receiverIndex);
+                    if (!NonNullValues.at(facts, receiverIndex)) nullCheck(code, slot + ".r", failure);
+                    String call = charAt ? "string_char_at(env, (jstring)" + slot + ".r, " + stack(receiverIndex + 1) + ".i)"
+                        : "string_hash_code(env, (jstring)" + slot + ".r)";
+                    line(code, slot + ".i = " + call + ";");
+                    pending(code, failure);
+                    return;
+                }
+            }
+        }
         if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
             && insn.name.equals("equals") && insn.desc.equals("(Ljava/lang/Object;)Z")) {
             int receiverIndex = frame.getStackSize() - 2;
@@ -1343,6 +1359,31 @@ public final class MethodCompiler {
                 if ((*env)->MonitorExit(env, lock) == JNI_OK && failure != NULL)
                     (*env)->Throw(env, failure);
                 if (failure != NULL) (*env)->DeleteLocalRef(env, failure);
+            }
+
+            static jchar string_char_at(JNIEnv *env, jstring self, jint index) {
+                jsize length = (*env)->GetStringLength(env, self);
+                if (index < 0 || index >= length) {
+                    jclass error = (*env)->FindClass(env, "java/lang/StringIndexOutOfBoundsException");
+                    if (error != NULL) { (*env)->ThrowNew(env, error, ""); (*env)->DeleteLocalRef(env, error); }
+                    return 0;
+                }
+                jchar unit = 0;
+                (*env)->GetStringRegion(env, self, index, 1, &unit);
+                return unit;
+            }
+
+            static jint string_hash_code(JNIEnv *env, jstring self) {
+                jsize length = (*env)->GetStringLength(env, self);
+                jchar units[128];
+                uint32_t hash = 0;
+                for (jsize offset = 0; offset < length;) {
+                    jsize count = length - offset < 128 ? length - offset : 128;
+                    (*env)->GetStringRegion(env, self, offset, count, units);
+                    for (jsize i = 0; i < count; i++) hash = hash * 31u + units[i];
+                    offset += count;
+                }
+                return bits_i(hash);
             }
 
             static jboolean string_equals(JNIEnv *env, jstring self, jobject other) {
