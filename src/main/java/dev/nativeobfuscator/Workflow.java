@@ -133,6 +133,16 @@ final class Workflow {
                                      AnalysisConfig analysis, String clang, List<Path> hierarchyJars,
                                      Map<String, String> classPaths, JvmTransforms jvmTransforms)
             throws IOException, InterruptedException {
+        return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
+            markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, false);
+    }
+
+    static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
+                                     Set<String> expectedTargets, int paddingCount, long paddingSeed,
+                                     int markers, long markerSeed, AnalysisConfig analysis, String clang,
+                                     List<Path> hierarchyJars, Map<String, String> classPaths,
+                                     JvmTransforms jvmTransforms, boolean nativeBundle)
+            throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
         Path staged = verificationFile(stagedJar, "Staged JAR");
@@ -172,6 +182,28 @@ final class Workflow {
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
                 List.of(), 0, List.of(), Set.of(), List.of("Staged JAR: " + failure.getMessage()), null, List.of());
+        }
+        var bundlePaths = stagedEntries.keySet().stream()
+            .filter(name -> name.startsWith("META-INF/native-obfuscator/") && name.endsWith("/" + NativeBundle.NAME))
+            .toList();
+        if (bundlePaths.size() != (nativeBundle ? 1 : 0))
+            errors.add("Unexpected native bundle count: " + bundlePaths.size());
+        if (nativeBundle && bundlePaths.size() == 1) {
+            String bundlePath = bundlePaths.getFirst();
+            String root = bundlePath.substring(0, bundlePath.length() - NativeBundle.NAME.length());
+            if (stagedEntries.keySet().stream().anyMatch(name -> NATIVE_LIBRARY.matcher(name).matches()))
+                errors.add("Separate native libraries are present in a bundled archive");
+            try {
+                var expanded = NativeBundle.read(stagedEntries.get(bundlePath));
+                stagedEntries = new LinkedHashMap<>(stagedEntries);
+                for (var entry : expanded.entrySet()) {
+                    String name = root + entry.getKey();
+                    if (!NATIVE_LIBRARY.matcher(name).matches() || stagedEntries.putIfAbsent(name, entry.getValue()) != null)
+                        errors.add("Unexpected native bundle entry " + name);
+                }
+            } catch (IOException failure) {
+                errors.add("Invalid native bundle: " + failure.getMessage());
+            }
         }
         if (!sha256(original).equals(originalHash))
             errors.add("Original JAR changed during verification");
@@ -423,6 +455,7 @@ final class Workflow {
                     || NATIVE_LIBRARY.matcher(name).matches()
                     || name.endsWith(".sha256") && stagedEntries.containsKey(name.substring(0, name.length() - 7))
                         && NATIVE_LIBRARY.matcher(name.substring(0, name.length() - 7)).matches()
+                    || nativeBundle && name.equals(resourceRoot + NativeBundle.NAME)
                     || markers > 0 && name.equals(markerPath)
                     || allowedAnalysisResources.contains(name);
                 if (!name.startsWith(resourceRoot) || !knownResource)
