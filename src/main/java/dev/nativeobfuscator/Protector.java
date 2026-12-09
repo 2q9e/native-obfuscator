@@ -40,7 +40,8 @@ final class Protector {
                   boolean analyze, boolean emitC, String clang, String llvmOpt, Path llvmPlugin, String llvmPasses, int maxGrowth, int markers, long markerSeed,
                   int paddingCount, long paddingSeed, int minInstructions, boolean reportNativeSizes,
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
-                  NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms) {
+                  NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
+                  MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -54,14 +55,14 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null);
         }
 
         Config withOutput(Path replacement) {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope, jvmTransforms);
+                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -175,16 +176,16 @@ final class Protector {
                 String name = owner + "#" + method.name + method.desc;
                 String utilityFamily = utilities.nativeMethods().get(name);
                 boolean required = utilityFamily != null || generated.nativeMethods().containsKey(name);
-                if (!required && (generatedClass || !matches(config.includes, name))) continue;
-                if (!required && matches(config.excludes, name)) {
-                    report.accept(new Decision(name, "excluded", "matched --exclude"));
+                if (!required && (generatedClass || !included(config, node, method, name))) continue;
+                if (!required && excluded(config, node, method, name)) {
+                    report.accept(new Decision(name, "excluded", config.selection.excludes(node, method) ? "matched --exclude-annotation" : "matched --exclude"));
                 } else if (exclusion != null) {
                     report.accept(new Decision(name, "excluded", exclusion));
                 } else {
                     String symbol = GeneratedNames.nativeFunction(id, name);
                     try {
                         var site = nativePlan != null && !required ? nativePlan.prepare(method, symbol, name) : null;
-                        var compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy);
+                        var compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy, config.nativeFlowSeed);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -304,13 +305,14 @@ final class Protector {
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             var llvmTargets = new ArrayList<LlvmTargetReport>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);
-            for (NativeTarget target : config.targets) {
-                Consumer<Map<String, Long>> sizes = config.reportNativeSizes
-                    ? measured -> selectedSymbols.forEach((symbol, method) -> nativeSizes.add(
-                        new Decision(method, "native-size", measured.containsKey(symbol) ? "" : "no linked symbol",
-                            null, null, target.key, measured.get(symbol), null)))
-                    : null;
-                var build = target.compile(workspace, c, config, selectedSymbols, sizes);
+            var bundled = new java.util.EnumMap<NativeTarget, byte[]>(NativeTarget.class);
+            for (var result : buildTargets(workspace, c, config, selectedSymbols)) {
+                var target = result.target();
+                var build = result.build();
+                if (config.reportNativeSizes)
+                    selectedSymbols.forEach((symbol, method) -> nativeSizes.add(new Decision(method, "native-size",
+                        result.sizes().containsKey(symbol) ? "" : "no linked symbol",
+                        null, null, target.key, result.sizes().get(symbol), null)));
                 byte[] binary = build.binary();
                 if (binding != null) {
                     try {
@@ -344,10 +346,12 @@ final class Protector {
                         build.llvmComparison(), build.llvmPasses()));
                 }
                 String base = RESOURCE + id + "/" + target.key + "/" + target.file;
-                packaged.put(base, binary);
+                if (config.nativeBundle) bundled.put(target, binary);
+                else packaged.put(base, binary);
                 packaged.put(base + ".sha256", HexFormat.of().formatHex(Archive.sha256().digest(binary))
                     .getBytes(StandardCharsets.US_ASCII));
             }
+            if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
@@ -373,6 +377,46 @@ final class Protector {
             }
         }
         return ordinal;
+    }
+
+    private record TargetBuild(NativeTarget target, NativeTarget.Build build, Map<String, Long> sizes) {}
+
+    private static TargetBuild buildTarget(Path workspace, Path source, Config config, NativeTarget target,
+                                           Map<String, String> symbols) throws IOException, InterruptedException {
+        var sizes = new LinkedHashMap<String, Long>();
+        var build = target.compile(workspace, source, config, symbols, config.reportNativeSizes ? sizes::putAll : null);
+        return new TargetBuild(target, build, sizes);
+    }
+
+    private static List<TargetBuild> buildTargets(Path workspace, Path source, Config config,
+                                                   Map<String, String> symbols) throws IOException, InterruptedException {
+        var results = new ArrayList<TargetBuild>();
+        int jobs = Math.min(config.nativeJobs, config.targets.size());
+        if (jobs == 1) {
+            for (var target : config.targets) results.add(buildTarget(workspace, source, config, target, symbols));
+            return results;
+        }
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(jobs)) {
+            var completion = new java.util.concurrent.ExecutorCompletionService<TargetBuild>(workers);
+            try {
+                for (var target : config.targets)
+                    completion.submit(() -> buildTarget(workspace, source, config, target, symbols));
+                var completed = new java.util.EnumMap<NativeTarget, TargetBuild>(NativeTarget.class);
+                for (int i = 0; i < config.targets.size(); i++) {
+                    var result = completion.take().get();
+                    completed.put(result.target(), result);
+                }
+                return config.targets.stream().map(completed::get).toList();
+            } catch (java.util.concurrent.ExecutionException failed) {
+                if (failed.getCause() instanceof IOException io) throw io;
+                if (failed.getCause() instanceof InterruptedException interrupted) throw interrupted;
+                if (failed.getCause() instanceof RuntimeException runtime) throw runtime;
+                if (failed.getCause() instanceof Error error) throw error;
+                throw new IOException("Target compilation failed", failed.getCause());
+            } finally {
+                workers.shutdownNow();
+            }
+        }
     }
 
     private static AnalysisReport analysisReport(Config config, AnalysisCorpus.Plan plan,
@@ -416,6 +460,12 @@ final class Protector {
         });
         digest.update((config.includes + "\n" + config.excludes + "\n" + config.targets
             + "\n" + config.llvmPasses + "\nformat 2").getBytes(StandardCharsets.UTF_8));
+        if (!config.selection.equals(MethodSelection.NONE))
+            digest.update(config.selection.toString().getBytes(StandardCharsets.UTF_8));
+        if (!config.nativeOptimization.equals("-O2") || config.nativeBundle)
+            digest.update((config.nativeOptimization + ":" + config.nativeBundle).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativeFlowSeed != null)
+            digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));
@@ -462,9 +512,9 @@ final class Protector {
             SerialVersionPolicy serialization = null;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
-                if (!matches(config.includes, signature) || matches(config.excludes, signature)) continue;
+                if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
-                    compile(node, method, "reference_plan", null, null, hierarchy);
+                    compile(node, method, "reference_plan", null, null, hierarchy, null);
                     if (measure(method).instructions < config.minInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                     serialization.requireCompatible(method);
@@ -593,12 +643,20 @@ final class Protector {
     }
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
-                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy) throws MethodCompiler.Unsupported {
+                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed) throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy);
-        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy);
-        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed);
+        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed);
+        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed);
+    }
+
+    private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
+        return matches(config.includes, signature) || config.selection.includes(owner, method);
+    }
+
+    private static boolean excluded(Config config, ClassNode owner, MethodNode method, String signature) {
+        return matches(config.excludes, signature) || config.selection.excludes(owner, method);
     }
 
     private static boolean matches(List<Pattern> patterns, String method) {

@@ -61,6 +61,27 @@ enum NativeTarget {
         throw new IllegalArgumentException("Unsupported host OS, specify --target");
     }
 
+    static String discoverZig(java.util.Set<NativeTarget> targets) {
+        String configured = System.getenv("NATIVE_OBFUSCATOR_ZIG");
+        if (configured != null && !configured.isBlank()) return configured;
+        NativeTarget host = host();
+        if (targets.stream().allMatch(target -> target == host && !target.key.endsWith("-windows"))) return null;
+        String path = System.getenv("PATH");
+        if (path == null) return null;
+        String name = host.key.endsWith("-windows") ? "zig.exe" : "zig";
+        for (String directory : path.split(Pattern.quote(java.io.File.pathSeparator))) {
+            if (directory.isEmpty()) continue;
+            try {
+                Path candidate = Path.of(directory, name);
+                if (Files.isRegularFile(candidate) && Files.isExecutable(candidate))
+                    return candidate.toAbsolutePath().normalize().toString();
+            } catch (java.nio.file.InvalidPathException ignored) {
+                // Invalid PATH entries cannot contain an executable.
+            }
+        }
+        return null;
+    }
+
     private boolean macos() {
         return this == MACOS_X64 || this == MACOS_ARM64;
     }
@@ -121,7 +142,7 @@ enum NativeTarget {
             typedef signed char jbyte;
             #endif
             """);
-        var flags = List.of("-std=c11", "-O2", "-ffp-contract=off", "-fno-fast-math",
+        var flags = List.of("-std=c11", config.nativeOptimization(), "-ffp-contract=off", "-fno-fast-math",
             "-fvisibility=hidden");
         var includeFlags = List.of("-I", headers.toString(), "-I", output.getParent().toString());
         String machine = key.substring(0, key.indexOf('-'));

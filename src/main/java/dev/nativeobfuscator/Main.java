@@ -63,6 +63,14 @@ public final class Main {
 
                 --include GLOB        Select an owner#name(descriptor) signature. Repeatable.
                 --hierarchy-jar PATH  Read dependency class headers for JVM call bridges. Repeatable.
+                --include-regex REGEX  Select a full owner#name(descriptor) signature. Repeatable.
+                --exclude-regex REGEX  Exclude a full signature. Repeatable.
+                --include-annotation CLASS  Select annotated classes or methods.
+                --exclude-annotation CLASS  Exclude annotated classes or methods.
+                --native-jobs N       Build up to N native targets concurrently (default 1).
+                --native-optimization MODE  speed (default) or size.
+                --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
+                --native-layout MODE  separate (default) or bundle.
                 --exclude GLOB        Retain a matching signature in Java. Repeatable.
                 --min-instructions N  Skip compatible methods under N JVM instructions (default 0).
                 --report-native-sizes Report exact Linux function sizes as JSON records.
@@ -72,7 +80,7 @@ public final class Main {
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,
                                       x86_64-macos, aarch64-macos, or all.
-                --zig PATH            Zig executable for cross-compilation. Host Linux and macOS can use CC.
+                --zig PATH            Override the Zig executable found via NATIVE_OBFUSCATOR_ZIG or PATH.
                 --config PATH         Read options from a JSON file instead of command-line options.
                 --profile PROFILE     compatibility, balanced, aggressive or maximum.
                 --seed UNSIGNED        Reproducible LLVM build seed (default 0).
@@ -338,7 +346,7 @@ public final class Main {
             });
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
-                config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms());
+                config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -409,7 +417,7 @@ public final class Main {
         var config = coverage.config;
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
-            config.hierarchyJars(), config.classPaths(), config.jvmTransforms());
+            config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)
@@ -447,7 +455,8 @@ public final class Main {
         Set<String> retained = coverageOptions();
         Set<String> ignoredValues = Set.of("--output", "--staged", "--state-dir", "--zig",
             "--clang", "--llvm-opt", "--llvm-plugin", "--llvm-passes", "--profile", "--seed",
-            "--max-growth", "--max-native-bytes", "--native-timeout-seconds", "--llvm-include", "--llvm-exclude");
+            "--max-growth", "--max-native-bytes", "--native-timeout-seconds", "--llvm-include", "--llvm-exclude",
+            "--native-jobs", "--native-optimization", "--native-flow-seed");
         Set<String> ignoredFlags = Set.of("--dry-run", "--confirm-overwrite", "--emit-c",
             "--report-native-sizes");
         for (int i = 1; i < source.length; i++) {
@@ -468,7 +477,8 @@ public final class Main {
     }
 
     private static Set<String> coverageOptions() {
-        return Set.of("--input", "--include", "--exclude", "--target", "--unsupported", "--hierarchy-jar", "--class-map",
+        return Set.of("--input", "--include", "--exclude", "--include-regex", "--exclude-regex",
+            "--include-annotation", "--exclude-annotation", "--native-layout", "--target", "--unsupported", "--hierarchy-jar", "--class-map",
             "--min-instructions", "--padding", "--padding-count", "--padding-seed", "--markers",
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
@@ -484,7 +494,7 @@ public final class Main {
         Set<String> coverageValues = coverageOptions();
         Set<String> ignoredValues = Set.of("--zig", "--llvm-opt", "--llvm-plugin",
             "--llvm-passes", "--profile", "--seed", "--max-growth", "--max-native-bytes",
-            "--native-timeout-seconds", "--llvm-include", "--llvm-exclude");
+            "--native-timeout-seconds", "--llvm-include", "--llvm-exclude", "--native-jobs", "--native-optimization", "--native-flow-seed");
         for (int i = 1; i < arguments.length; i++) {
             String key = arguments[i];
             if (coverageValues.contains(key) || ignoredValues.contains(key)) {
@@ -587,6 +597,8 @@ public final class Main {
             switch (key) {
                 case "--include" -> includes.add(glob(value));
                 case "--exclude" -> excludes.add(glob(value));
+                case "--include-regex" -> includes.add(Pattern.compile(value));
+                case "--exclude-regex" -> excludes.add(Pattern.compile(value));
                 case "--llvm-include" -> llvmIncludes.add(glob(value));
                 case "--llvm-exclude" -> llvmExcludes.add(glob(value));
                 case "--hierarchy-jar" -> hierarchyJars.add(Path.of(value));
@@ -603,14 +615,18 @@ public final class Main {
                      "--analysis-llvm-sites", "--jvm-layout-seed", "--jvm-integer-seed", "--jvm-string-seed",
                      "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed",
                      "--jvm-branch-seed", "--jvm-all-seed", "--metadata-decoy-seed", "--metadata-decoy-count",
-                     "--watermark" -> {
+                     "--watermark", "--include-annotation", "--exclude-annotation", "--native-jobs",
+                     "--native-optimization", "--native-layout", "--native-flow-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
                 default -> throw new IllegalArgumentException("Unknown option " + key);
             }
         }
-        if (includes.isEmpty()) throw new IllegalArgumentException("Select at least one --include pattern");
+        var selection = new MethodSelection(MethodSelection.descriptor(options.get("--include-annotation")),
+            MethodSelection.descriptor(options.get("--exclude-annotation")));
+        if (includes.isEmpty() && selection.includeAnnotation() == null)
+            throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
         Path input = path(options, "--input");
         Path output = analyze || dryRun && !options.containsKey("--output") ? null : path(options, "--output");
         if (analyze && (options.containsKey("--output") || emitC))
@@ -694,12 +710,31 @@ public final class Main {
         if (emitC && (jvmTransforms.enabled() || jvmTransforms.watermark() != null))
             throw new IllegalArgumentException("JVM transformations and watermarks require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
+        int jobs = positiveInteger(options.getOrDefault("--native-jobs", "1"), "--native-jobs");
+        if (jobs > NativeTarget.values().length)
+            throw new IllegalArgumentException("--native-jobs cannot exceed the number of supported targets");
+        String optimization = switch (options.getOrDefault("--native-optimization", "speed")) {
+            case "speed" -> "-O2";
+            case "size" -> "-Os";
+            default -> throw new IllegalArgumentException("Expected --native-optimization speed or size");
+        };
+        boolean bundle = switch (options.getOrDefault("--native-layout", "separate")) {
+            case "separate" -> false;
+            case "bundle" -> true;
+            default -> throw new IllegalArgumentException("Expected --native-layout separate or bundle");
+        };
+        String zig = options.get("--zig");
+        if (zig == null && !analyze && !dryRun && !emitC)
+            zig = NativeTarget.discoverZig(targets);
+        if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")))
+            throw new IllegalArgumentException("Native build options require JAR output");
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
-            options.get("--zig"), skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
+            zig, skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
             plugin, plugin == null ? null : passes, growth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
-            limits, llvmScope, jvmTransforms);
+            limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
+            unsignedOption(options, "--native-flow-seed"));
     }
 
     private static JvmTransforms jvmTransforms(Map<String, String> options) throws IOException {
@@ -837,6 +872,14 @@ public final class Main {
                 String key = field.getKey();
                 JsonElement value = field.getValue();
                 String flag = "--" + switch (key) {
+                    case "includeRegex" -> "include-regex";
+                    case "excludeRegex" -> "exclude-regex";
+                    case "includeAnnotation" -> "include-annotation";
+                    case "excludeAnnotation" -> "exclude-annotation";
+                    case "nativeJobs" -> "native-jobs";
+                    case "nativeOptimization" -> "native-optimization";
+                    case "nativeFlowSeed" -> "native-flow-seed";
+                    case "nativeLayout" -> "native-layout";
                     case "hierarchyJar" -> "hierarchy-jar";
                     case "classMap" -> "class-map";
                     case "paddingCount" -> "padding-count";
@@ -862,7 +905,7 @@ public final class Main {
                     case "analysisLlvmSites" -> "analysis-llvm-sites";
                     default -> key;
                 };
-                if (Set.of("include", "exclude", "target", "hierarchyJar", "llvm-include", "llvm-exclude").contains(key)) {
+                if (Set.of("include", "exclude", "includeRegex", "excludeRegex", "target", "hierarchyJar", "llvm-include", "llvm-exclude").contains(key)) {
                     for (JsonElement item : value.getAsJsonArray()) {
                         args.add(flag);
                         args.add(stringValue(item));
