@@ -1,0 +1,2061 @@
+{
+  "schema": 1,
+  "status": "failed",
+  "host": {
+    "platform": "Linux-7.2.12-402.asahi.fc45.aarch64+16k-aarch64-with-glibc2.44",
+    "architecture": "aarch64",
+    "pythonVersion": "3.15.0",
+    "javaVersion": "openjdk version \"25.0.5\" 2026-10-20 LTS\nOpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing)",
+    "nativeCompiler": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)"
+  },
+  "sourcesSha256": {
+    "analysis-workload.java": "04e5a94bb37d9883c995b6868f16d2666b2cd0d9ae962af57ba9f21eed4baa70",
+    "comparison-workload.c": "a64f097649ae187ad9acdc81a8a0516d7289c0e866ceaf8c6c1423cd779c5fce",
+    "compare.py": "c711ac34318bd52d4f8f1e1a9495956718dd55f61ba6813fe8fcbf6d39a845e4",
+    "workload_output.py": "9019726180458aa7b85ec84e6f76d2f19da47179043430ad5027cb8c2b651d41"
+  },
+  "distributionJarSha256": "7df088d7963c61428a675c477fd8495ea4f4e201fdafa1da1e92d3b40ef23135",
+  "settings": {
+    "seeds": [
+      637,
+      2309737967
+    ],
+    "buildRuns": 5,
+    "startupRuns": 31,
+    "steadyForks": 7,
+    "warmups": 5,
+    "trials": 9,
+    "javaBatchSizes": [
+      32
+    ],
+    "updatesPerTrial": 524288,
+    "gnuTime": "/usr/bin/time",
+    "llvmObjdumpVersion": "LLVM 22.1.8",
+    "cpuAffinity": [
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "commonLaneChecksums": {},
+  "sourceRevision": "8c6f8055b623bf494dfe40a076e71b3f7a95ea53",
+  "toolRevisions": {
+    "nativeObfuscator": "8c6f8055b623bf494dfe40a076e71b3f7a95ea53",
+    "radioegor146": "b3b3a40ac27c78e343631b078fa62f932edd09ff",
+    "hikari": "edb82a24f15be27ec7573b12bef931e7d0ba7f4a",
+    "llvm": "22.1.8"
+  },
+  "cases": {
+    "java-original": {
+      "name": "java-original",
+      "lane": "java",
+      "artifact": {
+        "bytes": 4447,
+        "sha256": "66336407fe0fe2ba47442c3eabc85f08f6ff15adc1a01c1e8a797f88cefca3d3",
+        "nativePayload": [],
+        "nativePayloadBytes": 0,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "retained"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "retained"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "retained"
+            }
+          },
+          "timedPercent": 0.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [],
+          "percent": 0.0
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 22.933817,
+        "madProcessMs": 0.7012500000000017,
+        "medianFirstCallMs": 0.14075,
+        "samples": [
+          {
+            "processMs": 21.915443,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                139583
+              ]
+            }
+          },
+          {
+            "processMs": 22.613651,
+            "peakRssKiB": 42288,
+            "samplesNs": {
+              "startup": [
+                145417
+              ]
+            }
+          },
+          {
+            "processMs": 24.583399,
+            "peakRssKiB": 41312,
+            "samplesNs": {
+              "startup": [
+                142125
+              ]
+            }
+          },
+          {
+            "processMs": 23.019359,
+            "peakRssKiB": 41760,
+            "samplesNs": {
+              "startup": [
+                140708
+              ]
+            }
+          },
+          {
+            "processMs": 24.613274,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                139125
+              ]
+            }
+          },
+          {
+            "processMs": 23.536192,
+            "peakRssKiB": 41344,
+            "samplesNs": {
+              "startup": [
+                141375
+              ]
+            }
+          },
+          {
+            "processMs": 24.061483,
+            "peakRssKiB": 40784,
+            "samplesNs": {
+              "startup": [
+                140083
+              ]
+            }
+          },
+          {
+            "processMs": 25.354024,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                140125
+              ]
+            }
+          },
+          {
+            "processMs": 26.277773,
+            "peakRssKiB": 40832,
+            "samplesNs": {
+              "startup": [
+                141000
+              ]
+            }
+          },
+          {
+            "processMs": 22.246234,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                140250
+              ]
+            }
+          },
+          {
+            "processMs": 22.434359,
+            "peakRssKiB": 40800,
+            "samplesNs": {
+              "startup": [
+                141000
+              ]
+            }
+          },
+          {
+            "processMs": 22.640858,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                140833
+              ]
+            }
+          },
+          {
+            "processMs": 22.928983,
+            "peakRssKiB": 40688,
+            "samplesNs": {
+              "startup": [
+                141625
+              ]
+            }
+          },
+          {
+            "processMs": 22.644609,
+            "peakRssKiB": 40768,
+            "samplesNs": {
+              "startup": [
+                140875
+              ]
+            }
+          },
+          {
+            "processMs": 22.232567,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                140125
+              ]
+            }
+          },
+          {
+            "processMs": 22.468817,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                139583
+              ]
+            }
+          },
+          {
+            "processMs": 22.401651,
+            "peakRssKiB": 40768,
+            "samplesNs": {
+              "startup": [
+                140333
+              ]
+            }
+          },
+          {
+            "processMs": 21.987776,
+            "peakRssKiB": 41296,
+            "samplesNs": {
+              "startup": [
+                140750
+              ]
+            }
+          },
+          {
+            "processMs": 24.059858,
+            "peakRssKiB": 40784,
+            "samplesNs": {
+              "startup": [
+                140375
+              ]
+            }
+          },
+          {
+            "processMs": 29.331062,
+            "peakRssKiB": 41216,
+            "samplesNs": {
+              "startup": [
+                142542
+              ]
+            }
+          },
+          {
+            "processMs": 23.080025,
+            "peakRssKiB": 41824,
+            "samplesNs": {
+              "startup": [
+                143625
+              ]
+            }
+          },
+          {
+            "processMs": 22.120109,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                140000
+              ]
+            }
+          },
+          {
+            "processMs": 28.108897,
+            "peakRssKiB": 41824,
+            "samplesNs": {
+              "startup": [
+                137666
+              ]
+            }
+          },
+          {
+            "processMs": 22.360734,
+            "peakRssKiB": 40736,
+            "samplesNs": {
+              "startup": [
+                140792
+              ]
+            }
+          },
+          {
+            "processMs": 24.373858,
+            "peakRssKiB": 40720,
+            "samplesNs": {
+              "startup": [
+                142542
+              ]
+            }
+          },
+          {
+            "processMs": 24.787649,
+            "peakRssKiB": 41808,
+            "samplesNs": {
+              "startup": [
+                141125
+              ]
+            }
+          },
+          {
+            "processMs": 22.8259,
+            "peakRssKiB": 41344,
+            "samplesNs": {
+              "startup": [
+                139708
+              ]
+            }
+          },
+          {
+            "processMs": 24.605525,
+            "peakRssKiB": 41280,
+            "samplesNs": {
+              "startup": [
+                139416
+              ]
+            }
+          },
+          {
+            "processMs": 22.372484,
+            "peakRssKiB": 41792,
+            "samplesNs": {
+              "startup": [
+                139750
+              ]
+            }
+          },
+          {
+            "processMs": 23.981442,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                147959
+              ]
+            }
+          },
+          {
+            "processMs": 22.933817,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                141792
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 0.9253025054931641,
+          "per_call": 1.3425350189208984,
+          "batched_32": 1.344839096069336
+        },
+        "madNsPerUpdate": {
+          "step": 0.0006351470947265625,
+          "per_call": 0.0007152557373046875,
+          "batched_32": 0.000396728515625
+        },
+        "medianPeakRssKiB": 42256,
+        "forks": [
+          {
+            "processMs": 59.991457,
+            "peakRssKiB": 42256,
+            "samplesNs": {
+              "step": [
+                488917,
+                486083,
+                483041,
+                485291,
+                482916,
+                485291,
+                483166,
+                487458,
+                482958
+              ],
+              "per_call": [
+                704791,
+                705208,
+                704791,
+                702083,
+                705958,
+                704250,
+                704250,
+                702041,
+                704208
+              ],
+              "batched_32": [
+                703083,
+                705916,
+                721750,
+                711957,
+                704541,
+                702833,
+                704166,
+                704292,
+                707333
+              ]
+            }
+          },
+          {
+            "processMs": 60.708207,
+            "peakRssKiB": 42320,
+            "samplesNs": {
+              "step": [
+                485958,
+                483500,
+                485458,
+                482833,
+                487375,
+                489333,
+                483125,
+                485541,
+                482874
+              ],
+              "per_call": [
+                704749,
+                704207,
+                702041,
+                705125,
+                704999,
+                815291,
+                702124,
+                706541,
+                703667
+              ],
+              "batched_32": [
+                704667,
+                707499,
+                715083,
+                714124,
+                704916,
+                704874,
+                702124,
+                702082,
+                705041
+              ]
+            }
+          },
+          {
+            "processMs": 58.489875,
+            "peakRssKiB": 42320,
+            "samplesNs": {
+              "step": [
+                484667,
+                483542,
+                482958,
+                484583,
+                482917,
+                485249,
+                483041,
+                486208,
+                482958
+              ],
+              "per_call": [
+                703249,
+                704250,
+                702042,
+                702041,
+                703624,
+                704499,
+                702041,
+                702124,
+                704541
+              ],
+              "batched_32": [
+                705166,
+                707874,
+                717791,
+                712999,
+                706500,
+                704457,
+                702083,
+                703708,
+                703874
+              ]
+            }
+          },
+          {
+            "processMs": 60.276457,
+            "peakRssKiB": 41808,
+            "samplesNs": {
+              "step": [
+                486458,
+                483291,
+                485417,
+                482958,
+                486916,
+                482875,
+                489166,
+                482875,
+                482916
+              ],
+              "per_call": [
+                703750,
+                703666,
+                702082,
+                703666,
+                703708,
+                704291,
+                702291,
+                704041,
+                704833
+              ],
+              "batched_32": [
+                704832,
+                712541,
+                717541,
+                712625,
+                705083,
+                705583,
+                702332,
+                703625,
+                704583
+              ]
+            }
+          },
+          {
+            "processMs": 77.265903,
+            "peakRssKiB": 41312,
+            "samplesNs": {
+              "step": [
+                485375,
+                486041,
+                482958,
+                485999,
+                482958,
+                486083,
+                483083,
+                484792,
+                482917
+              ],
+              "per_call": [
+                703708,
+                704333,
+                703708,
+                702083,
+                704083,
+                707750,
+                705874,
+                702083,
+                703875
+              ],
+              "batched_32": [
+                707791,
+                705416,
+                703208,
+                705916,
+                725249,
+                712500,
+                710083,
+                711541,
+                716416
+              ]
+            }
+          },
+          {
+            "processMs": 64.961871,
+            "peakRssKiB": 42304,
+            "samplesNs": {
+              "step": [
+                483333,
+                487583,
+                485125,
+                482874,
+                485375,
+                482916,
+                489417,
+                482916,
+                488542
+              ],
+              "per_call": [
+                703749,
+                703833,
+                704375,
+                702082,
+                705167,
+                797624,
+                705000,
+                702125,
+                704707
+              ],
+              "batched_32": [
+                705999,
+                714624,
+                719333,
+                713875,
+                702416,
+                704875,
+                703832,
+                704625,
+                702291
+              ]
+            }
+          },
+          {
+            "processMs": 60.328666,
+            "peakRssKiB": 41824,
+            "samplesNs": {
+              "step": [
+                482875,
+                486041,
+                488374,
+                482833,
+                485708,
+                482875,
+                485791,
+                482874,
+                485541
+              ],
+              "per_call": [
+                702166,
+                703999,
+                703582,
+                705041,
+                701999,
+                704333,
+                704916,
+                703874,
+                702083
+              ],
+              "batched_32": [
+                706582,
+                713916,
+                721083,
+                710166,
+                704500,
+                703916,
+                706791,
+                702083,
+                704333
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "native-obfuscator": {
+      "name": "native-obfuscator",
+      "lane": "java",
+      "limits": {},
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 247.734783,
+            "peakRssKiB": 69440,
+            "number": 1,
+            "success": true,
+            "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 237.751748,
+            "peakRssKiB": 68880,
+            "number": 2,
+            "success": true,
+            "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 235.514583,
+            "peakRssKiB": 68864,
+            "number": 3,
+            "success": true,
+            "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 237.458207,
+            "peakRssKiB": 68864,
+            "number": 4,
+            "success": true,
+            "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 237.174124,
+            "peakRssKiB": 69392,
+            "number": 5,
+            "success": true,
+            "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 237.458207,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5,
+        "minimumNativeCoveragePercent": 100.0,
+        "minimumTimedNativeCoveragePercent": 100.0
+      },
+      "artifact": {
+        "bytes": 13885,
+        "sha256": "9fb3b87644eff99b600ccc8d3bf29804f1f978edb2160701b475ddec0b44a768",
+        "nativePayload": [
+          {
+            "entry": "META-INF/native-obfuscator/Runtimebbcca1ac8de7f90e94e64faa0ecb8d90/aarch64-linux/libprotected.so",
+            "bytes": 67952,
+            "compressedBytes": 4747
+          }
+        ],
+        "nativePayloadBytes": 67952,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "native"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "native"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "native"
+            }
+          },
+          "timedPercent": 100.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [
+            "step(I)I",
+            "mix(II)I",
+            "batch(III)I",
+            "conditional(I)I",
+            "accumulate(I)I",
+            "arrayUpdate([III)I",
+            "retainedWithMonitor([II)I"
+          ],
+          "percent": 100.0
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 40.893179,
+        "madProcessMs": 0.9497080000000011,
+        "medianFirstCallMs": 20.294194,
+        "samples": [
+          {
+            "processMs": 40.893179,
+            "peakRssKiB": 46416,
+            "samplesNs": {
+              "startup": [
+                19970986
+              ]
+            }
+          },
+          {
+            "processMs": 47.306259,
+            "peakRssKiB": 46320,
+            "samplesNs": {
+              "startup": [
+                20818402
+              ]
+            }
+          },
+          {
+            "processMs": 43.314969,
+            "peakRssKiB": 45920,
+            "samplesNs": {
+              "startup": [
+                21695985
+              ]
+            }
+          },
+          {
+            "processMs": 39.20343,
+            "peakRssKiB": 46432,
+            "samplesNs": {
+              "startup": [
+                20045611
+              ]
+            }
+          },
+          {
+            "processMs": 40.680096,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                20017319
+              ]
+            }
+          },
+          {
+            "processMs": 40.616804,
+            "peakRssKiB": 45888,
+            "samplesNs": {
+              "startup": [
+                20011653
+              ]
+            }
+          },
+          {
+            "processMs": 43.936594,
+            "peakRssKiB": 46400,
+            "samplesNs": {
+              "startup": [
+                22392984
+              ]
+            }
+          },
+          {
+            "processMs": 40.783179,
+            "peakRssKiB": 46432,
+            "samplesNs": {
+              "startup": [
+                20207944
+              ]
+            }
+          },
+          {
+            "processMs": 40.644637,
+            "peakRssKiB": 46400,
+            "samplesNs": {
+              "startup": [
+                19992986
+              ]
+            }
+          },
+          {
+            "processMs": 39.85718,
+            "peakRssKiB": 45504,
+            "samplesNs": {
+              "startup": [
+                20101778
+              ]
+            }
+          },
+          {
+            "processMs": 40.580971,
+            "peakRssKiB": 46432,
+            "samplesNs": {
+              "startup": [
+                20009903
+              ]
+            }
+          },
+          {
+            "processMs": 40.598596,
+            "peakRssKiB": 46272,
+            "samplesNs": {
+              "startup": [
+                19963069
+              ]
+            }
+          },
+          {
+            "processMs": 40.514096,
+            "peakRssKiB": 45920,
+            "samplesNs": {
+              "startup": [
+                20000528
+              ]
+            }
+          },
+          {
+            "processMs": 41.363179,
+            "peakRssKiB": 46400,
+            "samplesNs": {
+              "startup": [
+                20294194
+              ]
+            }
+          },
+          {
+            "processMs": 39.87993,
+            "peakRssKiB": 45984,
+            "samplesNs": {
+              "startup": [
+                20240236
+              ]
+            }
+          },
+          {
+            "processMs": 45.011052,
+            "peakRssKiB": 46432,
+            "samplesNs": {
+              "startup": [
+                20727611
+              ]
+            }
+          },
+          {
+            "processMs": 39.435764,
+            "peakRssKiB": 45408,
+            "samplesNs": {
+              "startup": [
+                20111819
+              ]
+            }
+          },
+          {
+            "processMs": 40.250305,
+            "peakRssKiB": 45376,
+            "samplesNs": {
+              "startup": [
+                21262235
+              ]
+            }
+          },
+          {
+            "processMs": 41.056638,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                20044902
+              ]
+            }
+          },
+          {
+            "processMs": 42.437678,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "startup": [
+                21217485
+              ]
+            }
+          },
+          {
+            "processMs": 41.669595,
+            "peakRssKiB": 45376,
+            "samplesNs": {
+              "startup": [
+                21725776
+              ]
+            }
+          },
+          {
+            "processMs": 44.177302,
+            "peakRssKiB": 45920,
+            "samplesNs": {
+              "startup": [
+                20091278
+              ]
+            }
+          },
+          {
+            "processMs": 44.642843,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                20400610
+              ]
+            }
+          },
+          {
+            "processMs": 40.756387,
+            "peakRssKiB": 46400,
+            "samplesNs": {
+              "startup": [
+                19984236
+              ]
+            }
+          },
+          {
+            "processMs": 42.33972,
+            "peakRssKiB": 45888,
+            "samplesNs": {
+              "startup": [
+                20469860
+              ]
+            }
+          },
+          {
+            "processMs": 39.858055,
+            "peakRssKiB": 45408,
+            "samplesNs": {
+              "startup": [
+                20492693
+              ]
+            }
+          },
+          {
+            "processMs": 41.164763,
+            "peakRssKiB": 45888,
+            "samplesNs": {
+              "startup": [
+                20973152
+              ]
+            }
+          },
+          {
+            "processMs": 43.883969,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                20437569
+              ]
+            }
+          },
+          {
+            "processMs": 42.947553,
+            "peakRssKiB": 46944,
+            "samplesNs": {
+              "startup": [
+                20305569
+              ]
+            }
+          },
+          {
+            "processMs": 39.943471,
+            "peakRssKiB": 45920,
+            "samplesNs": {
+              "startup": [
+                20631194
+              ]
+            }
+          },
+          {
+            "processMs": 41.294596,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "startup": [
+                20726027
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 3.019886016845703,
+          "per_call": 3.312347412109375,
+          "batched_32": 1.3859272003173828
+        },
+        "madNsPerUpdate": {
+          "step": 0.0007152557373046875,
+          "per_call": 0.0005550384521484375,
+          "batched_32": 0.0003986358642578125
+        },
+        "medianPeakRssKiB": 45968,
+        "forks": [
+          {
+            "processMs": 108.521048,
+            "peakRssKiB": 45936,
+            "samplesNs": {
+              "step": [
+                1581916,
+                1583166,
+                1584582,
+                1584374,
+                1583416,
+                1585999,
+                1582874,
+                1581583,
+                1583249
+              ],
+              "per_call": [
+                1736207,
+                1738040,
+                1738999,
+                1736457,
+                1734790,
+                1736374,
+                1737207,
+                1739291,
+                1735957
+              ],
+              "batched_32": [
+                721041,
+                724208,
+                746583,
+                726917,
+                724875,
+                726458,
+                726666,
+                726333,
+                724833
+              ]
+            }
+          },
+          {
+            "processMs": 107.66984,
+            "peakRssKiB": 46448,
+            "samplesNs": {
+              "step": [
+                1581290,
+                1582916,
+                1583290,
+                1585333,
+                1582124,
+                1583749,
+                1581540,
+                1584999,
+                1583290
+              ],
+              "per_call": [
+                1739207,
+                1739415,
+                1738416,
+                1734624,
+                1736999,
+                1737748,
+                1739707,
+                1737457,
+                1736457
+              ],
+              "batched_32": [
+                720333,
+                723416,
+                750041,
+                729125,
+                732666,
+                727249,
+                726625,
+                724833,
+                726541
+              ]
+            }
+          },
+          {
+            "processMs": 108.01159,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "step": [
+                1581207,
+                1585749,
+                1583416,
+                1582541,
+                1654457,
+                1583457,
+                1581874,
+                1584291,
+                1583248
+              ],
+              "per_call": [
+                1737832,
+                1738082,
+                1739499,
+                1734999,
+                1738665,
+                1736291,
+                1736915,
+                1735124,
+                1735374
+              ],
+              "batched_32": [
+                720583,
+                723041,
+                744124,
+                727916,
+                728125,
+                727083,
+                724875,
+                724916,
+                726666
+              ]
+            }
+          },
+          {
+            "processMs": 105.621425,
+            "peakRssKiB": 45968,
+            "samplesNs": {
+              "step": [
+                1584416,
+                1584457,
+                1581499,
+                1586999,
+                1660290,
+                1583124,
+                1583665,
+                1581999,
+                1582457
+              ],
+              "per_call": [
+                1736790,
+                1736374,
+                1737499,
+                1736874,
+                1736333,
+                1734582,
+                1737415,
+                1737624,
+                1737707
+              ],
+              "batched_32": [
+                720916,
+                740000,
+                735958,
+                729292,
+                724874,
+                727750,
+                726417,
+                726375,
+                724833
+              ]
+            }
+          },
+          {
+            "processMs": 105.436259,
+            "peakRssKiB": 46960,
+            "samplesNs": {
+              "step": [
+                1581999,
+                1582957,
+                1581582,
+                1585290,
+                1584708,
+                1581832,
+                1584249,
+                1581624,
+                1582041
+              ],
+              "per_call": [
+                1736915,
+                1737415,
+                1735373,
+                1736499,
+                1738791,
+                1736665,
+                1735999,
+                1735666,
+                1736624
+              ],
+              "batched_32": [
+                720833,
+                721957,
+                753041,
+                728750,
+                728083,
+                724832,
+                724750,
+                728124,
+                728000
+              ]
+            }
+          },
+          {
+            "processMs": 104.14076,
+            "peakRssKiB": 46976,
+            "samplesNs": {
+              "step": [
+                1580957,
+                1587332,
+                1586332,
+                1596374,
+                1583957,
+                1581624,
+                1584291,
+                1583291,
+                1583748
+              ],
+              "per_call": [
+                1734790,
+                1735165,
+                1737416,
+                1740541,
+                1744290,
+                1734832,
+                1736123,
+                1736082,
+                1737498
+              ],
+              "batched_32": [
+                718875,
+                725416,
+                744999,
+                728708,
+                724833,
+                724958,
+                727875,
+                729416,
+                726416
+              ]
+            }
+          },
+          {
+            "processMs": 105.87355,
+            "peakRssKiB": 45920,
+            "samplesNs": {
+              "step": [
+                1581332,
+                1585458,
+                1582498,
+                1583832,
+                1582832,
+                1581124,
+                1582415,
+                1582708,
+                1581874
+              ],
+              "per_call": [
+                1738249,
+                1735165,
+                1737124,
+                1737665,
+                1736332,
+                1735082,
+                1735124,
+                1736040,
+                1737041
+              ],
+              "batched_32": [
+                720875,
+                738875,
+                729082,
+                726458,
+                724917,
+                727416,
+                726917,
+                727166,
+                724750
+              ]
+            }
+          }
+        ]
+      },
+      "relativeTo": "java-original",
+      "comparison": {
+        "artifactGrowthPercent": 212.2329660445244,
+        "startupIncreaseMs": 17.959362000000002,
+        "runtimeOverheadPercent": {
+          "step": 226.36743107446534,
+          "per_call": 146.72335286805188,
+          "batched_32": 3.0552431415875825
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 2.094583511352539,
+          "per_call": 1.9698123931884766,
+          "batched_32": 0.041088104248046875
+        },
+        "peakRssOverheadPercent": 8.784551306323362
+      },
+      "toolVersionSummary": "native-obfuscator 0.0.0-dev"
+    },
+    "radioegor-3_5_4r": {
+      "name": "radioegor-3_5_4r",
+      "lane": "java",
+      "relativeTo": "native-obfuscator",
+      "limits": {
+        "minNativeCoveragePercent": 100,
+        "minBuildSuccessPercent": 100
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 1108.785922,
+            "peakRssKiB": 121792,
+            "number": 1,
+            "success": true,
+            "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See the probe-637-1 logs"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1125.190077,
+            "peakRssKiB": 122112,
+            "number": 2,
+            "success": true,
+            "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See the probe-637-1 logs"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1054.449669,
+            "peakRssKiB": 121584,
+            "number": 3,
+            "success": true,
+            "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See the probe-637-1 logs"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1139.455484,
+            "peakRssKiB": 122240,
+            "number": 4,
+            "success": true,
+            "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See the probe-637-1 logs"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1158.913095,
+            "peakRssKiB": 121520,
+            "number": 5,
+            "success": true,
+            "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See the probe-637-1 logs"
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 1125.190077,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5,
+        "minimumNativeCoveragePercent": 100.0,
+        "minimumTimedNativeCoveragePercent": 100.0
+      },
+      "artifact": {
+        "bytes": 21312,
+        "sha256": "c3398e5127865b09f9f50e14f6984e5869d8a1580decb9726bf0a8eb927215b4",
+        "nativePayload": [
+          {
+            "entry": "comparison-native/arm64-linux.so",
+            "bytes": 68848,
+            "compressedBytes": 14914
+          }
+        ],
+        "nativePayloadBytes": 68848,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "native"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "native"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "native"
+            }
+          },
+          "timedPercent": 100.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [
+            "step(I)I",
+            "mix(II)I",
+            "batch(III)I",
+            "conditional(I)I",
+            "accumulate(I)I",
+            "arrayUpdate([III)I",
+            "retainedWithMonitor([II)I"
+          ],
+          "percent": 100.0
+        }
+      },
+      "semanticMatch": false,
+      "checksums": {},
+      "comparison": {
+        "artifactGrowthPercent": 53.48937702556715
+      },
+      "toolVersionSummary": "Radioegor146 source revision b3b3a40ac27c78e343631b078fa62f932edd09ff\nnative-obfuscator 3.5.4r\ncmake version 4.3.0\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake).\nc++ (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    }
+  },
+  "outcome": "Radioegor146 converted 7/7 selected methods and produced reproducible builds, but failed semantic probe probe-637-1 with IllegalAccessError while AnalysisWorkload accessed private AnalysisWorkload$Kernel.state. The runner withheld startup and steady-state timings for this case."
+}
