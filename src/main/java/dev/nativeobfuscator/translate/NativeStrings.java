@@ -2,106 +2,80 @@ package dev.nativeobfuscator.translate;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.spec.ChaCha20ParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import java.security.NoSuchAlgorithmException;
 
-/** Encrypts short UTF-16 string loads with a per-site ChaCha20 keystream before the generated C is compiled. */
+/** Encrypts direct UTF-16 string loads with a per-site ChaCha20 keystream before the generated C is compiled. */
 final class NativeStrings {
-    private static final int MAX_UNITS = 512;
+    // A class-file CONSTANT_Utf8 payload is at most 65,535 bytes.
+    private static final int MAX_UNITS = 65_535;
 
     private NativeStrings() {}
 
-    static boolean eligible(String value) {
-        return !value.isEmpty() && value.length() <= MAX_UNITS;
-    }
-
     record Encoded(String declaration, String call) {}
+    record Material(byte[] key, byte[] nonce) {}
 
-    static Encoded encode(String text, int instructionIndex, int methodKey, long seed) {
-        byte[] key = digest("native-obfuscator/string-key", seed, methodKey, instructionIndex);
-        byte[] nonce = digest("native-obfuscator/string-nonce", seed, methodKey, instructionIndex);
-        byte[] plain = new byte[text.length() * 2];
-        for (int i = 0; i < text.length(); i++) {
-            char unit = text.charAt(i);
-            plain[2 * i] = (byte) (unit >>> 8);
-            plain[2 * i + 1] = (byte) unit;
-        }
-        byte[] cipher = crypt(key, nonce, plain);
+    static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed) {
+        byte[] plain = utf16(text);
+        if (text.length() > MAX_UNITS) throw new IllegalArgumentException("Invalid class-file string length");
+        var material = material(method, symbol, instructionIndex, seed, plain);
+        byte[] cipher = crypt(material.key(), material.nonce(), plain);
         var bytes = new StringBuilder();
         for (int i = 0; i < cipher.length; i++) {
             if (i != 0) bytes.append(", ");
             bytes.append(cipher[i] & 0xff);
         }
+        if (cipher.length == 0) bytes.append('0');
         var words = new StringBuilder();
-        for (int i = 0; i < 8; i++) words.append(Integer.toUnsignedString(word(key, i))).append(", ");
-        for (int i = 0; i < 3; i++) words.append(Integer.toUnsignedString(word(nonce, i))).append(", ");
+        for (int i = 0; i < 8; i++) words.append(Integer.toUnsignedString(word(material.key(), i))).append(", ");
+        for (int i = 0; i < 3; i++) words.append(Integer.toUnsignedString(word(material.nonce(), i))).append(", ");
         words.setLength(words.length() - 2);
-        String declaration = "static const unsigned char masked[] = {" + bytes + "};"
-            + " static const uint32_t masked_key[] = {" + words + "};";
+        String declaration = "static const volatile unsigned char masked[] = {" + bytes + "};"
+            + " static const volatile uint32_t masked_key[] = {" + words + "};";
         String call = "masked_string(env, masked, " + plain.length + ", masked_key)";
         return new Encoded(declaration, call);
     }
 
-    private static byte[] digest(String domain, long seed, int methodKey, int instructionIndex) {
+    static Material material(String method, String symbol, int instructionIndex, long seed, byte[] plain) {
         try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            digest.update(domain.getBytes(StandardCharsets.US_ASCII));
-            digest.update(ByteBuffer.allocate(16).putLong(seed).putInt(methodKey).putInt(instructionIndex).array());
-            return digest.digest();
+            var digest = MessageDigest.getInstance("SHA-512");
+            digest.update("native-obfuscator/native-string/v2\0".getBytes(StandardCharsets.US_ASCII));
+            digest.update(ByteBuffer.allocate(12).putLong(seed).putInt(instructionIndex).array());
+            update(digest, utf16(method));
+            update(digest, utf16(symbol));
+            update(digest, plain);
+            byte[] bytes = digest.digest();
+            return new Material(Arrays.copyOf(bytes, 32), Arrays.copyOfRange(bytes, 32, 44));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
     }
 
+    private static void update(MessageDigest digest, byte[] bytes) {
+        digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());
+        digest.update(bytes);
+    }
+
+    private static byte[] utf16(String text) {
+        // Charset encoders can replace unpaired surrogates. Preserve every code unit.
+        var bytes = ByteBuffer.allocate(text.length() * 2);
+        for (int i = 0; i < text.length(); i++) bytes.putChar(text.charAt(i));
+        return bytes.array();
+    }
+
     static byte[] crypt(byte[] key, byte[] nonce, byte[] plain) {
-        int[] working = new int[16];
-        // RFC 8439 numbers the first keystream block as counter 1.
-        working[12] = 1;
-        working[0] = 0x61707865;
-        working[1] = 0x3320646e;
-        working[2] = 0x79622d32;
-        working[3] = 0x6b206574;
-        for (int i = 0; i < 8; i++) working[4 + i] = word(key, i);
-        for (int i = 0; i < 3; i++) working[13 + i] = word(nonce, i);
-        byte[] out = new byte[plain.length];
-        int offset = 0;
-        while (offset < out.length) {
-            int[] block = block(working);
-            working[12]++;
-            for (int word = 0; word < 16 && offset < out.length; word++) {
-                int value = block[word];
-                for (int shift = 0; shift < 32 && offset < out.length; shift += 8)
-                    out[offset] = (byte) (plain[offset++] ^ (value >>> shift));
-            }
+        try {
+            Cipher cipher = Cipher.getInstance("ChaCha20");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "ChaCha20"), new ChaCha20ParameterSpec(nonce, 1));
+            return cipher.doFinal(plain);
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("ChaCha20 encryption failed", failure);
         }
-        return out;
-    }
-
-    private static int[] block(int[] state) {
-        int[] block = state.clone();
-        for (int round = 0; round < 10; round++) {
-            quarter(block, 0, 4, 8, 12);
-            quarter(block, 1, 5, 9, 13);
-            quarter(block, 2, 6, 10, 14);
-            quarter(block, 3, 7, 11, 15);
-            quarter(block, 0, 5, 10, 15);
-            quarter(block, 1, 6, 11, 12);
-            quarter(block, 2, 7, 8, 13);
-            quarter(block, 3, 4, 9, 14);
-        }
-        for (int i = 0; i < 16; i++) block[i] += state[i];
-        return block;
-    }
-
-    private static void quarter(int[] state, int a, int b, int c, int d) {
-        state[a] += state[b];
-        state[d] = Integer.rotateLeft(state[d] ^ state[a], 16);
-        state[c] += state[d];
-        state[b] = Integer.rotateLeft(state[b] ^ state[c], 12);
-        state[a] += state[b];
-        state[d] = Integer.rotateLeft(state[d] ^ state[a], 8);
-        state[c] += state[d];
-        state[b] = Integer.rotateLeft(state[b] ^ state[c], 7);
     }
 
     private static int word(byte[] bytes, int index) {
@@ -138,46 +112,63 @@ final class NativeStrings {
                 for (int i = 0; i < 16; i++) output[i] += input[i];
             }
 
-            static jobject masked_string(JNIEnv *env, const unsigned char *cipher, jsize bytes, const uint32_t *params) {
-                if (bytes <= 0 || bytes > %d || (bytes & 1) != 0) return NULL;
-                if ((*env)->PushLocalFrame(env, 3) < 0) return NULL;
-                unsigned char plain[%d];
+            static void decode_string(const volatile unsigned char *cipher, jsize length,
+                                      const volatile uint32_t *params, jchar *units) {
                 uint32_t state[16] = {
                     UINT32_C(0x61707865), UINT32_C(0x3320646e), UINT32_C(0x79622d32), UINT32_C(0x6b206574),
                     params[0], params[1], params[2], params[3], params[4], params[5], params[6], params[7],
                     UINT32_C(1), params[8], params[9], params[10]
                 };
-                uint32_t block[16];
-                jsize produced = 0;
-                while (produced < bytes) {
+                for (jsize offset = 0; offset < length;) {
+                    uint32_t block[16];
                     chacha_block(state, block);
                     state[12]++;
-                    for (int word = 0; word < 16 && produced < bytes; word++) {
-                        uint32_t value = block[word];
-                        for (int shift = 0; shift < 32 && produced < bytes; shift += 8) {
-                            plain[produced] = (unsigned char)(cipher[produced] ^ ((value >> shift) & 0xff));
-                            produced++;
-                        }
+                    for (int i = 0; i < 32 && offset < length; i++, offset++) {
+                        uint32_t pair = block[i / 2] >> (16 * (i %% 2));
+                        uint32_t high = cipher[2 * offset] ^ (pair & UINT32_C(255));
+                        uint32_t low = cipher[2 * offset + 1] ^ ((pair >> 8) & UINT32_C(255));
+                        units[offset] = (jchar)((high << 8) | low);
                     }
                 }
-                jchar units[%d];
+            }
+
+            static jobject masked_string(JNIEnv *env, const volatile unsigned char *cipher, jsize bytes,
+                                         const volatile uint32_t *params) {
+                if (bytes < 0 || bytes > %d || (bytes & 1) != 0) {
+                    jclass error = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
+                    if (error != NULL) {
+                        (*env)->ThrowNew(env, error, "Invalid native string length");
+                        (*env)->DeleteLocalRef(env, error);
+                    }
+                    return NULL;
+                }
+                if ((*env)->PushLocalFrame(env, 2) < 0) return NULL;
+                jchar small[128];
                 jsize length = bytes / 2;
-                for (jsize i = 0; i < length; i++)
-                    units[i] = (jchar)(((uint32_t)plain[2 * i] << 8) | plain[2 * i + 1]);
-                jstring string = (*env)->NewString(env, units, length);
-                jobject interned = NULL;
-                if (string != NULL && !(*env)->ExceptionCheck(env)) {
-                    jclass type = (*env)->GetObjectClass(env, string);
-                    if (type != NULL && !(*env)->ExceptionCheck(env)) {
-                        jmethodID method = (*env)->GetMethodID(env, type, "intern", "()Ljava/lang/String;");
-                        if (method != NULL && !(*env)->ExceptionCheck(env))
-                            interned = (*env)->CallObjectMethodA(env, string, method, NULL);
-                    }
+                jchar *units = length <= 128 ? small : malloc((size_t)length * sizeof *units);
+                if (units == NULL) {
+                    jclass error = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
+                    if (error != NULL) (*env)->ThrowNew(env, error, "Native string buffer");
+                    return (*env)->PopLocalFrame(env, NULL);
                 }
+                if (length != 0) decode_string(cipher, length, params, units);
+                jstring string = (*env)->NewString(env, units, length);
+                if (units != small) free(units);
+                if (string == NULL || (*env)->ExceptionCheck(env))
+                    return (*env)->PopLocalFrame(env, NULL);
+
+                jclass type = (*env)->GetObjectClass(env, string);
+                if (type == NULL || (*env)->ExceptionCheck(env))
+                    return (*env)->PopLocalFrame(env, NULL);
+                jmethodID method = (*env)->GetMethodID(env, type, "intern", "()Ljava/lang/String;");
+                if (method == NULL || (*env)->ExceptionCheck(env))
+                    return (*env)->PopLocalFrame(env, NULL);
+                (*env)->DeleteLocalRef(env, type);
+                jobject interned = (*env)->CallObjectMethodA(env, string, method, NULL);
                 if ((*env)->ExceptionCheck(env)) interned = NULL;
                 return (*env)->PopLocalFrame(env, interned);
             }
 
-            """.formatted(MAX_UNITS * 2, MAX_UNITS * 2, MAX_UNITS);
+            """.formatted(MAX_UNITS * 2);
     }
 }

@@ -79,17 +79,31 @@ javap -p -s -classpath input.jar my.mod.Math
   caught exception transfers through a seeded switch in the generated C. It
   works with the default C pipeline and `--emit-c`. Measure hot loops before
   using it in production. JSON key is `nativeFlowSeed`.
-- `--native-string-seed 42` masks direct string loads of 1–512 UTF-16 code units
-  in converted methods. The native implementation reconstructs each string
-  and interns it, so identity comparisons still work. Repeat the option
-  for `verify` or `apply`. JSON key is `nativeStringSeed`. Each site is
-  encrypted with its own ChaCha20 keystream derived from the seed, so stored
-  bytes share no keystream between sites, but a running process can still
-  reconstruct the text. Decoding adds JNI work; eligible loop sites reuse the
-  interned reference within a native invocation.
-- `--jvm-string-seed` covers eligible literals that remain in JVM method
-  bodies or bridges. For example, strings in bootstrap arguments and field
-  constants can remain visible. Keep secrets out of the release.
+- `--native-string-seed 42` encrypts direct string loads emitted in converted
+  methods, including empty strings and any length representable in a class-file
+  string constant. The decoder preserves UTF-16 code units, including embedded
+  nulls and unpaired surrogates, and interns the result. Repeat the option for
+  `verify` and `apply`. JSON key is `nativeStringSeed`.
+- The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
+  through Java's cryptography provider. SHA-512 derives the per-site key and nonce
+  from the seed, full method identity, generated symbol, instruction index, and
+  UTF-16 contents. Identical inputs and settings reproduce the result. Repeated
+  literals and loop loads can share up to 32 invocation-local JNI handles per
+  method. Each invocation has independent state, so unloading a class loader
+  requires no string cache cleanup.
+- JSON lines report protected load sites and count JVM loads, field constant
+  values, and literal bootstrap arguments still present in the output classes.
+  Retained methods, constructor-expression bridges, bootstrap recipes and
+  arguments, field `ConstantValue` attributes, annotations, and resources can
+  still expose text. Inlined static constants are eligible where they become
+  direct loads in a converted method. The original field constant and copies
+  in other classes remain independently visible. Changing field or bootstrap
+  data can change initialization, linkage, or what existing callers observe.
+  `--jvm-string-seed` separately covers eligible loads in JVM bodies and bridges.
+- The native library ships the material it needs to decrypt its literals.
+  Anyone who can inspect the binary or observe the running application can
+  recover them. Keep credentials, API keys, and other secrets out of shipped
+  artifacts. Use `audit-release --scan-native` to check for known literals.
 
 The CLI requires Java 21 or later. The injected JNI loader and analysis
 manifest are compiled for Java 11. Use an input JAR and application

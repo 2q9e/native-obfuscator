@@ -12,3 +12,15 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$jdk/javac" --release 21 -Xlint:all -Werror -cp "$libs/*" -d "$work/classes" "$here/ChaChaVector.java"
 "$jdk/java" -Xverify:all -cp "$work/classes:$libs/*" dev.nativeobfuscator.translate.ChaChaVector
+
+"$jdk/java" -cp "$work/classes:$libs/*" dev.nativeobfuscator.translate.ChaChaVector emit > "$work/native-strings.inc"
+case "$(uname -s)" in
+    Darwin) platform=darwin ;;
+    Linux) platform=linux ;;
+    *) echo 'Native vector requires a Linux or macOS C compiler' >&2; exit 1 ;;
+esac
+for optimization in -O0 -O2 -Os; do
+    "${CC:-cc}" -std=c11 "$optimization" -Wall -Wextra -Werror -I"$work" \
+        -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/$platform" "$here/native-vector.c" -o "$work/vector"
+    "$work/vector"
+done

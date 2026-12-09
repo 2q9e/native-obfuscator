@@ -213,6 +213,9 @@ final class Protector {
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
                             required ? "generated" : "input"));
+                        if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
+                            report.accept(new Decision(name, "native-string-protected",
+                                compiled.protectedStrings() + " direct string load sites"));
                         if (utilityFamily != null)
                             report.accept(new Decision(name, "analysis-utility", utilityFamily, metrics));
                     } catch (MethodCompiler.Unsupported failure) {
@@ -303,6 +306,10 @@ final class Protector {
             packaged.putAll(metadataDecoys);
             if (!metadataDecoys.isEmpty())
                 Archive.preflight(packaged, 0, config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
+            if (config.nativeStringSeed != null) {
+                var retained = NativeStringCoverage.inspect(packaged, Set.of(loader + ".class", manifestClass));
+                report.accept(new Decision(null, "native-string-retained", retained));
+            }
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             var llvmTargets = new ArrayList<LlvmTargetReport>();
@@ -469,7 +476,7 @@ final class Protector {
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
-            digest.update(("native strings " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
+            digest.update(("native strings v2 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));

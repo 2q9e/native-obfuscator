@@ -36,14 +36,19 @@ public final class MethodCompiler {
         private final BitSet candidates = new BitSet();
         private final StringBuilder declarations = new StringBuilder();
         private final Map<MemberLookup, Integer> occurrences = new java.util.HashMap<>();
+        private final Map<String, Integer> literalOccurrences = new java.util.HashMap<>();
+        private final Map<String, String> literals = new java.util.HashMap<>();
         private final Map<MemberLookup, String> shared = new java.util.HashMap<>();
         private int slots;
+        private int protectedStrings;
 
         CallLookups(ClassNode owner, MethodNode method, Map<LabelNode, Integer> backEdges) {
             // Include the instruction interval covered by each backward transfer.
             backEdges.forEach((target, source) -> candidates.set(method.instructions.indexOf(target), source + 1));
             for (var insn : method.instructions) {
-                if (insn instanceof FieldInsnNode field && field.owner.equals(owner.name))
+                if (insn instanceof LdcInsnNode constant && constant.cst instanceof String text)
+                    literalOccurrences.merge(text, 1, Integer::sum);
+                else if (insn instanceof FieldInsnNode field && field.owner.equals(owner.name))
                     occurrences.merge(MemberLookup.field(field), 1, Integer::sum);
                 else if (insn instanceof MethodInsnNode call && call.owner.equals(owner.name))
                     occurrences.merge(MemberLookup.method(call), 1, Integer::sum);
@@ -67,8 +72,15 @@ public final class MethodCompiler {
             return slot(instructionIndex, "jmethodID", "cached_method_");
         }
 
-        String stringSlot(int instructionIndex) {
-            return slot(instructionIndex, "jobject", "cached_string_");
+        String stringSlot(int instructionIndex, String text) {
+            String existing = literals.get(text);
+            if (existing != null) return existing;
+            if (literals.size() >= MAX_SLOTS || !candidates.get(instructionIndex)
+                && literalOccurrences.getOrDefault(text, 0) < 2) return null;
+            String name = "cached_string_" + instructionIndex;
+            line(declarations, "jobject " + name + " = NULL;");
+            literals.put(text, name);
+            return name;
         }
 
         private String slot(int instructionIndex, String type, String prefix) {
@@ -95,7 +107,7 @@ public final class MethodCompiler {
         return compile(owner, method, symbol, "", null);
     }
 
-    public record Compilation(String code, List<MethodNode> bridges) {
+    public record Compilation(String code, List<MethodNode> bridges, int protectedStrings) {
         public Compilation {
             bridges = List.copyOf(bridges);
         }
@@ -103,7 +115,7 @@ public final class MethodCompiler {
 
     public static String compile(ClassNode owner, MethodNode method, String symbol,
                                  String methodAttribute, WrappingOperation wrappingOperation) throws Unsupported {
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null);
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null).code();
     }
 
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
@@ -127,8 +139,7 @@ public final class MethodCompiler {
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
         var bridges = new JvmBridges(owner, method);
-        String code = compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed);
-        return new Compilation(code, bridges.methods());
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed);
     }
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method) throws Unsupported {
@@ -152,7 +163,7 @@ public final class MethodCompiler {
         return List.of();
     }
 
-    private static String compile(ClassNode owner, MethodNode method, String symbol,
+    private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
                                   JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
         if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
@@ -277,7 +288,7 @@ public final class MethodCompiler {
                             for (int argument = i + 2; argument < end; argument++)
                                 emit(code, owner, method, insns[argument], frames[argument], facts == null ? null : facts[argument],
                                     type.getReturnType(), argument,
-                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed);
+                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed, symbol);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
                                 false, lookups.slot(i), -2);
                         } else {
@@ -291,7 +302,7 @@ public final class MethodCompiler {
                     } else {
                         emit(code, owner, method, insn, frames[i], facts == null ? null : facts[i], type.getReturnType(), i,
                             wrappingOperation, bridges,
-                            failure, references, lookups, transfer, stringSeed);
+                            failure, references, lookups, transfer, stringSeed, symbol);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -319,7 +330,8 @@ public final class MethodCompiler {
             line(code, "}");
         }
         code.insert(capacityOffset, setup);
-        return code.append("}\n\n").toString();
+        return new Compilation(code.append("}\n\n").toString(), bridges == null ? List.of() : bridges.methods(),
+            lookups.protectedStrings);
     }
 
     private static void emitLocalCleanup(StringBuilder code, List<Integer> live) {
@@ -362,7 +374,7 @@ public final class MethodCompiler {
                              Frame<BasicValue> frame, Frame<BasicValue> facts, Type result, int instructionIndex,
                              WrappingOperation wrappingOperation, JvmBridges bridges,
                              Supplier<String> failure, ReferenceResult references, CallLookups lookups,
-                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed) throws Unsupported {
+                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed, String symbol) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -382,20 +394,22 @@ public final class MethodCompiler {
             case LDC -> {
                 var constant = (LdcInsnNode) insn;
                 Type type = JvmBridges.linkedConstantType(constant);
-                if (stringSeed != null && constant.cst instanceof String text && NativeStrings.eligible(text)) {
-                    int methodKey = (owner.name + "#" + method.name + method.desc).hashCode();
-                    var literal = NativeStrings.encode(text, instructionIndex, methodKey, stringSeed);
+                if (stringSeed != null && constant.cst instanceof String text) {
+                    lookups.protectedStrings++;
+                    var literal = NativeStrings.encode(text, owner.name + "#" + method.name + method.desc,
+                        symbol, instructionIndex, stringSeed);
                     line(code, "{");
                     line(code, literal.declaration());
-                    String cache = lookups.stringSlot(instructionIndex);
+                    String cache = lookups.stringSlot(instructionIndex, text);
                     if (cache == null) {
                         emitReferenceResult(code, out + ".r", literal.call(), failure, references);
                     } else {
                         // Pin one local for this invocation. The ordinary cleanup plan only
                         // tracks transient handles and must leave the cached handle alive.
                         line(code, "if (" + cache + " == NULL) {");
-                        line(code, cache + " = " + literal.call() + ";");
+                        line(code, "jobject decoded = " + literal.call() + ";");
                         pending(code, failure);
+                        line(code, cache + " = decoded;");
                         line(code, "}");
                         line(code, out + ".r = " + cache + ";");
                     }
@@ -1281,6 +1295,7 @@ public final class MethodCompiler {
         return """
             #include <jni.h>
             #include <stdint.h>
+            #include <stdlib.h>
             #include <math.h>
             #include <string.h>
             #include <stdio.h>
