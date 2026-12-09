@@ -112,6 +112,19 @@ The CLI requires Java 21 or later. The injected JNI loader and analysis
 manifest are compiled for Java 11. Use an input JAR and application
 dependencies compatible with the JVM that runs your protected artifact.
 
+## Select a static initializer
+
+Use an exact signature such as `--include 'app/Numbers#<clinit>()V'` with
+`analyze` first. The supported subset is straight-line integer and long
+computation that writes the class's own private mutable nonvolatile integer
+or long fields. The JVM still initializes the class, registers the native
+methods, and invokes a private native helper from the initializer. It also
+owns initialization locking and error propagation.
+
+Initializers with final field writes, field reads, calls, object allocation,
+branches, or exception handlers remain in Java with `--unsupported retain`.
+Class annotation selection still leaves initializers out.
+
 ## Optional file padding
 
 Use `--padding-count N` to add between 0 and 1,000 utility classes. A positive count enables padding. `--padding on` defaults to 12 classes when no count is supplied. `--padding off` and `--padding-count 0` disable it. Conflicting combinations are rejected. Interactive JAR builds prompt when neither option is supplied, and non-interactive builds default to off. JSON accepts `"paddingCount": 12` and `"paddingSeed": 42`, as well as the legacy `"padding": "on"` or `"off"`.

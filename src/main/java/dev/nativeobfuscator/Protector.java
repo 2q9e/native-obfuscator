@@ -3,6 +3,7 @@ package dev.nativeobfuscator;
 import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
 import dev.nativeobfuscator.translate.MethodCompiler;
+import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -196,15 +197,16 @@ final class Protector {
                         }
                         if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                         serialization.requireCompatible(method);
-                        if (!compiled.bridges().isEmpty() && node.methods.size() + bridgeCount + compiled.bridges().size() >= 65535)
-                            throw new MethodCompiler.Unsupported("generated JVM bridges exceed the class method limit");
+                        int addedMethods = compiled.bridges().size() + (method.name.equals(NativeInitializer.NAME) ? 1 : 0);
+                        if (node.methods.size() + bridgeCount + addedMethods > 65535)
+                            throw new MethodCompiler.Unsupported("generated methods exceed the class method limit");
                         if (site != null) {
                             nativePlan.accept(site);
                             report.accept(new Decision(name, site.enabled() ? "native-helper-planned" : "native-helper-skipped",
                                 site.enabled() ? site.helperCount() + " helpers for a wrapping operation in the return value" : site.reason(), metrics));
                         }
                         bindings.add(new Binding(method, symbol, compiled.code(), compiled.bridges()));
-                        bridgeCount += compiled.bridges().size();
+                        bridgeCount += addedMethods;
                         if (!config.analyze && config.llvmPlugin == null)
                             System.err.println("native-obfuscator: method=" + name + " function=" + symbol
                                 + " profile=compatibility transformed=0");
@@ -685,12 +687,22 @@ final class Protector {
     private static byte[] rewrite(ClassNode node, String loader, int id, List<Binding> bindings) {
         for (Binding binding : bindings) {
             MethodNode method = binding.method;
-            method.access |= ACC_NATIVE;
+            boolean initializer = method.name.equals(NativeInitializer.NAME);
+            if (!initializer) method.access |= ACC_NATIVE;
             method.instructions.clear();
             method.tryCatchBlocks.clear();
             method.localVariables = null;
             method.visibleLocalVariableAnnotations = null;
             method.invisibleLocalVariableAnnotations = null;
+            if (initializer) {
+                var helper = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_NATIVE | ACC_SYNTHETIC,
+                    NativeInitializer.HELPER, NativeInitializer.DESCRIPTOR, null, null);
+                node.methods.add(node.methods.indexOf(method) + 1, helper);
+                method.instructions.add(new MethodInsnNode(INVOKESTATIC, node.name, helper.name, helper.desc, false));
+                method.instructions.add(new InsnNode(RETURN));
+                method.maxLocals = 0;
+                method.maxStack = 0;
+            }
             node.methods.addAll(binding.bridges);
         }
         MethodNode init = node.methods.stream().filter(method -> method.name.equals("<clinit>"))
@@ -754,7 +766,7 @@ final class Protector {
         var bytes = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(bytes)) {
             for (Binding binding : bindings) {
-                out.writeUTF(binding.method.name);
+                out.writeUTF(binding.method.name.equals(NativeInitializer.NAME) ? NativeInitializer.HELPER : binding.method.name);
                 out.writeByte(0);
                 out.writeUTF(binding.method.desc);
                 out.writeByte(0);

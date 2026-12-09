@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
@@ -282,14 +283,21 @@ final class Workflow {
                     errors.add("Unexpected modification to original JAR entry " + entry.getKey());
             }
         }
+        var expectedNative = new HashSet<String>();
+        String initializer = "#" + NativeInitializer.NAME + NativeInitializer.DESCRIPTOR;
         for (String method : expected) {
-            if (!stagedNative.contains(method))
-                errors.add("Selected method is not native in staged JAR: " + method);
-            if (!addedNative.contains(method))
+            String nativeMethod = method.endsWith(initializer)
+                ? method.substring(0, method.length() - initializer.length()) + "#"
+                    + NativeInitializer.HELPER + NativeInitializer.DESCRIPTOR
+                : method;
+            expectedNative.add(nativeMethod);
+            if (!stagedNative.contains(nativeMethod))
+                errors.add("Selected method has no native implementation in staged JAR: " + method);
+            if (!addedNative.contains(nativeMethod))
                 errors.add("Selected method was already native or is absent from the staged JAR: " + method);
         }
         for (String method : addedNative) {
-            if (!expected.contains(method))
+            if (!expectedNative.contains(method))
                 errors.add("Unexpected method became native: " + method);
         }
 

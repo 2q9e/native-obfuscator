@@ -158,6 +158,10 @@ public final class MethodCompiler {
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
                                                     ReferenceHierarchy hierarchy, Long stringSeed) throws Unsupported {
+        if (method.name.equals(NativeInitializer.NAME)) {
+            NativeInitializer.check(owner, method);
+            return List.of();
+        }
         // Use the same verified reachability and deterministic naming as native emission.
         if (!method.tryCatchBlocks.isEmpty())
             return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed).bridges();
@@ -171,7 +175,8 @@ public final class MethodCompiler {
     private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
                                   JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
-        if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
+        if (method.name.equals(NativeInitializer.NAME)) NativeInitializer.check(owner, method);
+        else if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("initializer, abstract method, or already native");
         if (method.instructions.size() > 12000 || method.maxLocals > 1024 || method.maxStack > 1024)
             throw new Unsupported("method exceeds translation limits");
