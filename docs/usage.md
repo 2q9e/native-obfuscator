@@ -201,7 +201,7 @@ artifact under the intended loader before release.
 
 Use `--jvm-keep keep.txt` (JSON `jvmKeep`) for classes referenced by reflection, runtime plugins,
 or custom loader metadata. Put one slash-separated internal class name per line, using its final
-name after any class map. Lines beginning with `#` are comments. This list applies to the optional
+name after any class map; the pre-remap name is accepted as well. Lines beginning with `#` are comments. This list applies to the optional
 JVM passes. Use `--exclude` for JNI conversion and repeat the keep file when verifying the output.
 
 Set `--jvm-private-method-seed 42` (JSON `jvmPrivateMethodSeed`) to rename eligible private
