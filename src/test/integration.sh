@@ -311,5 +311,11 @@ cmp "$work/flow.expected" "$work/flow.actual"
 "$tool" protect --input "$work/flow.jar" --output "$work/flow.c" --include 'FlowFixture#run*' \
     --native-flow-seed 3 --emit-c "$@" > /dev/null
 grep -q 'dispatch_jump' "$work/flow.c"
+# The focused regression scripts run here so the workflow matrix covers them
+# without a separate workflow edit.
+bash "$root/src/test/native-strings/verify.sh" "$tool"
+bash "$root/src/test/private-names/verify.sh" "$tool"
+bash "$root/src/test/chacha/verify.sh" "$tool"
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
+
 
