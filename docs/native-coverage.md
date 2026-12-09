@@ -67,7 +67,23 @@ require retention of the method in Java.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
-Call sites in backward control-flow ranges can reuse a successful JNI method lookup during the same native invocation. Direct calls and bridge calls both use the invocation's live declaring-class reference. Each method reserves at most 32 local lookup slots. Class loading, Java calls and exception checks still run at their original call sites.
+Native methods can reuse successful JNI method and field lookups within the
+same invocation. Repeated references to the same directly resolved member
+share a slot, including across branches. Individual lookup sites inside a loop
+can also use a slot. The declaring class remains live for the invocation.
+Lookups run on first use, and failed lookups are never cached. Native calls and
+field accesses still execute at their original bytecode sites. The compiler
+reserves at most 32 cache slots per method.
+
+The compiler omits some null checks when data flow proves the value present
+on every incoming path. Values from parameters, fields, and calls are treated
+as potentially null unless a specific JVM operation establishes otherwise.
+Exact calls to `Object.getClass()`, `String.length()`, and `String.isEmpty()`
+can use JNI directly.
+
+The standard JDK record and switch bootstraps used by supported record methods,
+type switches, and enum switches execute in generated JVM bridges. The JVM
+retains ownership of bootstrap lookup, result caching, and linkage errors.
 
 A wrapper `valueOf` followed immediately by an erased instance call, a return cast, and an unbox can share one bridge. The JVM executes the four instructions in their original order. Labelled instruction boundaries keep the calls in separate bridges. Use the same compiler version for staging and verification because the verifier reconstructs the exact bridge bytecode.
 
