@@ -79,9 +79,10 @@ The compiler omits some null checks when data flow proves the value present
 on every incoming path. Values from parameters, fields, and calls are treated
 as potentially null unless a specific JVM operation establishes otherwise.
 Exact calls to `Object.getClass()`, `String.length()`, `String.isEmpty()`,
-`String.equals(Object)`, `String.charAt(int)`, and `String.hashCode()` can use
-JNI directly. `charAt` raises `StringIndexOutOfBoundsException` with the same
-class as the JDK.
+and `String.equals(Object)` can use JNI directly. Equality compares bounded
+UTF-16 regions without acquiring a whole-string buffer. `String.charAt(int)`
+and `String.hashCode()` use JVM bridges to preserve the JDK's bounds messages
+and cached hash behavior.
 
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM

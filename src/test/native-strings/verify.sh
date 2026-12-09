@@ -9,6 +9,7 @@ cat > "$work/Strings.java" <<'JAVA'
 public class Strings {
     static char unit(String s, int index) { return s.charAt(index); }
     static int hash(String s) { return s.hashCode(); }
+    static boolean equal(String a, Object b) { return a.equals(b); }
     static int viaObject(Object o) { return o.hashCode(); }
 
     static void checkFailure(String s, int index) {
@@ -18,7 +19,7 @@ public class Strings {
         } catch (StringIndexOutOfBoundsException | NullPointerException ex) {
             String expected = s == null ? "java.lang.NullPointerException" : "java.lang.StringIndexOutOfBoundsException";
             if (!ex.getClass().getName().equals(expected)) throw new AssertionError(ex);
-            System.out.println(expected);
+            System.out.println(expected + (s == null ? "" : ": " + ex.getMessage()));
         }
     }
 
@@ -29,6 +30,18 @@ public class Strings {
         checkFailure(pair, pair.length());
         checkFailure("", 0);
         checkFailure(null, -1);
+        checkFailure("ASCII", Integer.MIN_VALUE);
+        checkFailure("ASCII", Integer.MAX_VALUE);
+        checkFailure("\u0100", 1);
+        for (int length : new int[]{0, 1, 127, 128, 129, 511}) {
+            for (String unit : new String[]{"a", "\u0100"}) {
+                String value = unit.repeat(length);
+                System.out.println(equal(value, value) + "|" + equal(value, new String(value)) + "|"
+                    + equal(value, null) + "|" + equal(value, new StringBuilder(value)) + "|"
+                    + equal(value, value + "b") + "|"
+                    + equal(value, length == 0 ? "" : value.substring(0, length - 1) + "b"));
+            }
+        }
         for (String s : new String[]{"ASCII", "\u4e2d", pair, "", "abc".repeat(100)}) System.out.println(hash(s));
         System.out.println(viaObject(new Object() { public int hashCode() { return -17; } }));
     }
@@ -38,15 +51,17 @@ JAVA
 "$jdk/jar" --create --file "$work/input.jar" --main-class Strings -C "$work/classes" .
 java=("$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED)
 "${java[@]}" -jar "$work/input.jar" > "$work/expected"
-selection=(--input "$work/input.jar" --include 'Strings#unit*' --include 'Strings#hash*' --include 'Strings#viaObject*')
+selection=(--input "$work/input.jar" --include 'Strings#unit*' --include 'Strings#hash*' --include 'Strings#viaObject*' --include 'Strings#equal*')
 "$tool" protect "${selection[@]}" --output "$work/protected.jar" --padding off > "$work/report.jsonl"
 "${java[@]}" -jar "$work/protected.jar" > "$work/actual"
 cmp "$work/expected" "$work/actual"
 "$jdk/javap" -p -classpath "$work/protected.jar" Strings > "$work/methods"
-for signature in 'char unit(java.lang.String, int)' 'int hash(java.lang.String)' 'int viaObject(java.lang.Object)'; do
+for signature in 'char unit(java.lang.String, int)' 'int hash(java.lang.String)' 'int viaObject(java.lang.Object)' 'boolean equal(java.lang.String, java.lang.Object)'; do
     grep -Fq "static native $signature;" "$work/methods"
 done
 "$tool" protect "${selection[@]}" --output "$work/strings.c" --emit-c > /dev/null
-grep -Fq '.i = string_char_at(env' "$work/strings.c"
-grep -Fq '.i = string_hash_code(env' "$work/strings.c"
+grep -Fq '.i = string_equals(env' "$work/strings.c"
+"$jdk/javap" -c -p -classpath "$work/protected.jar" Strings > "$work/bridges"
+grep -Fq 'Method java/lang/String.charAt:(I)C' "$work/bridges"
+grep -Fq 'Method java/lang/String.hashCode:()I' "$work/bridges"
 printf 'Native String intrinsics matched JVM output.\n'

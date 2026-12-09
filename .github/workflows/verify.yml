@@ -160,6 +160,7 @@ jobs:
       - name: Verify ChaCha20 vectors and native string artifacts
         run: |
           bash src/test/chacha/verify.sh build/install/native-obfuscator/bin/native-obfuscator
+          bash src/test/native-strings/verify.sh build/install/native-obfuscator/bin/native-obfuscator
           python3 src/test/native-strings/protection.py build/install/native-obfuscator/bin/native-obfuscator
       - run: bash src/test/integration.sh "$PWD/build/install/native-obfuscator/bin/native-obfuscator"
         env:

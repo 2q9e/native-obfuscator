@@ -1056,22 +1056,8 @@ public final class MethodCompiler {
                 return;
             }
         }
-        if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")) {
-            boolean charAt = insn.name.equals("charAt") && insn.desc.equals("(I)C");
-            if (charAt || insn.name.equals("hashCode") && insn.desc.equals("()I")) {
-                int receiverIndex = frame.getStackSize() - (charAt ? 2 : 1);
-                Type receiver = frame.getStack(receiverIndex).getType();
-                if (Type.getType(String.class).equals(receiver) || isNull(receiver)) {
-                    String slot = stack(receiverIndex);
-                    if (!NonNullValues.at(facts, receiverIndex)) nullCheck(code, slot + ".r", failure);
-                    String call = charAt ? "string_char_at(env, (jstring)" + slot + ".r, " + stack(receiverIndex + 1) + ".i)"
-                        : "string_hash_code(env, (jstring)" + slot + ".r)";
-                    line(code, slot + ".i = " + call + ";");
-                    pending(code, failure);
-                    return;
-                }
-            }
-        }
+        // Use the JVM bridge for charAt and hashCode. It preserves the JDK's
+        // bounds exception details and the receiver's cached hash.
         if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
             && insn.name.equals("equals") && insn.desc.equals("(Ljava/lang/Object;)Z")) {
             int receiverIndex = frame.getStackSize() - 2;
@@ -1376,31 +1362,6 @@ public final class MethodCompiler {
                 if (failure != NULL) (*env)->DeleteLocalRef(env, failure);
             }
 
-            static jchar string_char_at(JNIEnv *env, jstring self, jint index) {
-                jsize length = (*env)->GetStringLength(env, self);
-                if (index < 0 || index >= length) {
-                    jclass error = (*env)->FindClass(env, "java/lang/StringIndexOutOfBoundsException");
-                    if (error != NULL) { (*env)->ThrowNew(env, error, ""); (*env)->DeleteLocalRef(env, error); }
-                    return 0;
-                }
-                jchar unit = 0;
-                (*env)->GetStringRegion(env, self, index, 1, &unit);
-                return unit;
-            }
-
-            static jint string_hash_code(JNIEnv *env, jstring self) {
-                jsize length = (*env)->GetStringLength(env, self);
-                jchar units[128];
-                uint32_t hash = 0;
-                for (jsize offset = 0; offset < length;) {
-                    jsize count = length - offset < 128 ? length - offset : 128;
-                    (*env)->GetStringRegion(env, self, offset, count, units);
-                    for (jsize i = 0; i < count; i++) hash = hash * 31u + units[i];
-                    offset += count;
-                }
-                return bits_i(hash);
-            }
-
             static jboolean string_equals(JNIEnv *env, jstring self, jobject other) {
                 if (other == NULL) return JNI_FALSE;
                 if ((*env)->IsSameObject(env, self, other)) return JNI_TRUE;
@@ -1411,18 +1372,17 @@ public final class MethodCompiler {
                 if (!is_string) return JNI_FALSE;
                 jsize length = (*env)->GetStringLength(env, self);
                 if (length != (*env)->GetStringLength(env, (jstring)other)) return JNI_FALSE;
-                if (length == 0) return JNI_TRUE;
-                const jchar *left = (*env)->GetStringChars(env, self, NULL);
-                if (left == NULL) return JNI_FALSE;
-                const jchar *right = (*env)->GetStringChars(env, (jstring)other, NULL);
-                if (right == NULL) { (*env)->ReleaseStringChars(env, self, left); return JNI_FALSE; }
-                jboolean equal = JNI_TRUE;
-                for (jsize i = 0; i < length; i++) {
-                    if (left[i] != right[i]) { equal = JNI_FALSE; break; }
+                jchar left[128], right[128];
+                for (jsize offset = 0; offset < length;) {
+                    jsize count = length - offset < 128 ? length - offset : 128;
+                    (*env)->GetStringRegion(env, self, offset, count, left);
+                    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+                    (*env)->GetStringRegion(env, (jstring)other, offset, count, right);
+                    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+                    if (memcmp(left, right, (size_t)count * sizeof *left) != 0) return JNI_FALSE;
+                    offset += count;
                 }
-                (*env)->ReleaseStringChars(env, self, left);
-                (*env)->ReleaseStringChars(env, (jstring)other, right);
-                return equal;
+                return JNI_TRUE;
             }
 
             static inline void null_error(JNIEnv *env) {
