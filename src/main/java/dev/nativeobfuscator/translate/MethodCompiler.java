@@ -63,7 +63,7 @@ public final class MethodCompiler {
 
     public static String compile(ClassNode owner, MethodNode method, String symbol,
                                  String methodAttribute, WrappingOperation wrappingOperation) throws Unsupported {
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY);
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null);
     }
 
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
@@ -74,8 +74,14 @@ public final class MethodCompiler {
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy) throws Unsupported {
+        return compileWithBridges(owner, method, symbol, methodAttribute, wrappingOperation, hierarchy, null);
+    }
+
+    public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
+                                                 String methodAttribute, WrappingOperation wrappingOperation,
+                                                 ReferenceHierarchy hierarchy, Long flowSeed) throws Unsupported {
         var bridges = new JvmBridges(owner, method);
-        String code = compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy);
+        String code = compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed);
         return new Compilation(code, bridges.methods());
     }
 
@@ -97,7 +103,7 @@ public final class MethodCompiler {
 
     private static String compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
-                                  JvmBridges bridges, ReferenceHierarchy hierarchy) throws Unsupported {
+                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed) throws Unsupported {
         if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("initializer, abstract method, or already native");
         if (method.instructions.size() > 12000 || method.maxLocals > 1024 || method.maxStack > 1024)
@@ -167,6 +173,18 @@ public final class MethodCompiler {
                 targets.addAll(lookup.labels);
             }
         }
+        var dispatch = new java.util.LinkedHashMap<LabelNode, Integer>();
+        var keys = new java.util.HashSet<Integer>();
+        var random = flowSeed == null ? null : new java.util.SplittableRandom(flowSeed ^ symbol.hashCode());
+        java.util.function.Function<LabelNode, String> transfer = target -> {
+            if (random == null) return "goto " + label(method, target) + ";";
+            int key = dispatch.computeIfAbsent(target, ignored -> {
+                int value;
+                do { value = random.nextInt(); } while (!keys.add(value));
+                return value;
+            });
+            return "{ dispatch_key = UINT32_C(" + Integer.toUnsignedString(key) + "); goto dispatch_jump; }";
+        };
         for (int i = 0; i < insns.length; i++) {
             if (frames[i] == null) continue;
             AbstractInsnNode insn = insns[i];
@@ -201,7 +219,7 @@ public final class MethodCompiler {
                             // Plain pushes cannot throw or move observable work before NEW.
                             for (int argument = i + 2; argument < end; argument++)
                                 emit(code, owner, method, insns[argument], frames[argument], type.getReturnType(), argument,
-                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups);
+                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
                                 false, lookups.slot(i), -2);
                         } else {
@@ -214,7 +232,7 @@ public final class MethodCompiler {
                         i = end;
                     } else {
                         emit(code, owner, method, insn, frames[i], type.getReturnType(), i, wrappingOperation, bridges,
-                            failure, references, lookups);
+                            failure, references, lookups, transfer);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -222,7 +240,7 @@ public final class MethodCompiler {
             }
         }
         for (ExceptionHandlers.Route route : handlers.routes()) {
-            if (route.used) emitExceptionRoute(code, owner, method, bridges, handlers, route, returnOnFailure, tracking);
+            if (route.used) emitExceptionRoute(code, owner, method, bridges, handlers, route, returnOnFailure, tracking, transfer);
         }
         int capacity = baseCapacity + handlers.localReferences() + locals.liveCapacity();
         var setup = new StringBuilder();
@@ -231,6 +249,16 @@ public final class MethodCompiler {
         if (tracking)
             line(setup, "jobject owned[" + capacity + "]; jint owned_count = 0;");
         setup.append(lookups.declarations);
+        if (!dispatch.isEmpty()) {
+            line(setup, "volatile uint32_t dispatch_key;");
+            line(code, zeroReturn(type.getReturnType()));
+            code.append("dispatch_jump: switch (dispatch_key) {\n");
+            for (var entry : dispatch.entrySet())
+                line(code, "case UINT32_C(" + Integer.toUnsignedString(entry.getValue()) + "): goto "
+                    + label(method, entry.getKey()) + ";");
+            line(code, "default: " + zeroReturn(type.getReturnType()));
+            line(code, "}");
+        }
         code.insert(capacityOffset, setup);
         return code.append("}\n\n").toString();
     }
@@ -247,7 +275,7 @@ public final class MethodCompiler {
 
     private static void emitExceptionRoute(StringBuilder code, ClassNode owner, MethodNode method,
                                            JvmBridges bridges, ExceptionHandlers handlers, ExceptionHandlers.Route route,
-                                           String uncaught, boolean tracking) {
+                                           String uncaught, boolean tracking, java.util.function.Function<LabelNode, String> transfer) {
         MethodNode matcher = bridges.catchException(route.start, route.handlers);
         code.append(route.label()).append(": {\n");
         line(code, "jthrowable caught = (*env)->ExceptionOccurred(env);");
@@ -264,7 +292,7 @@ public final class MethodCompiler {
             String entry = handlers.discards(target)
                 ? "(*env)->DeleteLocalRef(env, caught); s[0].r = NULL;"
                 : "s[0].r = caught;" + (tracking ? " remember_local(owned, &owned_count, caught, declaring);" : "");
-            line(code, "case " + i + ": " + entry + " goto " + label(method, target) + ";");
+            line(code, "case " + i + ": " + entry + " " + transfer.apply(target));
         }
         line(code, "default: (*env)->Throw(env, caught); " + uncaught);
         line(code, "}");
@@ -274,7 +302,8 @@ public final class MethodCompiler {
     private static void emit(StringBuilder code, ClassNode owner, MethodNode method, AbstractInsnNode insn,
                              Frame<BasicValue> frame, Type result, int instructionIndex,
                              WrappingOperation wrappingOperation, JvmBridges bridges,
-                             Supplier<String> failure, ReferenceResult references, CallLookups lookups) throws Unsupported {
+                             Supplier<String> failure, ReferenceResult references, CallLookups lookups,
+                             java.util.function.Function<LabelNode, String> transfer) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -417,28 +446,28 @@ public final class MethodCompiler {
                     + b + f + " > " + a + f + ") ? 1 : " + otherwise + ";");
             }
             case IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE ->
-                jump(code, method, insn, a + ".i " + compare(op - IFEQ) + " 0");
+                jump(code, transfer, insn, a + ".i " + compare(op - IFEQ) + " 0");
             case IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT, IF_ICMPLE ->
-                jump(code, method, insn, b + ".i " + compare(op - IF_ICMPEQ) + " " + a + ".i");
+                jump(code, transfer, insn, b + ".i " + compare(op - IF_ICMPEQ) + " " + a + ".i");
             case IFNULL, IFNONNULL ->
-                jump(code, method, insn, a + ".r " + (op == IFNULL ? "==" : "!=") + " NULL");
+                jump(code, transfer, insn, a + ".r " + (op == IFNULL ? "==" : "!=") + " NULL");
             case IF_ACMPEQ, IF_ACMPNE ->
-                jump(code, method, insn, (op == IF_ACMPNE ? "!" : "")
+                jump(code, transfer, insn, (op == IF_ACMPNE ? "!" : "")
                     + "(*env)->IsSameObject(env, " + b + ".r, " + a + ".r)");
-            case GOTO -> jump(code, method, insn, null);
+            case GOTO -> jump(code, transfer, insn, null);
             case TABLESWITCH -> {
                 TableSwitchInsnNode table = (TableSwitchInsnNode) insn;
                 line(code, "switch (" + a + ".i) {");
                 for (int i = 0; i < table.labels.size(); i++)
-                    line(code, "case " + ((long) table.min + i) + ": goto " + label(method, table.labels.get(i)) + ";");
-                line(code, "default: goto " + label(method, table.dflt) + "; }");
+                    line(code, "case " + ((long) table.min + i) + ": " + transfer.apply(table.labels.get(i)));
+                line(code, "default: " + transfer.apply(table.dflt) + " }");
             }
             case LOOKUPSWITCH -> {
                 LookupSwitchInsnNode lookup = (LookupSwitchInsnNode) insn;
                 line(code, "switch (" + a + ".i) {");
                 for (int i = 0; i < lookup.keys.size(); i++)
-                    line(code, "case " + lookup.keys.get(i) + ": goto " + label(method, lookup.labels.get(i)) + ";");
-                line(code, "default: goto " + label(method, lookup.dflt) + "; }");
+                    line(code, "case " + lookup.keys.get(i) + ": " + transfer.apply(lookup.labels.get(i)));
+                line(code, "default: " + transfer.apply(lookup.dflt) + " }");
             }
             case RETURN -> line(code, "return;");
             case IRETURN -> {
@@ -1060,9 +1089,10 @@ public final class MethodCompiler {
         else throw new Unsupported("constant requires JVM linkage");
     }
 
-    private static void jump(StringBuilder code, MethodNode method, AbstractInsnNode node, String condition) {
-        line(code, (condition == null ? "" : "if (" + condition + ") ") + "goto "
-            + label(method, ((JumpInsnNode) node).label) + ";");
+    private static void jump(StringBuilder code, java.util.function.Function<LabelNode, String> transfer,
+                             AbstractInsnNode node, String condition) {
+        line(code, (condition == null ? "" : "if (" + condition + ") ")
+            + transfer.apply(((JumpInsnNode) node).label));
     }
 
     private static String compare(int offset) {
