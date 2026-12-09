@@ -82,8 +82,10 @@ javap -p -s -classpath input.jar my.mod.Math
 - `--native-string-seed 42` masks direct string loads of 1–512 UTF-16 code units
   in converted methods. The native implementation reconstructs each string
   and interns it, so identity comparisons still work. Repeat the option
-  for `verify` or `apply`. JSON key is `nativeStringSeed`. The mask is
-  reversible and adds decoding and JNI work. Eligible loop sites reuse the
+  for `verify` or `apply`. JSON key is `nativeStringSeed`. Each site is
+  encrypted with its own ChaCha20 keystream derived from the seed, so stored
+  bytes share no keystream between sites, but a running process can still
+  reconstruct the text. Decoding adds JNI work; eligible loop sites reuse the
   interned reference within a native invocation.
 - `--jvm-string-seed` covers eligible literals that remain in JVM method
   bodies or bridges. For example, strings in bootstrap arguments and field

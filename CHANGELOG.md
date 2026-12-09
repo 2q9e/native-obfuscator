@@ -5,6 +5,7 @@
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Run `opt` in the build workspace for custom pipelines that scope by `functions-file`.
 - Apply `--jvm-keep` to pre-remap class names so class maps no longer bypass it.
+- Encrypt `--native-string-seed` literals with a per-site ChaCha20 keystream and cover them in the differential test.
 - Added macOS x64 and ARM64 JNI builds, LLVM protection, and staged verification.
 - Added LLVM 22 and 23 plugin builds, pass verification, scoped presets, and
   randomized native differential tests.
