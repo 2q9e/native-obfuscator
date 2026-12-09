@@ -78,8 +78,10 @@ reserves at most 32 cache slots per method.
 The compiler omits some null checks when data flow proves the value present
 on every incoming path. Values from parameters, fields, and calls are treated
 as potentially null unless a specific JVM operation establishes otherwise.
-Exact calls to `Object.getClass()`, `String.length()`, `String.isEmpty()`, and
-`String.equals(Object)` can use JNI directly.
+Exact calls to `Object.getClass()`, `String.length()`, `String.isEmpty()`,
+`String.equals(Object)`, `String.charAt(int)`, and `String.hashCode()` can use
+JNI directly. `charAt` raises `StringIndexOutOfBoundsException` with the same
+class as the JDK.
 
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM

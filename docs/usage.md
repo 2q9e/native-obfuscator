@@ -352,7 +352,7 @@ Successful LLVM builds include `llvmPipeline` and a `targets` array in the JSON 
   --profile balanced --seed 42 --max-growth 25
 ```
 
-Repeat `--llvm-include` and `--llvm-exclude` with `owner#name(descriptor)` globs to limit preset LLVM passes to particular converted methods. With exclusions alone, all other converted methods remain in scope. Methods outside the LLVM scope still compile to JNI. For an explicit `--llvm-passes` pipeline, use the plugin's own function selectors. JSON configs use arrays under `"llvm-include"` and `"llvm-exclude"`.
+Repeat `--llvm-include` and `--llvm-exclude` with `owner#name(descriptor)` globs to limit preset LLVM passes to particular converted methods. With exclusions alone, all other converted methods remain in scope. Methods outside the LLVM scope still compile to JNI. For an explicit `--llvm-passes` pipeline, use the plugin's own function selectors; a `functions-file=NAME>` selector names a list in the working directory, and the CLI copies it into the build workspace before `opt` runs. JSON configs use arrays under `"llvm-include"` and `"llvm-exclude"`.
 
 The Clang frontend optimizes IR before running the selected passes. The backend
 uses optimized machine code generation and skips a second IR optimization
