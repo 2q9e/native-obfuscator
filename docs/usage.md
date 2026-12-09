@@ -54,6 +54,38 @@ javap -p -s -classpath input.jar my.mod.Math
 - Protect an unsigned input JAR, then sign the output if your release process requires signing. Use `--emit-c` to inspect the generated C.
 - For repeatable builds, save the options in a [JSON configuration](../examples/protect.json) and run `"$tool" protect --config protect.json`. Relative paths resolve from the working directory.
 
+## Method selection and native build options
+
+- `--include-regex` and `--exclude-regex` match the full `owner#name(descriptor)`
+  signature. Like the glob options, they can be repeated. JSON accepts arrays
+  under `includeRegex` and `excludeRegex`.
+- `--include-annotation app.Convert` and `--exclude-annotation app.Keep` read
+  annotations from class files without loading the classes. Use annotations with
+  class or runtime retention. Inclusion from an annotation or a signature rule
+  is sufficient. An exclusion overrides either one. A class annotation selects
+  its concrete Java methods and leaves initializers alone. Loader exclusions
+  and the unsupported method policy still apply. JSON keys are
+  `includeAnnotation` and `excludeAnnotation`.
+- `--native-jobs 2` builds up to two targets concurrently and packages the
+  results in the same order as a serial build. The default is one job.
+  `--native-optimization size` optimizes the generated C for size. The default is
+  `speed`. JSON keys are `nativeJobs` and `nativeOptimization`.
+- `--native-layout bundle` stores the native libraries in one resource that the
+  enclosing JAR compresses. The loader extracts only the matching library and
+  checks its SHA-256 sidecar. The default `separate` layout lets the loader
+  open a library directly. Bundle size and startup can vary with the target
+  set. Repeat the layout for `verify` and `apply`. JSON key is `nativeLayout`.
+- `--native-flow-seed 32` routes explicit bytecode branches, switches, and
+  caught exception transfers through a seeded switch in the generated C. It
+  works with the default C pipeline and `--emit-c`. Measure hot loops before
+  using it in production. JSON key is `nativeFlowSeed`.
+- `--jvm-string-seed` also masks eligible string literals in the JVM bridges
+  of converted methods. The JVM still returns the interned value.
+
+The CLI requires Java 21 or later. The injected JNI loader and analysis
+manifest are compiled for Java 11. Use an input JAR and application
+dependencies compatible with the JVM that runs your protected artifact.
+
 ## Optional file padding
 
 Use `--padding-count N` to add between 0 and 1,000 utility classes. A positive count enables padding. `--padding on` defaults to 12 classes when no count is supplied. `--padding off` and `--padding-count 0` disable it. Conflicting combinations are rejected. Interactive JAR builds prompt when neither option is supplied, and non-interactive builds default to off. JSON accepts `"paddingCount": 12` and `"paddingSeed": 42`, as well as the legacy `"padding": "on"` or `"off"`.
@@ -282,7 +314,9 @@ any owners or descriptors used by JNI.
 | Windows | `x86_64-windows` | `aarch64-windows` |
 | macOS | `x86_64-macos` | `aarch64-macos` |
 
-A default build targets the host OS and the architecture of the JVM running the CLI. On macOS, the host build uses the C compiler and SDK from Xcode or the Command Line Tools. The resulting libraries target macOS 11 or later. Set `CC` to use another compatible compiler. Use [Zig 0.15.2](https://ziglang.org/download/) for Windows builds and cross-compilation. `--target all` builds all six libraries. Repeat `--target` to select a smaller set.
+A default build targets the host OS and the architecture of the JVM running the CLI. On macOS, the host build uses the C compiler and SDK from Xcode or the Command Line Tools. The resulting libraries target macOS 11 or later. Set `CC` to use another compatible compiler. Use [Zig 0.15.2](https://ziglang.org/download/) for Windows builds and cross-compilation. `--target all` builds all six libraries. Repeat `--target` to select a smaller set. An explicit `--zig` overrides
+`NATIVE_OBFUSCATOR_ZIG`. When a build needs Zig and neither is set, the CLI checks
+`PATH`.
 
 For a Zig build targeting macOS with `--analysis-resistance` enabled, install LLVM's `ld64.lld` and make it available on `PATH` or set `LD64_LLD` to its executable path. The linker preserves the executable sections and read-only binding data checked during staging and verification.
 
