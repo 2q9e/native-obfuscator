@@ -282,10 +282,9 @@ bool rewriteDispatch(llvm::Function &Function,
     Used.push_back(Label);
     States[Block] = Setup.getInt32(Label);
   }
-  // Encode the table with one mask drawn from the same stream. XOR is a
-  // bijection, so distinct labels stay distinct. A nonzero mask that differs
-  // from every label also keeps the encoded values nonzero and disjoint from
-  // the raw labels, so the state graph is not readable from the constants.
+  // Diversify the labels without changing the state graph. A single XOR
+  // mask preserves label uniqueness, and excluding the raw labels as mask
+  // choices keeps the final labels nonzero.
   uint32_t LabelMask = static_cast<uint32_t>(nextRandom(State));
   while (LabelMask == 0 || llvm::is_contained(Used, LabelMask))
     LabelMask = static_cast<uint32_t>(nextRandom(State));

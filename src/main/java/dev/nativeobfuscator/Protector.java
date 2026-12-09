@@ -292,7 +292,8 @@ final class Protector {
         Path workspace = Files.createTempDirectory("native-obfuscator-build-");
         try {
             Path c = Files.writeString(workspace.resolve("translated.c"), source);
-            config.llvmScope.writeSelection(workspace, selectedSymbols);
+            if (config.llvmPlugin != null)
+                config.llvmScope.stageSelection(workspace, selectedSymbols, config.llvmPasses);
             files.putAll(outputs);
             files.putAll(registrationResources);
             files.put(loader + ".class", analysisPlan == null ? runtime(loader) : AnalysisRuntime.loader(loader));

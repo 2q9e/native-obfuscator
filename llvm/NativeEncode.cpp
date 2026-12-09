@@ -62,8 +62,10 @@ bool readFunctions(llvm::StringRef Names, char Separator,
 bool readFunctionFile(llvm::StringRef Basename, llvm::StringSet<> &Functions) {
   if (Basename.empty() || Basename == "." || Basename == ".." ||
       !std::all_of(Basename.begin(), Basename.end(),
-                   [](char C) { return isSymbolCharacter(C) || C == '-'; }))
+                   [](char C) { return isSymbolCharacter(C) || C == '-'; })) {
+    llvm::errs() << "invalid function list basename: " << Basename << '\n';
     return false;
+  }
   auto File = llvm::MemoryBuffer::getFile(Basename);
   if (!File) {
     llvm::errs() << "cannot read function list " << Basename << ": "

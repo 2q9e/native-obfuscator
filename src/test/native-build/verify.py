@@ -16,8 +16,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def run(argv, expected=0, env=None):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=90, env=env)
+def run(argv, expected=0, env=None, cwd=None):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=90, env=env, cwd=cwd)
     if result.returncode != expected:
         raise AssertionError(
             f"Expected exit {expected}, got {result.returncode} for {argv}\n{result.stdout}\n{result.stderr}"
@@ -145,6 +145,38 @@ def scoped(tool, original_jar, original, java, work, options):
     assert records[-1]["verification"]["structurallyValid"], records[-1]
 
 
+def custom_functions(tool, common, work, llvm, zig):
+    # The basename also used for generated C must resolve to the caller's file.
+    selection = work / "translated.c"
+    output = work / "custom.jar"
+    command = [tool, "protect", *common, "--output", output,
+               "--llvm-passes", "native-encode<functions-file=translated.c>,native-mix<functions-file=translated.c>"]
+    for key, value in llvm.items():
+        command.extend((f"--{key}", value))
+    if zig:
+        command.extend(("--target", "x86_64-linux", "--target", "aarch64-linux",
+                        "--zig", zig, "--native-jobs", "2"))
+
+    selection.write_bytes(b"no_matching_function\r\n")
+    result = run(command, cwd=work)
+    reports = [json.loads(line) for line in result.stdout.splitlines()]
+    targets = next(record["targets"] for record in reports if "llvmPipeline" in record)
+    assert len(targets) == (2 if zig else 1), targets
+    for target in targets:
+        assert all(entry["transformed"] == 0 for entry in target["llvmPasses"]), target
+    original = output.read_bytes()
+    for content, diagnostic in ((b"same\nsame\n", "invalid function list"),
+                                (b" leading-space\n", "invalid function list"),
+                                (None, "LLVM function list is missing")):
+        if content is None:
+            selection.unlink()
+        else:
+            selection.write_bytes(content)
+        failure = run(command, expected=1, cwd=work)
+        assert diagnostic in failure.stderr, failure.stderr
+        assert output.read_bytes() == original
+
+
 def dispatch_switches(tool, java_bin, work, options):
     source = Path(__file__).with_name("SwitchRun.java")
     classes = work / "switch-classes"
@@ -174,6 +206,7 @@ def main():
     parser.add_argument("--clang")
     parser.add_argument("--llvm-opt")
     parser.add_argument("--llvm-plugin", type=Path)
+    parser.add_argument("--zig", type=Path, help="also exercise parallel custom selection across two Linux targets")
     args = parser.parse_args()
     llvm = (args.clang, args.llvm_opt, args.llvm_plugin)
     if any(llvm) and not all(llvm):
@@ -197,6 +230,7 @@ def main():
             }
             scoped(tool, jar, original, java_bin / "java", work, options)
             dispatch_switches(tool, java_bin, work, options)
+            custom_functions(tool, common, work, options, args.zig.resolve() if args.zig else None)
     print("Native build limits passed" + (" with deterministic LLVM scoping and switch dispatch" if all(llvm) else ""))
 
 

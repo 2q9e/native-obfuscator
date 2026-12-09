@@ -46,7 +46,10 @@ eight. A value of zero disables the pass. `prefix` limits the pass to named
 functions with that prefix. Generated JNI implementations use `method_`. Omit
 `prefix` to allow every function. Use `functions=NAME+NAME` to select exact
 symbols or `functions-file=BASENAME` to read exact symbols, one per line, from
-a file in `opt`'s working directory. An empty file selects zero functions.
+a file in `opt`'s working directory. An empty file selects zero functions. In a custom CLI pipeline, the basename
+resolves relative to the invoking directory. The CLI stages one copy before
+building targets, and each parallel `opt` process reads that copy. Missing
+files, invalid names, and duplicate or malformed symbols fail the build.
 The exact selection and prefix must both match when supplied together. Options
 can appear in any order.
 
@@ -142,7 +145,8 @@ own cap to eligible instructions in that IR.
 control flow. It lowers PHIs and values shared across blocks to stack slots so
 each branch or switch can select a seeded destination label before returning to
 the dispatcher. The seed also permutes the body blocks so their order can
-differ between builds. The dispatcher uses ordinary private stack accesses, preserving
+differ between builds. A seeded XOR mask diversifies the assigned labels while
+preserving the same dispatcher and transitions. The dispatcher uses ordinary private stack accesses, preserving
 memory effects declared on the function and its callers. Run it after IR
 optimization and lower directly to object code. A subsequent optimizing IR
 pipeline can simplify the dispatcher.
