@@ -53,8 +53,10 @@ final class NativeStrings {
         }
     }
 
-    private static byte[] crypt(byte[] key, byte[] nonce, byte[] plain) {
+    static byte[] crypt(byte[] key, byte[] nonce, byte[] plain) {
         int[] working = new int[16];
+        // RFC 8439 numbers the first keystream block as counter 1.
+        working[12] = 1;
         working[0] = 0x61707865;
         working[1] = 0x3320646e;
         working[2] = 0x79622d32;
@@ -143,7 +145,7 @@ final class NativeStrings {
                 uint32_t state[16] = {
                     UINT32_C(0x61707865), UINT32_C(0x3320646e), UINT32_C(0x79622d32), UINT32_C(0x6b206574),
                     params[0], params[1], params[2], params[3], params[4], params[5], params[6], params[7],
-                    UINT32_C(0), params[8], params[9], params[10]
+                    UINT32_C(1), params[8], params[9], params[10]
                 };
                 uint32_t block[16];
                 jsize produced = 0;
