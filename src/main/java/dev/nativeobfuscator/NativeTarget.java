@@ -178,7 +178,12 @@ enum NativeTarget {
             if (linux) frontend.add("-fPIC");
             frontend.addAll(List.of("-emit-llvm", "-c", input.toString(), "-o", optimized.toString()));
             execute(frontend, "LLVM frontend for " + key, timeout);
-            Path optDirectory = config.llvmScope().enabled() ? workspace : null;
+            // The plugin reads a functions file relative to opt's working directory, so any
+            // pipeline that scopes by functions has to run inside the build workspace, not
+            // in whatever directory the CLI happened to be launched from.
+            boolean functionsScoped = config.llvmScope().enabled()
+                || config.llvmPasses().contains("functions-file=");
+            Path optDirectory = functionsScoped ? workspace : null;
             String opt = config.llvmOpt();
             if (optDirectory != null && (opt.contains("/") || opt.contains("\\")))
                 opt = Path.of(opt).toAbsolutePath().toString();
