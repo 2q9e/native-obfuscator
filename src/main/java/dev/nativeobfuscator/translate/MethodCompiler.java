@@ -324,6 +324,8 @@ public final class MethodCompiler {
         if (tracking)
             line(setup, "jobject owned[" + capacity + "]; jint owned_count = 0;");
         setup.append(lookups.declarations);
+        if (lookups.protectedStrings != 0)
+            line(setup, "jmethodID string_intern = NULL;");
         if (!dispatch.isEmpty()) {
             line(setup, "volatile uint32_t dispatch_key;");
             line(code, zeroReturn(type.getReturnType()));

@@ -91,8 +91,9 @@ javap -p -s -classpath input.jar my.mod.Math
   from the seed, full method identity, generated symbol, instruction index, and
   UTF-16 contents. Identical inputs and settings reproduce the result. Repeated
   literals and loop loads can share up to 32 invocation-local JNI handles per
-  method. Each invocation has independent state, so unloading a class loader
-  requires no string cache cleanup.
+  method, and distinct loads share the JNI lookup for `String.intern()` within
+  that invocation. Each invocation has independent state, so unloading a class
+  loader requires no string cache cleanup.
 - JSON lines report protected load sites and count JVM loads, field constant
   values, and literal bootstrap arguments still present in the output classes.
   Retained methods, constructor-expression bridges, bootstrap recipes and

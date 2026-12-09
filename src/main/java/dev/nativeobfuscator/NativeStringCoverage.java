@@ -1,5 +1,8 @@
 package dev.nativeobfuscator;
 
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
@@ -15,6 +18,7 @@ final class NativeStringCoverage extends ClassVisitor {
     private long loads;
     private long constants;
     private long bootstrapArguments;
+    private final Set<ConstantDynamic> countedDynamics = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private NativeStringCoverage() {
         super(ASM9);
@@ -23,8 +27,10 @@ final class NativeStringCoverage extends ClassVisitor {
     static String inspect(Map<String, byte[]> entries, Set<String> runtimeClasses) {
         var count = new NativeStringCoverage();
         entries.forEach((name, bytes) -> {
-            if (name.endsWith(".class") && !runtimeClasses.contains(name))
+            if (name.endsWith(".class") && !runtimeClasses.contains(name)) {
+                count.countedDynamics.clear();
                 new ClassReader(bytes).accept(count, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
         });
         return count.loads + " JVM string loads (including bridges), "
             + count.constants + " field ConstantValue strings, "
@@ -54,10 +60,20 @@ final class NativeStringCoverage extends ClassVisitor {
     }
 
     private void bootstrapArgument(Object value) {
-        if (value instanceof String) bootstrapArguments++;
-        else if (value instanceof ConstantDynamic constant) {
-            for (int i = 0; i < constant.getBootstrapMethodArgumentCount(); i++)
-                bootstrapArgument(constant.getBootstrapMethodArgument(i));
+        if (value instanceof String) {
+            bootstrapArguments++;
+        } else if (value instanceof ConstantDynamic root && countedDynamics.add(root)) {
+            var pending = new ArrayDeque<ConstantDynamic>();
+            pending.push(root);
+            while (!pending.isEmpty()) {
+                var constant = pending.pop();
+                for (int i = 0; i < constant.getBootstrapMethodArgumentCount(); i++) {
+                    Object argument = constant.getBootstrapMethodArgument(i);
+                    if (argument instanceof String) bootstrapArguments++;
+                    else if (argument instanceof ConstantDynamic nested && countedDynamics.add(nested))
+                        pending.push(nested);
+                }
+            }
         }
     }
 }

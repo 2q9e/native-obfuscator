@@ -21,13 +21,13 @@ final class NativeStrings {
     record Material(byte[] key, byte[] nonce) {}
 
     static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed) {
-        byte[] plain = utf16(text);
         if (text.length() > MAX_UNITS) throw new IllegalArgumentException("Invalid class-file string length");
+        byte[] plain = utf16(text);
         var material = material(method, symbol, instructionIndex, seed, plain);
         byte[] cipher = crypt(material.key(), material.nonce(), plain);
         var bytes = new StringBuilder();
         for (int i = 0; i < cipher.length; i++) {
-            if (i != 0) bytes.append(", ");
+            if (i != 0) bytes.append(i % 16 == 0 ? ",\n        " : ", ");
             bytes.append(cipher[i] & 0xff);
         }
         if (cipher.length == 0) bytes.append('0');
@@ -37,7 +37,7 @@ final class NativeStrings {
         words.setLength(words.length() - 2);
         String declaration = "static const volatile unsigned char masked[] = {" + bytes + "};"
             + " static const volatile uint32_t masked_key[] = {" + words + "};";
-        String call = "masked_string(env, masked, " + plain.length + ", masked_key)";
+        String call = "masked_string(env, masked, " + plain.length + ", masked_key, &string_intern)";
         return new Encoded(declaration, call);
     }
 
@@ -133,7 +133,7 @@ final class NativeStrings {
             }
 
             static jobject masked_string(JNIEnv *env, const volatile unsigned char *cipher, jsize bytes,
-                                         const volatile uint32_t *params) {
+                                         const volatile uint32_t *params, jmethodID *intern) {
                 if (bytes < 0 || bytes > %d || (bytes & 1) != 0) {
                     jclass error = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
                     if (error != NULL) {
@@ -157,14 +157,17 @@ final class NativeStrings {
                 if (string == NULL || (*env)->ExceptionCheck(env))
                     return (*env)->PopLocalFrame(env, NULL);
 
-                jclass type = (*env)->GetObjectClass(env, string);
-                if (type == NULL || (*env)->ExceptionCheck(env))
-                    return (*env)->PopLocalFrame(env, NULL);
-                jmethodID method = (*env)->GetMethodID(env, type, "intern", "()Ljava/lang/String;");
-                if (method == NULL || (*env)->ExceptionCheck(env))
-                    return (*env)->PopLocalFrame(env, NULL);
-                (*env)->DeleteLocalRef(env, type);
-                jobject interned = (*env)->CallObjectMethodA(env, string, method, NULL);
+                if (*intern == NULL) {
+                    jclass type = (*env)->GetObjectClass(env, string);
+                    if (type == NULL || (*env)->ExceptionCheck(env))
+                        return (*env)->PopLocalFrame(env, NULL);
+                    jmethodID method = (*env)->GetMethodID(env, type, "intern", "()Ljava/lang/String;");
+                    if (method == NULL || (*env)->ExceptionCheck(env))
+                        return (*env)->PopLocalFrame(env, NULL);
+                    (*env)->DeleteLocalRef(env, type);
+                    *intern = method;
+                }
+                jobject interned = (*env)->CallObjectMethodA(env, string, *intern, NULL);
                 if ((*env)->ExceptionCheck(env)) interned = NULL;
                 return (*env)->PopLocalFrame(env, interned);
             }

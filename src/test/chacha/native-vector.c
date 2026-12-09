@@ -7,6 +7,10 @@
 static int allocation_failed;
 static int pending_exception;
 static int local_frames;
+static int method_lookups;
+static char string_handle;
+static char class_handle;
+static char method_handle;
 
 static void *fail_allocation(size_t size) {
     (void)size;
@@ -33,7 +37,6 @@ static jobject JNICALL pop_frame(JNIEnv *env, jobject result) {
 
 static jclass JNICALL find_class(JNIEnv *env, const char *name) {
     (void)env;
-    static struct { int unused; } class_handle;
     return strcmp(name, "java/lang/OutOfMemoryError") == 0 ? (jclass)(void *)&class_handle : NULL;
 }
 
@@ -43,6 +46,40 @@ static jint JNICALL throw_new(JNIEnv *env, jclass type, const char *message) {
     (void)message;
     pending_exception = 1;
     return JNI_OK;
+}
+
+static jstring JNICALL new_string(JNIEnv *env, const jchar *units, jsize length) {
+    (void)env;
+    (void)units;
+    return length == 0 ? (jstring)(void *)&string_handle : NULL;
+}
+
+static jclass JNICALL object_class(JNIEnv *env, jobject object) {
+    (void)env;
+    return object == (jobject)(void *)&string_handle ? (jclass)(void *)&class_handle : NULL;
+}
+
+static jmethodID JNICALL method_id(JNIEnv *env, jclass type, const char *name, const char *descriptor) {
+    (void)env;
+    method_lookups++;
+    if (type != (jclass)(void *)&class_handle || strcmp(name, "intern") != 0
+        || strcmp(descriptor, "()Ljava/lang/String;") != 0) return NULL;
+    return (jmethodID)(void *)&method_handle;
+}
+
+static jobject JNICALL call_object(JNIEnv *env, jobject object, jmethodID method, const jvalue *arguments) {
+    (void)env;
+    return method == (jmethodID)(void *)&method_handle && arguments == NULL ? object : NULL;
+}
+
+static jboolean JNICALL exception_check(JNIEnv *env) {
+    (void)env;
+    return pending_exception ? JNI_TRUE : JNI_FALSE;
+}
+
+static void JNICALL delete_ref(JNIEnv *env, jobject ref) {
+    (void)env;
+    (void)ref;
 }
 
 int main(void) {
@@ -69,13 +106,24 @@ int main(void) {
         .PushLocalFrame = push_frame,
         .PopLocalFrame = pop_frame,
         .FindClass = find_class,
-        .ThrowNew = throw_new
+        .ThrowNew = throw_new,
+        .NewString = new_string,
+        .GetObjectClass = object_class,
+        .GetMethodID = method_id,
+        .CallObjectMethodA = call_object,
+        .ExceptionCheck = exception_check,
+        .DeleteLocalRef = delete_ref
     };
     JNIEnv env = &api;
     const unsigned char sample[260] = {0};
     const uint32_t parameters[11] = {0};
-    if (masked_string(&env, sample, sizeof sample, parameters) != NULL
-        || allocation_failed != 1 || pending_exception != 1 || local_frames != 0) return 2;
-    puts("Native RFC 8439 block and allocation failure passed");
+    jmethodID intern = NULL;
+    if (masked_string(&env, sample, sizeof sample, parameters, &intern) != NULL
+        || allocation_failed != 1 || pending_exception != 1 || local_frames != 0 || intern != NULL) return 2;
+    pending_exception = 0;
+    jobject first = masked_string(&env, sample, 0, parameters, &intern);
+    jobject second = masked_string(&env, sample, 0, parameters, &intern);
+    if (first == NULL || first != second || method_lookups != 1 || local_frames != 0) return 3;
+    puts("Native RFC 8439 block, allocation failure, and intern lookup reuse passed");
     return 0;
 }

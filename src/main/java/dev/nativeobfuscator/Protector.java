@@ -214,7 +214,8 @@ final class Protector {
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
                             required ? "generated" : "input"));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
-                            report.accept(new Decision(name, "native-string-protected",
+                            report.accept(new Decision(name,
+                                config.analyze ? "native-string-eligible" : "native-string-protected",
                                 compiled.protectedStrings() + " native string load sites"));
                         if (utilityFamily != null)
                             report.accept(new Decision(name, "analysis-utility", utilityFamily, metrics));
