@@ -32,10 +32,18 @@ public final class MethodCompiler {
         }
 
         String slot(int instructionIndex) {
+            return slot(instructionIndex, "jmethodID", "cached_method_");
+        }
+
+        String stringSlot(int instructionIndex) {
+            return slot(instructionIndex, "jobject", "cached_string_");
+        }
+
+        private String slot(int instructionIndex, String type, String prefix) {
             if (slots >= MAX_SLOTS || !candidates.get(instructionIndex)) return null;
             slots++;
-            String name = "cached_method_" + instructionIndex;
-            line(declarations, "jmethodID " + name + " = NULL;");
+            String name = prefix + instructionIndex;
+            line(declarations, type + " " + name + " = NULL;");
             return name;
         }
     }
@@ -63,7 +71,7 @@ public final class MethodCompiler {
 
     public static String compile(ClassNode owner, MethodNode method, String symbol,
                                  String methodAttribute, WrappingOperation wrappingOperation) throws Unsupported {
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null);
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null);
     }
 
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
@@ -80,8 +88,14 @@ public final class MethodCompiler {
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy, Long flowSeed) throws Unsupported {
+        return compileWithBridges(owner, method, symbol, methodAttribute, wrappingOperation, hierarchy, flowSeed, null);
+    }
+
+    public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
+                                                 String methodAttribute, WrappingOperation wrappingOperation,
+                                                 ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
         var bridges = new JvmBridges(owner, method);
-        String code = compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed);
+        String code = compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed);
         return new Compilation(code, bridges.methods());
     }
 
@@ -91,19 +105,24 @@ public final class MethodCompiler {
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
                                                     ReferenceHierarchy hierarchy) throws Unsupported {
+        return rebuildBridges(owner, method, hierarchy, null);
+    }
+
+    public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
+                                                    ReferenceHierarchy hierarchy, Long stringSeed) throws Unsupported {
         // Use the same verified reachability and deterministic naming as native emission.
         if (!method.tryCatchBlocks.isEmpty())
-            return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy).bridges();
+            return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed).bridges();
         for (AbstractInsnNode instruction : method.instructions) {
             if (JvmBridges.requiresBridge(owner, instruction))
-                return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy).bridges();
+                return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed).bridges();
         }
         return List.of();
     }
 
     private static String compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
-                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed) throws Unsupported {
+                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
         if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("initializer, abstract method, or already native");
         if (method.instructions.size() > 12000 || method.maxLocals > 1024 || method.maxStack > 1024)
@@ -219,7 +238,7 @@ public final class MethodCompiler {
                             // Plain pushes cannot throw or move observable work before NEW.
                             for (int argument = i + 2; argument < end; argument++)
                                 emit(code, owner, method, insns[argument], frames[argument], type.getReturnType(), argument,
-                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer);
+                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
                                 false, lookups.slot(i), -2);
                         } else {
@@ -232,7 +251,7 @@ public final class MethodCompiler {
                         i = end;
                     } else {
                         emit(code, owner, method, insn, frames[i], type.getReturnType(), i, wrappingOperation, bridges,
-                            failure, references, lookups, transfer);
+                            failure, references, lookups, transfer, stringSeed);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -303,7 +322,7 @@ public final class MethodCompiler {
                              Frame<BasicValue> frame, Type result, int instructionIndex,
                              WrappingOperation wrappingOperation, JvmBridges bridges,
                              Supplier<String> failure, ReferenceResult references, CallLookups lookups,
-                             java.util.function.Function<LabelNode, String> transfer) throws Unsupported {
+                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -323,7 +342,25 @@ public final class MethodCompiler {
             case LDC -> {
                 var constant = (LdcInsnNode) insn;
                 Type type = JvmBridges.linkedConstantType(constant);
-                if (type == null) {
+                if (stringSeed != null && constant.cst instanceof String text && NativeStrings.eligible(text)) {
+                    int methodKey = (owner.name + "#" + method.name + method.desc).hashCode();
+                    var literal = NativeStrings.encode(text, instructionIndex, methodKey, stringSeed);
+                    line(code, "{");
+                    line(code, literal.declaration());
+                    String cache = lookups.stringSlot(instructionIndex);
+                    if (cache == null) {
+                        emitReferenceResult(code, out + ".r", literal.call(), failure, references);
+                    } else {
+                        // Pin one local for this invocation. The ordinary cleanup plan only
+                        // tracks transient handles and must leave the cached handle alive.
+                        line(code, "if (" + cache + " == NULL) {");
+                        line(code, cache + " = " + literal.call() + ";");
+                        pending(code, failure);
+                        line(code, "}");
+                        line(code, out + ".r = " + cache + ";");
+                    }
+                    line(code, "}");
+                } else if (type == null) {
                     constant(code, out, constant.cst);
                 } else {
                     if (bridges == null) throw new Unsupported("constant requires JVM linkage");
@@ -1138,6 +1175,10 @@ public final class MethodCompiler {
             case Type.ARRAY, Type.OBJECT -> 'r';
             default -> 'i';
         };
+    }
+
+    public static String runtimeSupport(boolean maskStrings) {
+        return maskStrings ? runtimeSupport() + NativeStrings.support() : runtimeSupport();
     }
 
     public static String runtimeSupport() {

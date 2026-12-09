@@ -41,7 +41,8 @@ final class Protector {
                   int paddingCount, long paddingSeed, int minInstructions, boolean reportNativeSizes,
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
-                  MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed) {
+                  MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
+                  Long nativeStringSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -55,14 +56,14 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null);
         }
 
         Config withOutput(Path replacement) {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed);
+                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -153,7 +154,7 @@ final class Protector {
             : new AnalysisNative(config.analysis, layout);
         String id = runtimeId(files, config, hierarchy);
         String loader = RUNTIME.substring(0, RUNTIME.lastIndexOf('/') + 1) + id;
-        var source = new StringBuilder(MethodCompiler.runtimeSupport()).append(registrationSupport());
+        var source = new StringBuilder(MethodCompiler.runtimeSupport(config.nativeStringSeed != null)).append(registrationSupport());
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -185,7 +186,8 @@ final class Protector {
                     String symbol = GeneratedNames.nativeFunction(id, name);
                     try {
                         var site = nativePlan != null && !required ? nativePlan.prepare(method, symbol, name) : null;
-                        var compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy, config.nativeFlowSeed);
+                        var compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
+                            config.nativeFlowSeed, config.nativeStringSeed);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -466,6 +468,8 @@ final class Protector {
             digest.update((config.nativeOptimization + ":" + config.nativeBundle).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativeStringSeed != null)
+            digest.update(("native strings " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));
@@ -514,7 +518,7 @@ final class Protector {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
-                    compile(node, method, "reference_plan", null, null, hierarchy, null);
+                    compile(node, method, "reference_plan", null, null, hierarchy, null, null);
                     if (measure(method).instructions < config.minInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                     serialization.requireCompatible(method);
@@ -643,12 +647,13 @@ final class Protector {
     }
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
-                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed) throws MethodCompiler.Unsupported {
+                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed)
+            throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed);
-        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed);
-        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed);
+        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed);
+        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed, stringSeed);
     }
 
     private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
@@ -699,11 +704,16 @@ final class Protector {
 
     static byte[] rewriteExpected(byte[] original, String loader, int index,
                                   Set<String> methodSignatures) throws IOException {
-        return rewriteExpected(original, loader, index, methodSignatures, ReferenceHierarchy.EMPTY);
+        return rewriteExpected(original, loader, index, methodSignatures, ReferenceHierarchy.EMPTY, null);
     }
 
     static byte[] rewriteExpected(byte[] original, String loader, int index,
                                   Set<String> methodSignatures, ReferenceHierarchy hierarchy) throws IOException {
+        return rewriteExpected(original, loader, index, methodSignatures, hierarchy, null);
+    }
+
+    static byte[] rewriteExpected(byte[] original, String loader, int index,
+                                  Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(original).accept(node, 0);
         var serialization = serialVersionPolicy(node, hierarchy);
@@ -712,7 +722,7 @@ final class Protector {
             if (!methodSignatures.contains(method.name + method.desc)) continue;
             try {
                 serialization.requireCompatible(method);
-                bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy)));
+                bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy, stringSeed)));
             } catch (MethodCompiler.Unsupported failure) {
                 throw new IOException("Cannot reconstruct native rewrite for " + node.name + "#" + method.name + method.desc, failure);
             }

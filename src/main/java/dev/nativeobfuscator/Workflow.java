@@ -134,14 +134,14 @@ final class Workflow {
                                      Map<String, String> classPaths, JvmTransforms jvmTransforms)
             throws IOException, InterruptedException {
         return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
-            markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, false);
+            markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, false, null);
     }
 
     static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
                                      Set<String> expectedTargets, int paddingCount, long paddingSeed,
                                      int markers, long markerSeed, AnalysisConfig analysis, String clang,
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
-                                     JvmTransforms jvmTransforms, boolean nativeBundle)
+                                     JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed)
             throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
@@ -435,7 +435,7 @@ final class Workflow {
                 if (actual == null) continue;
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
-                        "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy);
+                        "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy, nativeStringSeed);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
                     if (jvmCandidates.contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass).bytes();
                     if (!sameClass(expectedClass, actual))

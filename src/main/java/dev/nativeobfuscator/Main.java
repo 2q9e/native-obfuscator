@@ -69,6 +69,7 @@ public final class Main {
                 --exclude-annotation CLASS  Exclude annotated classes or methods.
                 --native-jobs N       Build up to N native targets concurrently (default 1).
                 --native-optimization MODE  speed (default) or size.
+                --native-string-seed UINT64  Mask eligible string loads in generated native code.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
                 --native-layout MODE  separate (default) or bundle.
                 --exclude GLOB        Retain a matching signature in Java. Repeatable.
@@ -356,7 +357,8 @@ public final class Main {
             });
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
-                config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle());
+                config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
+                config.nativeStringSeed());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -427,7 +429,8 @@ public final class Main {
         var config = coverage.config;
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
-            config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle());
+            config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
+                config.nativeStringSeed());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)
@@ -488,7 +491,7 @@ public final class Main {
 
     private static Set<String> coverageOptions() {
         return Set.of("--input", "--include", "--exclude", "--include-regex", "--exclude-regex",
-            "--include-annotation", "--exclude-annotation", "--native-layout", "--target", "--unsupported", "--hierarchy-jar", "--class-map",
+            "--include-annotation", "--exclude-annotation", "--native-layout", "--native-string-seed", "--target", "--unsupported", "--hierarchy-jar", "--class-map",
             "--min-instructions", "--padding", "--padding-count", "--padding-seed", "--markers",
             "--marker-seed", "--analysis-resistance", "--analysis-seed", "--analysis-resource-budget",
             "--analysis-entry-budget", "--analysis-helper-methods", "--analysis-helpers-per-method",
@@ -626,7 +629,7 @@ public final class Main {
                      "--jvm-noise-seed", "--jvm-keep", "--jvm-private-method-seed", "--jvm-private-field-seed",
                      "--jvm-branch-seed", "--jvm-all-seed", "--metadata-decoy-seed", "--metadata-decoy-count",
                      "--watermark", "--include-annotation", "--exclude-annotation", "--native-jobs",
-                     "--native-optimization", "--native-layout", "--native-flow-seed" -> {
+                     "--native-optimization", "--native-layout", "--native-flow-seed", "--native-string-seed" -> {
                     if (options.putIfAbsent(key, value) != null)
                         throw new IllegalArgumentException("Repeated option " + key);
                 }
@@ -744,7 +747,7 @@ public final class Main {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            unsignedOption(options, "--native-flow-seed"));
+            unsignedOption(options, "--native-flow-seed"), unsignedOption(options, "--native-string-seed"));
     }
 
     private static JvmTransforms jvmTransforms(Map<String, String> options) throws IOException {
@@ -888,6 +891,7 @@ public final class Main {
                     case "excludeAnnotation" -> "exclude-annotation";
                     case "nativeJobs" -> "native-jobs";
                     case "nativeOptimization" -> "native-optimization";
+                    case "nativeStringSeed" -> "native-string-seed";
                     case "nativeFlowSeed" -> "native-flow-seed";
                     case "nativeLayout" -> "native-layout";
                     case "hierarchyJar" -> "hierarchy-jar";

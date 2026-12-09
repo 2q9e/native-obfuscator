@@ -79,8 +79,15 @@ javap -p -s -classpath input.jar my.mod.Math
   caught exception transfers through a seeded switch in the generated C. It
   works with the default C pipeline and `--emit-c`. Measure hot loops before
   using it in production. JSON key is `nativeFlowSeed`.
-- `--jvm-string-seed` also masks eligible string literals in the JVM bridges
-  of converted methods. The JVM still returns the interned value.
+- `--native-string-seed 42` masks direct string loads of 1–512 UTF-16 code units
+  in converted methods. The native implementation reconstructs each string
+  and interns it, so identity comparisons still work. Repeat the option
+  for `verify` or `apply`. JSON key is `nativeStringSeed`. The mask is
+  reversible and adds decoding and JNI work. Eligible loop sites reuse the
+  interned reference within a native invocation.
+- `--jvm-string-seed` covers eligible literals that remain in JVM method
+  bodies or bridges. For example, strings in bootstrap arguments and field
+  constants can remain visible. Keep secrets out of the release.
 
 The CLI requires Java 21 or later. The injected JNI loader and analysis
 manifest are compiled for Java 11. Use an input JAR and application
