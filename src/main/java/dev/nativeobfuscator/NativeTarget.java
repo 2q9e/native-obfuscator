@@ -154,6 +154,7 @@ enum NativeTarget {
         MacToolchain mac = macos() ? macToolchain(config, output.getParent(), timeout) : null;
         var llvmPasses = new ArrayList<LlvmPassReport>();
         if (config.llvmPlugin() != null) {
+            stageFunctionFiles(config.llvmPasses(), workspace);
             var frontend = new ArrayList<String>();
             frontend.add(config.clang());
             frontend.addAll(flags);
@@ -310,6 +311,27 @@ enum NativeTarget {
         }
         decoded.writeBytes(path.substring(start).getBytes(StandardCharsets.UTF_8));
         return decoded.toString(StandardCharsets.UTF_8);
+    }
+
+    private static final Pattern FUNCTIONS_FILE = Pattern.compile("functions-file=([^;>,]+)");
+
+    /**
+     * The pass plugin resolves a functions file against the working directory of
+     * {@code opt}, which this class pins to the build workspace so scoped presets work.
+     * Copy a user-supplied list from the invoking directory first, otherwise custom
+     * pipelines that name a file relative to their shell would stop resolving.
+     */
+    private static void stageFunctionFiles(String passes, Path workspace) throws IOException {
+        var matcher = FUNCTIONS_FILE.matcher(passes);
+        while (matcher.find()) {
+            String name = matcher.group(1).trim();
+            if (name.isEmpty() || name.contains("/") || name.contains("\\")) continue;
+            Path target = workspace.resolve(name).normalize();
+            if (!target.getParent().equals(workspace) || Files.exists(target)) continue;
+            Path source = Path.of(System.getProperty("user.dir")).resolve(name).normalize();
+            if (!Files.isRegularFile(source)) continue;
+            Files.copy(source, target);
+        }
     }
 
     private ArrayList<String> compiler(Protector.Config config, MacToolchain mac) throws IOException {
