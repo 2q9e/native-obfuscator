@@ -704,6 +704,8 @@ public final class Main {
         String passes = options.getOrDefault("--llvm-passes", llvmScope.preset(preset));
         if (targets.isEmpty() && !analyze && !emitC) targets.add(NativeTarget.host());
         Path plugin = llvm && sites > 0 ? path(options, "--llvm-plugin") : null;
+        if (plugin != null && !Files.isRegularFile(plugin))
+            throw new IllegalArgumentException("--llvm-plugin must name an existing file: " + plugin);
         int markers = Integer.parseInt(options.getOrDefault("--markers", "0"));
         long markerSeed = Long.parseUnsignedLong(options.getOrDefault("--marker-seed", "0"));
         if (markers < 0 || markers > 1000)
