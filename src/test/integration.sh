@@ -185,4 +185,39 @@ with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / 
     assert generated <= converted, (generated, converted)
 PYTHON
 fi
+mkdir -p "$work/strings/classes"
+cat > "$work/strings/StringsFixture.java" <<'JAVA'
+public final class StringsFixture {
+    public static String alpha() { return "alpha"; }
+    public static String unicode() { return "unicode-\u00e9\u4e16\ud83d\ude00"; }
+    public static boolean interned() { return alpha() == "alpha"; }
+    public static int length() { return unicode().length(); }
+    public static int only() { return "masked-only-literal".length(); }
+
+    public static void main(String[] arguments) {
+        System.out.println(alpha() + "|" + unicode().equals("unicode-\u00e9\u4e16\ud83d\ude00") + "|"
+            + interned() + "|" + length() + "|" + only());
+    }
+}
+JAVA
+"$java_home/bin/javac" --release "$release" -d "$work/strings/classes" "$work/strings/StringsFixture.java"
+"$java_home/bin/jar" --create --file "$work/strings.jar" --main-class StringsFixture -C "$work/strings/classes" .
+"$java_home/bin/java" -Xverify:all -jar "$work/strings.jar" > "$work/strings.expected"
+"$tool" protect --input "$work/strings.jar" --output "$work/strings-protected.jar" \
+    --include 'StringsFixture#alpha*' --include 'StringsFixture#unicode*' --include 'StringsFixture#interned*' \
+    --include 'StringsFixture#length*' --include 'StringsFixture#only*' --native-string-seed 7 --padding off "$@" \
+    > "$work/strings.jsonl"
+"$java_home/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar "$work/strings-protected.jar" \
+    > "$work/strings.actual"
+cmp "$work/strings.expected" "$work/strings.actual"
+python3 - "$work" <<'PYTHON'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+work = Path(sys.argv[1])
+with ZipFile(work / 'strings-protected.jar') as jar:
+    data = jar.read('StringsFixture.class')
+assert b'masked-only-literal' not in data, 'masked literal survived in the class file'
+PYTHON
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
