@@ -1396,16 +1396,18 @@ public final class MethodCompiler {
                 if (!is_string) return JNI_FALSE;
                 jsize length = (*env)->GetStringLength(env, self);
                 if (length != (*env)->GetStringLength(env, (jstring)other)) return JNI_FALSE;
-                jchar left[128];
-                jchar right[128];
-                for (jsize offset = 0; offset < length; offset += 128) {
-                    jsize count = length - offset < 128 ? length - offset : 128;
-                    (*env)->GetStringRegion(env, self, offset, count, left);
-                    (*env)->GetStringRegion(env, (jstring)other, offset, count, right);
-                    for (jsize i = 0; i < count; i++)
-                        if (left[i] != right[i]) return JNI_FALSE;
+                if (length == 0) return JNI_TRUE;
+                const jchar *left = (*env)->GetStringChars(env, self, NULL);
+                if (left == NULL) return JNI_FALSE;
+                const jchar *right = (*env)->GetStringChars(env, (jstring)other, NULL);
+                if (right == NULL) { (*env)->ReleaseStringChars(env, self, left); return JNI_FALSE; }
+                jboolean equal = JNI_TRUE;
+                for (jsize i = 0; i < length; i++) {
+                    if (left[i] != right[i]) { equal = JNI_FALSE; break; }
                 }
-                return JNI_TRUE;
+                (*env)->ReleaseStringChars(env, self, left);
+                (*env)->ReleaseStringChars(env, (jstring)other, right);
+                return equal;
             }
 
             static inline void null_error(JNIEnv *env) {
