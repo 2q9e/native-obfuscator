@@ -141,6 +141,27 @@ with ZipFile(sys.argv[1]) as jar:
             for label in (b'LineNumberTable', b'LocalVariableTable', b'SourceFile', b'Launcher.java', b'HiddenLogic.java'):
                 assert label not in data, (name, label)
 PYTHON
+# --jvm-keep must accept pre-remap class names, so keeping the original name
+# still works next to a --class-map that renames the same class.
+printf 'sensitive/engine/HiddenLogic\n' > "$work/keep.map"
+"$tool" protect-jvm --input "$work/input.jar" --output "$work/kept.jar" --class-map "$work/cleanup.map" \
+    --jvm-all-seed 9 --jvm-keep "$work/keep.map" > "$work/kept.jsonl"
+"$tool" protect-jvm --input "$work/input.jar" --output "$work/unkept.jar" --class-map "$work/cleanup.map" \
+    --jvm-all-seed 9 > "$work/unkept.jsonl"
+python3 - "$work" <<'PYTHON'
+import sys
+from zipfile import ZipFile
+
+work = sys.argv[1]
+def entry(name, cls):
+    with ZipFile(f'{work}/{name}') as jar:
+        return jar.read(cls)
+stripped = entry('cleaned.jar', 'q7/A8.class')
+assert entry('kept.jar', 'q7/A8.class') == stripped, 'kept class must stay untransformed'
+assert entry('unkept.jar', 'q7/A8.class') != stripped, 'unkept class must be transformed'
+assert entry('kept.jar', 'q7/A8$C6.class') != entry('cleaned.jar', 'q7/A8$C6.class'), 'nested class must still be transformed'
+PYTHON
+
 if "$tool" strip-metadata --input "$work/input.jar" --output "$work/input.jar" > "$work/rejected.log" 2>&1; then
     echo 'In-place cleanup unexpectedly succeeded' >&2
     exit 1
