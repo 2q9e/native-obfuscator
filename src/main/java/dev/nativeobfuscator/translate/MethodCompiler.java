@@ -918,6 +918,20 @@ public final class MethodCompiler {
                                    Frame<BasicValue> frame, Supplier<String> failure, int instructionIndex, JvmBridges bridges,
                                     ReferenceResult references, CallLookups lookups) throws Unsupported {
         if (insn.name.startsWith("<")) throw new Unsupported("constructor calls require uninitialized-object tracking");
+        if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
+            && (insn.name.equals("length") && insn.desc.equals("()I")
+                || insn.name.equals("isEmpty") && insn.desc.equals("()Z"))) {
+            String slot = stack(frame.getStackSize() - 1);
+            Type receiver = frame.getStack(frame.getStackSize() - 1).getType();
+            // String is final, so these calls cannot dispatch to application code.
+            if (Type.getType(String.class).equals(receiver) || isNull(receiver)) {
+                nullCheck(code, slot + ".r", failure);
+                line(code, slot + ".i = (*env)->GetStringLength(env, (jstring)" + slot + ".r)"
+                    + (insn.name.equals("isEmpty") ? " == 0;" : ";"));
+                pending(code, failure);
+                return;
+            }
+        }
         MethodNode declaration = JvmBridges.declaredMethod(owner, insn);
         if (declaration == null) {
             if (bridges == null || !JvmBridges.supportsCall(insn))
