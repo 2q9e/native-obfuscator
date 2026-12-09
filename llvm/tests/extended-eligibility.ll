@@ -19,9 +19,9 @@ define i32 @method_exact(i32 noundef %left, i32 noundef %right) {
   ret i32 %value
 }
 
-define i24 @method_width(i24 noundef %left, i24 noundef %right) {
-  %value = add i24 %left, %right
-  ret i24 %value
+define i3 @method_width(i3 noundef %left, i3 noundef %right) {
+  %value = add i3 %left, %right
+  ret i3 %value
 }
 
 define <2 x i32> @method_vector(<2 x i32> noundef %left, <2 x i32> noundef %right) {

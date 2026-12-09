@@ -50,15 +50,8 @@ bool hasSupportedWidth(llvm::Type *ValueType) {
   auto *Type = llvm::dyn_cast<llvm::IntegerType>(ValueType);
   if (!Type)
     return false;
-  switch (Type->getBitWidth()) {
-  case 8:
-  case 16:
-  case 32:
-  case 64:
-    return true;
-  default:
-    return false;
-  }
+  unsigned Width = Type->getBitWidth();
+  return Width >= 4 && Width <= 64;
 }
 
 llvm::APInt encodingFactor(unsigned Width, uint64_t &State) {

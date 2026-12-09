@@ -19,9 +19,9 @@ define i32 @unselected(i32 noundef %a, i32 noundef %b) {
   %result = add i32 %a, %b
   ret i32 %result
 }
-define i17 @method_narrow(i17 noundef %a, i17 noundef %b) {
-  %result = add i17 %a, %b
-  ret i17 %result
+define i3 @method_narrow(i3 noundef %a, i3 noundef %b) {
+  %result = add i3 %a, %b
+  ret i3 %result
 }
 define i32 @method_flagged(i32 noundef %a, i32 noundef %b) {
   %result = add nsw i32 %a, %b

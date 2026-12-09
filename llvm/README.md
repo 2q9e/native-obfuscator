@@ -50,22 +50,24 @@ a file in `opt`'s working directory. An empty file selects zero functions.
 The exact selection and prefix must both match when supplied together. Options
 can appear in any order.
 
-`native-encode` substitutes scalar 8-, 16-, 32-, and 64-bit integer addition,
-subtraction, and multiplication. For addition and subtraction, it multiplies
-both operands by the same odd factor, computes the operation, then multiplies
-by the factor's modular inverse. For multiplication, it scales one operand,
-computes the product, then applies the inverse. In arithmetic modulo 2ⁿ, these
-steps preserve the original result because odd factors are invertible. Each
-input retains one use. The pass skips instructions carrying no-wrap flags and
-functions marked `optnone`. One substitution adds at most three IR instructions.
-Each pass run prints candidate, eligible (including sites skipped by the cap),
-and transformed site counts, guard and site-cap skips, function-level filters,
-the site cap, and seed to stderr so a no-op run is visible in the build log.
+`native-encode` substitutes scalar integer widths from 4 through 64 bits for
+addition, subtraction, and multiplication. For addition and subtraction, it
+multiplies both operands by the same odd factor, computes the operation, then
+multiplies by the factor's modular inverse. For multiplication, it scales one
+operand, computes the product, then applies the inverse. In arithmetic modulo
+2ⁿ, these steps preserve the original result because odd factors are invertible.
+Each input retains one use. The pass skips instructions carrying no-wrap flags
+and functions marked `optnone`. One substitution adds at most three IR
+instructions. Each pass run prints candidate, eligible (including sites
+skipped by the cap), and transformed site counts, guard and site-cap skips,
+function-level filters, the site cap, and seed to stderr so a no-op run is
+visible in the build log.
 
 `native-diversify` accepts the same options and defaults to two sites per
-function. It replaces an eligible operation with two equivalent paths. One
-performs the original operation, and the other uses modular encoding. A
-seeded choice of four bits from a defined integer argument selects the path.
+function. It replaces an eligible scalar integer `add`, `sub`, or `mul` from
+width 4 through 64 bits with two equivalent paths. One performs the original
+operation, and the other uses modular encoding. A seeded choice of four bits
+from a defined integer argument selects the path.
 Both paths preserve the operation's behavior, including a poison result
 arising from its other operand. The pass requires an explicit `noundef`
 argument as one operand and skips functions with exceptional, convergent,
@@ -76,10 +78,10 @@ An eligible site adds at most three blocks and ten IR instructions. The
 branch can introduce input-dependent timing.
 
 `native-mix` accepts the same options and defaults to four sites per function.
-It substitutes scalar 8-, 16-, 32-, and 64-bit `add`, `sub`, `mul`, `and`,
-`or`, and `xor` instructions. The seed and function name select the identity
-or the multiplication form and its offset or bit mask. Arithmetic wraps at
-the operand width.
+It substitutes scalar integer widths from 4 through 64 bits for `add`, `sub`,
+`mul`, `and`, `or`, and `xor` instructions. The seed and function name select
+the identity or the multiplication form and its offset or bit mask. Arithmetic
+wraps at the operand width.
 
 | Operation | Example identity |
 | --- | --- |
@@ -102,11 +104,12 @@ the offset form to a single multiply and left two multiplies in the masked
 form. Machine code can still simplify the high-bit toggle.
 
 `native-route` accepts the same options and defaults to one site per function.
-It routes a scalar 8-, 16-, 32-, or 64-bit `add`, `sub`, or `mul` through two
-equivalent paths and joins them with a PHI. A seeded bit of an operand that
-LLVM can prove both defined and non-poison selects the path. For addition and
-subtraction, each path has a distinct invertible scale. For multiplication,
-each path uses a distinct offset and repeats only the defined selector operand.
+It routes scalar integer `add`, `sub`, or `mul` operations with widths from 4
+through 64 bits through two equivalent paths and joins them with a PHI. A
+seeded bit from an operand that LLVM can prove both defined and non-poison
+selects the path. For addition and subtraction, each path has a distinct
+invertible scale. For multiplication, each path uses a distinct offset and
+repeats only the defined selector operand.
 The other operand is used once on each path and can still propagate poison.
 The pass skips unsupported flags, constant-only selectors, address-taken
 blocks, and functions with exceptional, convergent, coroutine, indirect,
@@ -116,7 +119,7 @@ to conditional selection. The selected path can affect timing.
 
 `native-compare` accepts the same options and defaults to one site per function.
 It splits an ordered branch comparison between two nonconstant scalar integers
-of width 8, 16, 32, or 64. The seed and function name determine the split bit.
+of width 4 through 64 bits. The seed and function name determine the split bit.
 If the upper portions differ, their ordering decides the branch. If they are
 equal, an unsigned comparison of the lower portions decides it. The upper
 comparison preserves the original signedness. Each site adds two blocks and
@@ -199,6 +202,13 @@ python3 llvm/tests/verify-randomized.py --llvm-bin "$llvm_sdk/bin" \
   --plugin "$PWD/NativeEncode.so" --cc cc
 ```
 
+The width-boundary test covers integer widths 4, 5, 7, 9, 17, 24, 33, 48, 63,
+and 64, and verifies rejection at widths 3 and 65. It runs each integer and
+comparison pass in isolation, checks an encode-plus-mix composition, and
+differentially executes linked host code over boundary and deterministic random
+inputs. It also compiles each transformed module to x86-64 and AArch64 Linux,
+Windows, and macOS objects when those LLVM backends are available.
+
 The randomized suite generates 32 functions per program seed across four
 integer widths, with cyclic loop PHIs and overflow poison masked by a
 select. It links and executes each individual pass and two combined
@@ -223,3 +233,10 @@ py -3 llvm/tests/verify-extended.py --llvm-bin $llvmBin --static-opt $staticOpt 
   --cc $zig --cc-arg=cc --cc-arg=-target --cc-arg=x86_64-windows-gnu `
   --target x86_64-windows-gnu
 ```
+
+## Research provenance
+
+HikariObfuscator/Core at [commit 934205b](https://github.com/HikariObfuscator/Core/tree/934205b0409d2b5b62f2d40f0a101314ab8e453a)
+was reviewed as a research source. The LLVM changes in this work were
+specified and implemented independently; no Hikari source code was copied or
+translated. See the [Hikari license statement](https://github.com/HikariObfuscator/Hikari/wiki/License).
