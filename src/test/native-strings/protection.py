@@ -52,7 +52,10 @@ def verify(tool, jdk, work, zig, native_options):
         prefix = f"native-literal-{size}-"
         cases[f"size{size}"] = prefix + "x" * (size - len(prefix))
     repeated = "native-literal-repeated-in-two-branches"
-    retained = ("retained-field-constant", "retained-bootstrap-prefix:", "retained-jvm-direct")
+    retained = ("retained-field-constant", "retained-bootstrap-prefix:", "retained-jvm-direct",
+                "constructor-bridge-literal")
+    loop_literals = [f"native-loop-literal-{n:02}" for n in range(36)]
+    loop_body = "".join(f'result ^= "{literal}".length();' for literal in loop_literals)
     methods = []
     for name, value in cases.items():
         literal = json.dumps(value, ensure_ascii=True).replace("\\u0000", "\\000")
@@ -65,6 +68,10 @@ def verify(tool, jdk, work, zig, native_options):
         + f'\nstatic String plain() {{ return "{retained[2]}"; }}'
         + f'\nstatic String repeat(boolean b) {{ if (b) return "{repeated}"; return "{repeated}"; }}'
         + f'\nstatic String loop(int n) {{ String s = null; for (int i=0; i<n; i++) s = "{repeated}"; return s; }}'
+        + f'\nstatic String construct(int n) {{ return new String("{retained[3]}"); }}'
+        + '\nstatic String churn(int count) { String first = "native-loop-pinned"; int result = 0;'
+        + 'for (int i = 0; i < count; i++) {' + loop_body + '}'
+        + 'return result == 0 ? first : "native-loop-failure"; }'
         + '\nstatic String recover(int n) { try { if (n == 0) throw new IllegalStateException(); return "native-try-section"; }'
         + ' catch (IllegalStateException e) { return "native-catch-section"; } }\n}'
     )
@@ -97,6 +104,11 @@ public class Harness {
             for (var result : pool.invokeAll(tasks))
                 if (result.get() != Cases.repeat(true)) throw new AssertionError("concurrent identity");
         }
+        if (Modifier.isNative(Cases.class.getDeclaredMethod("churn", int.class).getModifiers()) != nativeExpected
+            || Modifier.isNative(Cases.class.getDeclaredMethod("construct", int.class).getModifiers()) != nativeExpected)
+            throw new AssertionError("the fixture must exercise native methods");
+        if (Cases.churn(1024) != "native-loop-pinned") throw new AssertionError("loop interning");
+        System.out.println(Cases.construct(0));
         System.out.println(Cases.recover(0) + "|" + Cases.recover(1) + "|" + Cases.concat(4) + "|" + Cases.plain());
     }
 }
@@ -120,18 +132,28 @@ public class Harness {
         report = [json.loads(row) for row in run(tool, "harden", *options, "--output", result).splitlines()]
         assert report[-1]["status"] == "staged"
         protected = [row["method"] for row in report if row.get("result") == "native-string-protected"]
-        assert len(protected) == len(cases) + 4, protected
+        assert len(protected) == len(cases) + 5, protected
         assert "Cases#inlineField()Ljava/lang/String;" in protected
         retained_row = next(row for row in report if row.get("result") == "native-string-retained")
+        assert "1 generated JVM bridge string loads" in retained_row["reason"], retained_row
         assert "1 field ConstantValue strings, 1 string bootstrap arguments" in retained_row["reason"], retained_row
         actual = run(*java, "-cp", f"{harness}{os.pathsep}{result}", "Harness", "native")
         assert actual == expected, (expected, actual)
         other = work / "repeat.jar"
         run(tool, "protect", *options, "--output", other)
         assert result.read_bytes() == other.read_bytes(), "identical options must reproduce the JAR"
-        libraries = inspect_generated_jar(result, [*cases.values(), repeated, "native-try-section", "native-catch-section"],
-                                         retained, 6 if zig else 1)
+        markers = [*cases.values(), repeated, *loop_literals, "native-loop-pinned", "native-loop-failure",
+                   "native-try-section", "native-catch-section"]
+        libraries = inspect_generated_jar(result, markers, retained, 6 if zig else 1)
         print(optimization, "verified compiled libraries:", ", ".join(name.split("/")[-2] for name in libraries))
+
+    if not zig:
+        jvm = work / "jvm-assisted.jar"
+        report = [json.loads(row) for row in run(tool, "harden", *selection, *native_options,
+                  "--jvm-string-seed", "31", "--output", jvm).splitlines()]
+        assert any(row.get("result") == "jvm-strings" for row in report)
+        inspect_generated_jar(jvm, [retained[2], retained[3]], retained[:2], 1)
+        assert run(*java, "-cp", f"{harness}{os.pathsep}{jvm}", "Harness", "native") == expected
 
 
 if __name__ == "__main__":

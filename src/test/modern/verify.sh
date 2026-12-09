@@ -72,6 +72,9 @@ supported_bootstraps = {
     "modern/CondyFixture#calcPrimitiveClassI()Ljava/lang/Class;",
     "modern/CondyFixture#calcPrimitiveClassinvalid()Ljava/lang/Class;",
     "modern/CondyFixture#calcConcatClass()Ljava/lang/String;",
+    "modern/CondyFixture#calcMonday()Ljava/time/DayOfWeek;",
+    "modern/CondyFixture#calcMissing()Ljava/time/DayOfWeek;",
+    "modern/CondyFixture#calcConcatDay()Ljava/lang/String;",
 }
 unicode = "modern/CondyFixture#calc\u03bb\U00010400(IJLmodern/Marker_\U00010400;)J"
 record = "modern/VerifyModern$BridgeFixture#calcRecord(I)I"
@@ -99,7 +102,11 @@ for report, supported, unsupported in (
     assert "constant requires JVM linkage" in reasons[primitive_null], decisions
 with zipfile.ZipFile(work / "protected.jar") as jar:
     marker = b"identity-cast-bootstrap-literal"
-    assert marker not in jar.read("modern/CondyFixture.class")
+    updated = jar.read("modern/CondyFixture.class")
+    assert marker not in updated
+    assert b"unused-constant-pool-marker" not in updated
+    with zipfile.ZipFile(work / "original.jar") as original:
+        assert b"unused-constant-pool-marker" in original.read("modern/CondyFixture.class")
     libraries = [name for name in jar.namelist() if name.endswith((".so", ".dll", ".dylib"))]
     assert libraries and all(marker not in jar.read(name) for name in libraries)
 PY

@@ -37,7 +37,7 @@ public final class MethodCompiler {
         private final StringBuilder declarations = new StringBuilder();
         private final Map<MemberLookup, Integer> occurrences = new java.util.HashMap<>();
         private final Map<String, Integer> literalOccurrences = new java.util.HashMap<>();
-        private final Map<String, String> literals = new java.util.HashMap<>();
+        private final Map<String, Integer> literals = new java.util.HashMap<>();
         private final Map<MemberLookup, String> shared = new java.util.HashMap<>();
         private int slots;
         private int protectedStrings;
@@ -74,14 +74,13 @@ public final class MethodCompiler {
         }
 
         String stringSlot(int instructionIndex, String text) {
-            String existing = literals.get(text);
-            if (existing != null) return existing;
+            Integer existing = literals.get(text);
+            if (existing != null) return "pinned_strings[" + existing + "]";
             if (literals.size() >= MAX_SLOTS || !candidates.get(instructionIndex)
                 && literalOccurrences.getOrDefault(text, 0) < 2) return null;
-            String name = "cached_string_" + instructionIndex;
-            line(declarations, "jobject " + name + " = NULL;");
-            literals.put(text, name);
-            return name;
+            int slot = literals.size();
+            literals.put(text, slot);
+            return "pinned_strings[" + slot + "]";
         }
 
         private String slot(int instructionIndex, String type, String prefix) {
@@ -269,7 +268,7 @@ public final class MethodCompiler {
             if (insn instanceof LabelNode label && targets.contains(label)) {
                 code.append(label(method, label)).append(": ;\n");
                 List<Integer> live = locals.cleanupSlots(label);
-                if (live != null) emitLocalCleanup(code, live);
+                if (live != null) emitLocalCleanup(code, live, stringSeed != null);
             }
             if (insn.getOpcode() >= 0) {
                 Supplier<String> failure = handlers.failure(i, uncaught);
@@ -329,6 +328,8 @@ public final class MethodCompiler {
         if (tracking)
             line(setup, "jobject owned[" + capacity + "]; jint owned_count = 0;");
         setup.append(lookups.declarations);
+        if (!lookups.literals.isEmpty() || tracking && stringSeed != null)
+            line(setup, "jobject pinned_strings[" + Math.max(1, lookups.literals.size()) + "] = {0};");
         if (lookups.protectedStrings != 0)
             line(setup, "jmethodID string_intern = NULL;");
         if (!dispatch.isEmpty()) {
@@ -346,14 +347,15 @@ public final class MethodCompiler {
             lookups.protectedStrings);
     }
 
-    private static void emitLocalCleanup(StringBuilder code, List<Integer> live) {
+    private static void emitLocalCleanup(StringBuilder code, List<Integer> live, boolean protectStrings) {
+        String pinned = protectStrings ? ", pinned_strings, sizeof pinned_strings / sizeof pinned_strings[0]" : ", NULL, 0";
         if (live.isEmpty()) {
-            line(code, "reclaim_locals(env, owned, &owned_count, l, s, NULL, 0);");
+            line(code, "reclaim_locals(env, owned, &owned_count, l, s, NULL, 0" + pinned + ");");
             return;
         }
         String slots = live.stream().map(String::valueOf).collect(Collectors.joining(", "));
         line(code, "{ static const uint16_t live[] = {" + slots + "};");
-        line(code, "reclaim_locals(env, owned, &owned_count, l, s, live, " + live.size() + "); }");
+        line(code, "reclaim_locals(env, owned, &owned_count, l, s, live, " + live.size() + pinned + "); }");
     }
 
     private static void emitExceptionRoute(StringBuilder code, ClassNode owner, MethodNode method,
@@ -1318,10 +1320,14 @@ public final class MethodCompiler {
             }
 
             static inline void reclaim_locals(JNIEnv *env, jobject *owned, jint *size, const Value *locals,
-                                              const Value *stack, const uint16_t *live, jint count) {
+                                              const Value *stack, const uint16_t *live, jint count,
+                                              const jobject *pinned, size_t pinned_count) {
                 jint kept = 0;
                 for (jint i = 0; i < *size; i++) {
                     jobject ref = owned[i];
+                    size_t pin = 0;
+                    while (pin < pinned_count && pinned[pin] != ref) pin++;
+                    if (pin < pinned_count) continue;
                     jint slot = 0;
                     for (; slot < count; slot++) {
                         uint16_t index = live[slot];

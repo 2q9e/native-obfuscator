@@ -16,25 +16,37 @@ import static org.objectweb.asm.Opcodes.ASM9;
 /** Counts literal uses still represented in JVM class structures after rewriting. */
 final class NativeStringCoverage extends ClassVisitor {
     private long loads;
+    private long bridgeLoads;
     private long constants;
     private long bootstrapArguments;
+    private long concatRecipes;
+    private String owner;
+    private final Set<String> generatedBridges;
     private final Set<ConstantDynamic> countedDynamics = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    private NativeStringCoverage() {
+    private NativeStringCoverage(Set<String> generatedBridges) {
         super(ASM9);
+        this.generatedBridges = generatedBridges;
     }
 
-    static String inspect(Map<String, byte[]> entries, Set<String> runtimeClasses) {
-        var count = new NativeStringCoverage();
+    static String inspect(Map<String, byte[]> entries, Set<String> runtimeClasses, Set<String> generatedBridges) {
+        var count = new NativeStringCoverage(generatedBridges);
         entries.forEach((name, bytes) -> {
             if (name.endsWith(".class") && !runtimeClasses.contains(name)) {
                 count.countedDynamics.clear();
                 new ClassReader(bytes).accept(count, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             }
         });
-        return count.loads + " JVM string loads (including bridges), "
+        return count.loads + " retained JVM string loads, " + count.bridgeLoads
+            + " generated JVM bridge string loads (including constructor arguments), "
             + count.constants + " field ConstantValue strings, "
-            + count.bootstrapArguments + " string bootstrap arguments; metadata and resources are outside native string protection";
+            + count.bootstrapArguments + " string bootstrap arguments (" + count.concatRecipes
+            + " concatenation recipes); counts before optional JVM string protection; metadata and resources excluded";
+    }
+
+    @Override
+    public void visit(int version, int access, String name, String signature, String parent, String[] interfaces) {
+        owner = name;
     }
 
     @Override
@@ -45,15 +57,21 @@ final class NativeStringCoverage extends ClassVisitor {
 
     @Override
     public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+        boolean bridge = generatedBridges.contains(owner + "#" + name + descriptor);
         return new MethodVisitor(ASM9) {
             @Override
             public void visitLdcInsn(Object value) {
-                if (value instanceof String) loads++;
-                else bootstrapArgument(value);
+                if (value instanceof String) {
+                    if (bridge) bridgeLoads++;
+                    else loads++;
+                } else bootstrapArgument(value);
             }
 
             @Override
             public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
+                if (bootstrap.getOwner().equals("java/lang/invoke/StringConcatFactory")
+                    && bootstrap.getName().equals("makeConcatWithConstants")
+                    && arguments.length > 0) concatRecipes++;
                 for (Object value : arguments) bootstrapArgument(value);
             }
         };

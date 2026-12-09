@@ -65,6 +65,22 @@ public final class VerifyModern {
         check(Modifier.isNative(concatClass.getModifiers()) == protectedJar, "concat with Class bootstrap JNI flag");
         check(concatClass.invoke(null).equals("class java.lang.String"), "concat with Class bootstrap argument");
 
+        var monday = fixture.getDeclaredMethod("calcMonday");
+        var missing = fixture.getDeclaredMethod("calcMissing");
+        var concatDay = fixture.getDeclaredMethod("calcConcatDay");
+        for (var method : new java.lang.reflect.Method[]{monday, missing, concatDay})
+            check(Modifier.isNative(method.getModifiers()) == protectedJar, "enum bootstrap JNI flag");
+        check(monday.invoke(null) == java.time.DayOfWeek.MONDAY, "enum constant identity");
+        for (int i = 0; i < 2; i++) {
+            try {
+                missing.invoke(null);
+                throw new AssertionError("invalid enum constant resolved");
+            } catch (InvocationTargetException failure) {
+                check(failure.getCause() instanceof BootstrapMethodError, "enum constant linkage failure");
+            }
+        }
+        check(concatDay.invoke(null).equals("day=MONDAY"), "enum constant concat argument");
+
         check(BridgeFixture.class.isRecord(), "record metadata");
         check(BridgeFixture.class.getRecordComponents().length == 1
                 && BridgeFixture.class.getRecordComponents()[0].getName().equals("value"), "record component");

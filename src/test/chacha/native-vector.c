@@ -11,6 +11,9 @@ static int method_lookups;
 static char string_handle;
 static char class_handle;
 static char method_handle;
+static char transient_handle;
+static int pinned_deletions;
+static int transient_deletions;
 
 static void *fail_allocation(size_t size) {
     (void)size;
@@ -79,10 +82,12 @@ static jboolean JNICALL exception_check(JNIEnv *env) {
 
 static void JNICALL delete_ref(JNIEnv *env, jobject ref) {
     (void)env;
-    (void)ref;
+    if (ref == (jobject)(void *)&string_handle) pinned_deletions++;
+    if (ref == (jobject)(void *)&transient_handle) transient_deletions++;
 }
 
 int main(void) {
+    (void)string_equals;
     // RFC 8439, section 2.3.2. Check the block function independently of Java.
     const uint32_t input[16] = {
         0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
@@ -124,6 +129,11 @@ int main(void) {
     jobject first = masked_string(&env, sample, 0, parameters, &intern);
     jobject second = masked_string(&env, sample, 0, parameters, &intern);
     if (first == NULL || first != second || method_lookups != 1 || local_frames != 0) return 3;
-    puts("Native RFC 8439 block, allocation failure, and intern lookup reuse passed");
+    jobject pinned[] = {first};
+    jobject owned[] = {first, (jobject)(void *)&transient_handle};
+    jint owner_count = 2;
+    reclaim_locals(&env, owned, &owner_count, NULL, NULL, NULL, 0, pinned, 1);
+    if (owner_count != 0 || pinned_deletions != 0 || transient_deletions != 1) return 4;
+    puts("Native RFC 8439 block, allocation failure, intern lookup reuse, and pinned handle cleanup passed");
     return 0;
 }

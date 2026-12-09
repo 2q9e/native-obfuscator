@@ -87,12 +87,19 @@ and cached hash behavior.
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM
 retains ownership of bootstrap lookup, result caching, and linkage errors.
-String concatenation bridges also accept class, method type, and method handle
-bootstrap arguments. The JDK's `primitiveClass` dynamic constant uses a bridge
-so failed linkage still comes from the JVM. The narrow String-to-String
-`explicitCast` dynamic constant can use the native string decoder on Java 21
-or newer class files. Custom bootstraps and static initializers still stay in
-Java under the retain policy.
+String concatenation bridges accept class, method type, method handle, and
+supported dynamic constant arguments. They keep the original recipe and
+bootstrap instruction in Java, including supported dynamic String recipes.
+The JDK's `primitiveClass` and `enumConstant` dynamic constants use bridges, so
+lazy resolution, enum initialization, and linkage errors still come from the
+JVM. Chains of exact String-to-String `explicitCast` constants that end in a
+literal can use the native decoder on Java 21 or newer class files. Custom
+bootstraps stay in Java under the retain policy.
+
+Selected static initializers can use a private native helper for straight-line
+integer or long code that writes only their own private mutable nonvolatile
+fields. Registration runs first inside the JVM initializer. Final-field
+writes, circular field reads, and calls remain in Java under the retain policy.
 
 A wrapper `valueOf` followed immediately by an erased instance call, a return cast, and an unbox can share one bridge. The JVM executes the four instructions in their original order. Labelled instruction boundaries keep the calls in separate bridges. Use the same compiler version for staging and verification because the verifier reconstructs the exact bridge bytecode.
 

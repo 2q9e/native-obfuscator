@@ -82,9 +82,9 @@ javap -p -s -classpath input.jar my.mod.Math
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
   methods, including empty strings and any length representable in a class-file
   string constant. For Java 21 or newer class files, this also covers a
-  `ConstantBootstraps.explicitCast` dynamic constant that casts a literal
-  String to String. The decoder preserves UTF-16 code units, including embedded
-  nulls and unpaired surrogates, and interns the result. Repeat the option for
+  chain of `ConstantBootstraps.explicitCast` dynamic constants that cast a
+  literal String to String at every step. The decoder preserves UTF-16 code
+  units, including embedded nulls and unpaired surrogates, and interns the result. Repeat the option for
   `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
@@ -94,8 +94,10 @@ javap -p -s -classpath input.jar my.mod.Math
   method, and distinct loads share the JNI lookup for `String.intern()` within
   that invocation. Each invocation has independent state, so unloading a class
   loader requires no string cache cleanup.
-- JSON lines report protected load sites and count JVM loads, field constant
-  values, and literal bootstrap arguments still present in the output classes.
+- JSON lines report protected native load sites and separately count retained
+  JVM loads, generated bridge loads, field constant values, bootstrap string
+  arguments, and concatenation recipes. These counts precede the optional JVM
+  string pass, which reports its own result.
   Retained methods, constructor-expression bridges, bootstrap recipes and
   arguments, field `ConstantValue` attributes, annotations, and resources can
   still expose text. Inlined static constants are eligible where they become

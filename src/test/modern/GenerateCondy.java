@@ -85,7 +85,9 @@ public final class GenerateCondy {
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;", false);
         MethodVisitor cast = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcCastString", "()Ljava/lang/String;", null, null);
         cast.visitCode();
-        cast.visitLdcInsn(new ConstantDynamic("literal", "Ljava/lang/String;", castBootstrap, "identity-cast-bootstrap-literal"));
+        var inner = new ConstantDynamic("inner", "Ljava/lang/String;", castBootstrap, "identity-cast-bootstrap-literal");
+        cast.visitLdcInsn(new ConstantDynamic("literal", "Ljava/lang/String;", castBootstrap, inner));
+        writer.newConst("unused-constant-pool-marker");
         cast.visitInsn(ARETURN);
         finish(cast);
 
@@ -109,6 +111,25 @@ public final class GenerateCondy {
             Type.getObjectType("java/lang/String"));
         concat.visitInsn(ARETURN);
         finish(concat);
+
+        var enumBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "enumConstant",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Enum;", false);
+        var validDay = new ConstantDynamic("MONDAY", "Ljava/time/DayOfWeek;", enumBootstrap);
+        for (String name : new String[]{"Monday", "Missing"}) {
+            MethodVisitor day = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc" + name,
+                "()Ljava/time/DayOfWeek;", null, null);
+            day.visitCode();
+            day.visitLdcInsn(name.equals("Monday") ? validDay
+                : new ConstantDynamic("NEVER", "Ljava/time/DayOfWeek;", enumBootstrap));
+            day.visitInsn(ARETURN);
+            finish(day);
+        }
+        MethodVisitor concatDay = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcConcatDay", "()Ljava/lang/String;", null, null);
+        concatDay.visitCode();
+        concatDay.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap,
+            new ConstantDynamic("recipe", "Ljava/lang/String;", castBootstrap, "day=\002"), validDay);
+        concatDay.visitInsn(ARETURN);
+        finish(concatDay);
 
         MethodVisitor nativeCandidate = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc\u03bb\uD801\uDC00",
                 "(IJL" + MARKER + ";)J", null, null);

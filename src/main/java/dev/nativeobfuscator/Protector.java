@@ -161,6 +161,7 @@ final class Protector {
         var registrations = new StringBuilder();
         var outputs = new LinkedHashMap<String, byte[]>();
         var selectedSymbols = new LinkedHashMap<String, String>();
+        var generatedBridges = new HashSet<String>();
         int ordinal = 0;
         int applicationMethods = 0;
         int unsupported = 0;
@@ -236,6 +237,11 @@ final class Protector {
                 byte[] metadata = registrationMetadata(bindings);
                 appendRegistrations(source, registrations, bindings, index, metadata, analysisPlan != null);
                 registrationResources.put(RESOURCE + id + "/registration/" + index + ".bin", metadata);
+                if (config.nativeStringSeed != null) {
+                    for (var binding : bindings)
+                        for (var bridge : binding.bridges)
+                            generatedBridges.add(owner + "#" + bridge.name + bridge.desc);
+                }
                 outputs.put(entry, rewrite(node, loader, index, bindings));
             }
         }
@@ -305,15 +311,15 @@ final class Protector {
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
             }
             var packaged = DebugMetadata.strip(files);
+            if (config.nativeStringSeed != null) {
+                var retained = NativeStringCoverage.inspect(packaged, Set.of(loader + ".class", manifestClass), generatedBridges);
+                report.accept(new Decision(null, "native-string-retained", retained));
+            }
             var jvmReport = config.jvmTransforms.applyTo(packaged, jvmCandidates);
             if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
             packaged.putAll(metadataDecoys);
             if (!metadataDecoys.isEmpty())
                 Archive.preflight(packaged, 0, config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
-            if (config.nativeStringSeed != null) {
-                var retained = NativeStringCoverage.inspect(packaged, Set.of(loader + ".class", manifestClass));
-                report.accept(new Decision(null, "native-string-retained", retained));
-            }
             var nativeSizes = new ArrayList<Decision>();
             var targetAnalysis = new ArrayList<TargetAnalysis>();
             var llvmTargets = new ArrayList<LlvmTargetReport>();
