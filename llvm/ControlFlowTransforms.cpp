@@ -282,6 +282,17 @@ bool rewriteDispatch(llvm::Function &Function,
     Used.push_back(Label);
     States[Block] = Setup.getInt32(Label);
   }
+  // Encode the table with one mask drawn from the same stream. XOR is a
+  // bijection, so distinct labels stay distinct. A nonzero mask that differs
+  // from every label also keeps the encoded values nonzero and disjoint from
+  // the raw labels, so the state graph is not readable from the constants.
+  uint32_t LabelMask = static_cast<uint32_t>(nextRandom(State));
+  while (LabelMask == 0 || llvm::is_contained(Used, LabelMask))
+    LabelMask = static_cast<uint32_t>(nextRandom(State));
+  for (auto *Block : Blocks) {
+    auto Label = static_cast<uint32_t>(States.lookup(Block)->getZExtValue());
+    States[Block] = Setup.getInt32(Label ^ LabelMask);
+  }
   // Keep the state labels stable and vary the layout using the same seed.
   for (auto Last = Blocks.size(); Last > 1; --Last)
     std::swap(Blocks[Last - 1], Blocks[nextRandom(State) % Last]);

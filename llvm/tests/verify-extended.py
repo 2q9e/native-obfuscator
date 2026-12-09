@@ -339,6 +339,14 @@ def test_compare(args, work, tool, driver, triple):
     assert reports["method_compare_loop"]["transformed"] == 2
     dispatched_ir, _ = run(tool("opt"), "-S", dispatch, "-o", "-")
     dispatched = function_bodies(dispatched_ir)
+    state_store = re.compile(r"store i32 (-?\d+), ptr %dispatch.state")
+    state_case = re.compile(r"i32 (-?\d+), label %")
+
+    def dispatch_labels(body):
+        stored = state_store.search(body)
+        assert stored, body
+        return [int(value) for value in (stored[1], *state_case.findall(body))]
+
     for name, sites in (("method_compare_loop", 2), ("method_switch_dense", 6),
                         ("method_switch_sparse", 3)):
         report = reports[name]
@@ -347,6 +355,11 @@ def test_compare(args, work, tool, driver, triple):
         assert body.count("switch i32") == 1 and "switch i64" not in body, name
         assert "%dispatch.state = alloca i32" in body and "volatile" not in body, name
         assert " phi " not in body, name
+        # The entry store seeds dispatch.first, which also has a case; every
+        # encoded case constant stays distinct and nonzero.
+        stored, *cases = dispatch_labels(body)
+        assert stored in cases and all(cases), (name, stored, cases)
+        assert len(cases) == len(set(cases)), (name, cases)
     dense = dispatched["method_switch_dense"]
     assert "icmp eq i32 %value, 0" not in dense, dense
     assert "icmp eq i32 %value, 1" in dense, dense
@@ -369,6 +382,7 @@ def test_compare(args, work, tool, driver, triple):
     other_dense = function_bodies(other_ir)["method_switch_dense"]
     block_labels = re.compile(r"(?m)^([\w.]+):")
     assert block_labels.findall(other_dense) != block_labels.findall(dense), other_dense
+    assert set(dispatch_labels(other_dense)[1:]) != set(dispatch_labels(dense)[1:]), other_dense
     dispatch_reapplied = work / "dispatch-reapplied.bc"
     _, log = run(*driver, f"-passes={dispatch_options},verify", dispatch, "-o", dispatch_reapplied)
     _, totals = verify_reports(log, "native-dispatch", bodies)

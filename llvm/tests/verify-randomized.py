@@ -227,7 +227,18 @@ result:
     log = run(args.llvm_bin / "opt", f"-load-pass-plugin={args.plugin}", "-verify-each",
               "-passes=native-dispatch<seed=420152387661141279;max=64>,verify",
               "-S", source, "-o", output, cwd=work)
-    if "i32 -1, label %dispatch.first" not in output.read_text(encoding="utf-8"):
+    # The seeded stream chooses the uint32_t maximum as the first raw label.
+    # The encoded table hides it behind the XOR mask, so recover the mask from
+    # the entry store and decode the case for the first dispatcher block.
+    text = output.read_text(encoding="utf-8")
+    stored = re.search(r"store i32 (-?\d+), ptr %dispatch.state", text)
+    first = re.search(r"i32 (-?\d+), label %dispatch\.first", text)
+    if not stored or not first:
+        raise AssertionError("The dispatcher did not preserve the full range of state labels")
+    stored = int(stored[1]) & 0xFFFFFFFF
+    mask = stored ^ 0xFFFFFFFF
+    raw_first = (int(first[1]) & 0xFFFFFFFF) ^ mask
+    if mask == 0 or raw_first != 0xFFFFFFFF:
         raise AssertionError("The dispatcher did not preserve the full range of state labels")
     for name in ("method_over_limit", "method_over_switch_limit"):
         if not re.search(rf"function={name} candidates=33 eligible=0 transformed=0 .*skipped_size=33", log):
