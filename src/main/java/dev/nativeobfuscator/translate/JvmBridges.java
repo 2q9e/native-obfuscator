@@ -187,8 +187,51 @@ final class JvmBridges {
         return switch (bootstrap.getOwner()) {
             case "java/lang/invoke/StringConcatFactory" -> stringConcat(dynamic, bootstrap);
             case "java/lang/invoke/LambdaMetafactory" -> lambdaFactory(dynamic, bootstrap);
+            case "java/lang/runtime/ObjectMethods" -> recordMethods(dynamic, bootstrap);
+            case "java/lang/runtime/SwitchBootstraps" -> switchBootstrap(dynamic, bootstrap);
             default -> false;
         };
+    }
+
+    private static boolean recordMethods(InvokeDynamicInsnNode dynamic, Handle bootstrap) {
+        String descriptor = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+            + "Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;Ljava/lang/String;"
+            + "[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;";
+        Object[] args = dynamic.bsmArgs;
+        if (!bootstrap.getName().equals("bootstrap") || !bootstrap.getDesc().equals(descriptor)
+            || args.length < 2 || !(args[0] instanceof Type recordType) || recordType.getSort() != Type.OBJECT
+            || !(args[1] instanceof String names)) return false;
+        String[] components = names.isEmpty() ? new String[0] : names.split(";", -1);
+        if (components.length != args.length - 2) return false;
+        for (int i = 0; i < components.length; i++) {
+            if (!(args[i + 2] instanceof Handle getter) || getter.getTag() != H_GETFIELD
+                || !getter.getOwner().equals(recordType.getInternalName()) || !getter.getName().equals(components[i])) return false;
+        }
+        String receiver = recordType.getDescriptor();
+        return switch (dynamic.name) {
+            case "equals" -> dynamic.desc.equals("(" + receiver + "Ljava/lang/Object;)Z");
+            case "hashCode" -> dynamic.desc.equals("(" + receiver + ")I");
+            case "toString" -> dynamic.desc.equals("(" + receiver + ")Ljava/lang/String;");
+            default -> false;
+        };
+    }
+
+    private static boolean switchBootstrap(InvokeDynamicInsnNode dynamic, Handle bootstrap) {
+        boolean enumSwitch = bootstrap.getName().equals("enumSwitch");
+        if ((!enumSwitch && !bootstrap.getName().equals("typeSwitch")) || !dynamic.name.equals(bootstrap.getName())
+            || !bootstrap.getDesc().equals(CALL_SITE_BOOTSTRAP_PARAMETERS + "[Ljava/lang/Object;" + CALL_SITE))
+            return false;
+        Type[] parameters = Type.getArgumentTypes(dynamic.desc);
+        if (parameters.length != 2 || parameters[0].getSort() != Type.OBJECT
+            || !parameters[1].equals(Type.INT_TYPE) || !Type.getReturnType(dynamic.desc).equals(Type.INT_TYPE))
+            return false;
+        for (Object value : dynamic.bsmArgs) {
+            if (value instanceof String) continue;
+            if (enumSwitch || !(value instanceof Integer
+                || value instanceof Type type && (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)))
+                return false;
+        }
+        return true;
     }
 
     private static boolean stringConcat(InvokeDynamicInsnNode dynamic, Handle bootstrap) {
