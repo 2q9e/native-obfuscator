@@ -151,7 +151,10 @@ memory effects declared on the function and its callers. Run it after IR
 optimization and lower directly to object code. A subsequent optimizing IR
 pipeline can simplify the dispatcher.
 
-A function must contain a conditional branch or a switch with cases. The pass
+A function must contain a branch or switch with distinct destinations.
+Duplicate conditional edges and switch cases targeting their own default
+destination are normalized before PHI demotion. The original site and case
+counts still apply to the transformation budgets. The pass
 accepts at most 32 original blocks, 384 original instructions, and 32 original
 switch cases across the function. The default `max=16` counts one site per
 branch and one per non-default switch case. A switch with no cases counts as

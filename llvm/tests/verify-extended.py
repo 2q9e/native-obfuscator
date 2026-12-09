@@ -205,6 +205,7 @@ def test(args, work):
 
     test_compare(args, work, tool, driver, triple)
     test_dispatch_sve(work, tool, driver)
+    test_duplicate_edges(args, work, tool, driver, triple)
 
 
 def compare_fixture():
@@ -458,6 +459,42 @@ def test_compare(args, work, tool, driver, triple):
         assert len(mnemonics(tool("llvm-objdump"), "method_compare_loop", dispatched_obj, macho=macho)) > 10
         check_dispatch_branches(tool("llvm-objdump"), work / f"{baseline.stem}-{target}.o",
                                 dispatched_obj, target, macho=macho)
+
+
+def test_duplicate_edges(args, work, tool, driver, triple):
+    source = FIXTURES / "dispatch-duplicate-edges.ll"
+    harness = work / "duplicate-edges.c"
+    harness.write_text("""#include <stdbool.h>
+extern int method_repeated_edge(int value, int pivot, bool choice);
+extern int method_no_decision(int value, bool choice);
+int main(void) {
+    for (int x = -127; x <= 127; ++x) {
+        for (int y = -127; y <= 127; ++y) {
+            for (int c = 0; c <= 1; ++c) {
+                int expected = x < y ? x + 77 : -(x + 77);
+                if (method_repeated_edge(x, y, c) != expected || method_no_decision(x, c) != x) return 1;
+            }
+        }
+    }
+    return 0;
+}
+""")
+    for name, pipeline in (("dispatch", "native-dispatch<seed=42;max=16>"),
+                           ("composed", "native-compare<seed=42>,native-dispatch<seed=42;max=16>")):
+        result = work / f"duplicate-{name}.bc"
+        _, log = run(*driver, f"-passes=verify,{pipeline},verify", source, "-o", result)
+        after = function_bodies(run(tool("opt"), "-S", result, "-o", "-")[0])
+        reports, _ = verify_reports(log, "native-dispatch", after)
+        assert reports["method_repeated_edge"]["transformed"] > 0
+        assert reports["method_no_decision"]["transformed"] == 0
+        assert "dispatch.state" in after["method_repeated_edge"]
+        assert "dispatch.state" not in after["method_no_decision"]
+        obj = work / f"duplicate-{name}.o"
+        exe = work / (f"duplicate-{name}" + (".exe" if os.name == "nt" else ""))
+        run(tool("llc"), *triple, "-O=2", "-filetype=obj", "-relocation-model=pic", result, "-o", obj)
+        run(args.cc, *args.cc_arg, "-O2", harness, obj, "-o", exe)
+        run(exe)
+    print("Duplicate branch edges and PHIs passed linked differential checks", flush=True)
 
 
 def test_dispatch_sve(work, tool, driver):

@@ -147,9 +147,6 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
         (!isBranch(End) &&
          !llvm::isa<llvm::SwitchInst, llvm::ReturnInst, llvm::UnreachableInst>(End)))
       return DispatchSafety::UnsupportedControlFlow;
-    if (auto *Branch = conditionalBranch(Block.getTerminator());
-        Branch && Branch->getSuccessor(0) == Branch->getSuccessor(1))
-      return DispatchSafety::UnsupportedControlFlow;
     bool EntryAlloca = Block.isEntryBlock();
     for (const auto &Instruction : Block) {
       if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&Instruction)) {
@@ -184,8 +181,19 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
   return DispatchSafety::Safe;
 }
 
-static void removeDefaultSwitchCases(llvm::Function &Function) {
+static void normalizeDuplicateEdges(llvm::Function &Function) {
   for (auto &Block : Function) {
+    if (auto *Branch = conditionalBranch(Block.getTerminator());
+        Branch && Branch->getSuccessor(0) == Branch->getSuccessor(1)) {
+      auto *Destination = Branch->getSuccessor(0);
+      // The verifier requires identical PHI values on duplicate edges.
+      Destination->removePredecessor(&Block, /*KeepOneInputPHIs=*/true);
+      llvm::IRBuilder<> Builder(Branch);
+      Builder.SetCurrentDebugLocation(Branch->getDebugLoc());
+      Builder.CreateBr(Destination);
+      Branch->eraseFromParent();
+      continue;
+    }
     auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(Block.getTerminator());
     if (!Switch)
       continue;
@@ -210,6 +218,7 @@ bool rewriteDispatch(llvm::Function &Function,
   constexpr llvm::StringLiteral DispatchMarker = "nativeobfuscator.dispatch";
   unsigned Sites = 0;
   unsigned SwitchCases = 0;
+  bool HasConditional = false;
   bool HasDecision = false;
   for (const auto &Block : Function) {
     auto *End = Block.getTerminator();
@@ -219,13 +228,18 @@ bool rewriteDispatch(llvm::Function &Function,
       unsigned Cases = Switch->getNumCases();
       SwitchCases += Cases;
       Sites += std::max(1u, Cases);
-      HasDecision |= Cases != 0;
+      HasConditional |= Cases != 0;
+      for (auto Case : Switch->cases())
+        HasDecision |= Case.getCaseSuccessor() != Switch->getDefaultDest();
     } else {
       Sites += isBranch(End);
-      HasDecision |= conditionalBranch(End) != nullptr;
+      if (auto *Branch = conditionalBranch(End)) {
+        HasConditional = true;
+        HasDecision |= Branch->getSuccessor(0) != Branch->getSuccessor(1);
+      }
     }
   }
-  if (!HasDecision)
+  if (!HasConditional)
     return false;
   Statistics.CandidateSites += Sites;
   if (Function.size() > 32 || Function.getInstructionCount() > 384 ||
@@ -233,6 +247,8 @@ bool rewriteDispatch(llvm::Function &Function,
     Statistics.SizeFilteredSites += Sites;
     return false;
   }
+  if (!HasDecision)
+    return false;
   switch (assessDispatch(Function)) {
   case DispatchSafety::UnsupportedControlFlow:
     ++Statistics.UnsafeControlFlowFunctions;
@@ -249,8 +265,8 @@ bool rewriteDispatch(llvm::Function &Function,
     return false;
   }
 
-  // Remove equivalent switch edges before RegToMem gives each its own block.
-  removeDefaultSwitchCases(Function);
+  // Remove equivalent edges before RegToMem gives each its own block.
+  normalizeDuplicateEdges(Function);
   // Dispatcher edges change dominance. Demote PHIs and cross-block values
   // before replacing edges, with critical edges split for PHI stores.
   llvm::RegToMemPass().run(Function, Analysis);
