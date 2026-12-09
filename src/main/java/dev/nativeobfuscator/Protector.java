@@ -215,7 +215,7 @@ final class Protector {
                             required ? "generated" : "input"));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name, "native-string-protected",
-                                compiled.protectedStrings() + " direct string load sites"));
+                                compiled.protectedStrings() + " native string load sites"));
                         if (utilityFamily != null)
                             report.accept(new Decision(name, "analysis-utility", utilityFamily, metrics));
                     } catch (MethodCompiler.Unsupported failure) {

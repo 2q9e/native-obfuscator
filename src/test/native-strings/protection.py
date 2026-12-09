@@ -29,6 +29,8 @@ def inspect_generated_jar(path, protected, retained, targets):
         assert jar.read("sample.txt") == b"deliberately-retained-resource"
         for name in jar.namelist():
             content = jar.read(name)
+            if name in libraries:
+                assert retained[0].encode() not in content, (name, "inlined field plaintext")
             for literal in protected:
                 if len(literal) < 8:  # Short or empty needles are not useful artifact signatures.
                     continue
@@ -58,6 +60,7 @@ def verify(tool, jdk, work, zig, native_options):
     (work / "Cases.java").write_text(
         "public class Cases {\n" + "\n".join(methods)
         + f'\nstatic final String FIELD = "{retained[0]}";'
+        + '\nstatic String inlineField() { return FIELD; }'
         + f'\nstatic String concat(int n) {{ return "{retained[1]}" + n; }}'
         + f'\nstatic String plain() {{ return "{retained[2]}"; }}'
         + f'\nstatic String repeat(boolean b) {{ if (b) return "{repeated}"; return "{repeated}"; }}'
@@ -117,7 +120,8 @@ public class Harness {
         report = [json.loads(row) for row in run(tool, "harden", *options, "--output", result).splitlines()]
         assert report[-1]["status"] == "staged"
         protected = [row["method"] for row in report if row.get("result") == "native-string-protected"]
-        assert len(protected) == len(cases) + 3, protected
+        assert len(protected) == len(cases) + 4, protected
+        assert "Cases#inlineField()Ljava/lang/String;" in protected
         retained_row = next(row for row in report if row.get("result") == "native-string-retained")
         assert "1 field ConstantValue strings, 1 string bootstrap arguments" in retained_row["reason"], retained_row
         actual = run(*java, "-cp", f"{harness}{os.pathsep}{result}", "Harness", "native")

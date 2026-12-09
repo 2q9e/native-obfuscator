@@ -46,9 +46,10 @@ public final class MethodCompiler {
             // Include the instruction interval covered by each backward transfer.
             backEdges.forEach((target, source) -> candidates.set(method.instructions.indexOf(target), source + 1));
             for (var insn : method.instructions) {
-                if (insn instanceof LdcInsnNode constant && constant.cst instanceof String text)
-                    literalOccurrences.merge(text, 1, Integer::sum);
-                else if (insn instanceof FieldInsnNode field && field.owner.equals(owner.name))
+                if (insn instanceof LdcInsnNode constant) {
+                    String text = JvmBridges.stringLiteral(constant);
+                    if (text != null) literalOccurrences.merge(text, 1, Integer::sum);
+                } else if (insn instanceof FieldInsnNode field && field.owner.equals(owner.name))
                     occurrences.merge(MemberLookup.field(field), 1, Integer::sum);
                 else if (insn instanceof MethodInsnNode call && call.owner.equals(owner.name))
                     occurrences.merge(MemberLookup.method(call), 1, Integer::sum);
@@ -110,6 +111,10 @@ public final class MethodCompiler {
     public record Compilation(String code, List<MethodNode> bridges, int protectedStrings) {
         public Compilation {
             bridges = List.copyOf(bridges);
+        }
+
+        public Compilation(String code, List<MethodNode> bridges) {
+            this(code, bridges, 0);
         }
     }
 
@@ -394,7 +399,8 @@ public final class MethodCompiler {
             case LDC -> {
                 var constant = (LdcInsnNode) insn;
                 Type type = JvmBridges.linkedConstantType(constant);
-                if (stringSeed != null && constant.cst instanceof String text) {
+                String text = stringSeed == null ? null : JvmBridges.stringLiteral(constant);
+                if (text != null && (constant.cst instanceof String || (owner.version & 0xffff) >= V21)) {
                     lookups.protectedStrings++;
                     var literal = NativeStrings.encode(text, owner.name + "#" + method.name + method.desc,
                         symbol, instructionIndex, stringSeed);

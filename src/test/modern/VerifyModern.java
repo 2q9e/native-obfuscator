@@ -47,6 +47,24 @@ public final class VerifyModern {
             check(failure.getCause() instanceof BootstrapMethodError, "primitive dynamic null failure");
         }
 
+        var castString = fixture.getDeclaredMethod("calcCastString");
+        check(Modifier.isNative(castString.getModifiers()) == protectedJar, "dynamic string JNI flag");
+        check(castString.invoke(null) == "identity-cast-bootstrap-literal", "dynamic string interning");
+        var primitive = fixture.getDeclaredMethod("calcPrimitiveClassI");
+        check(Modifier.isNative(primitive.getModifiers()) == protectedJar, "primitive class JNI flag");
+        check(primitive.invoke(null) == int.class, "primitive class value");
+        var invalidPrimitive = fixture.getDeclaredMethod("calcPrimitiveClassinvalid");
+        check(Modifier.isNative(invalidPrimitive.getModifiers()) == protectedJar, "invalid primitive class JNI flag");
+        try {
+            invalidPrimitive.invoke(null);
+            throw new AssertionError("Invalid primitive class unexpectedly resolved");
+        } catch (InvocationTargetException failure) {
+            check(failure.getCause() instanceof BootstrapMethodError, "primitive class linkage failure");
+        }
+        var concatClass = fixture.getDeclaredMethod("calcConcatClass");
+        check(Modifier.isNative(concatClass.getModifiers()) == protectedJar, "concat with Class bootstrap JNI flag");
+        check(concatClass.invoke(null).equals("class java.lang.String"), "concat with Class bootstrap argument");
+
         check(BridgeFixture.class.isRecord(), "record metadata");
         check(BridgeFixture.class.getRecordComponents().length == 1
                 && BridgeFixture.class.getRecordComponents()[0].getName().equals("value"), "record component");

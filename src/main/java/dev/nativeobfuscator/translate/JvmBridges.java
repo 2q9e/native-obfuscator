@@ -27,6 +27,13 @@ final class JvmBridges {
         "java/lang/invoke/ConstantBootstraps", "nullConstant",
         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;", false);
 
+    private static final Handle PRIMITIVE_CLASS_BOOTSTRAP = new Handle(H_INVOKESTATIC,
+        "java/lang/invoke/ConstantBootstraps", "primitiveClass",
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;", false);
+    private static final Handle EXPLICIT_CAST_BOOTSTRAP = new Handle(H_INVOKESTATIC,
+        "java/lang/invoke/ConstantBootstraps", "explicitCast",
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;", false);
+
     private final ClassNode owner;
     private final MethodNode caller;
     private final List<MethodNode> methods = new ArrayList<>();
@@ -155,8 +162,20 @@ final class JvmBridges {
         return create(instructionIndex, null, Type.VOID_TYPE, arguments, new InsnNode(ATHROW));
     }
 
+    static String stringLiteral(LdcInsnNode constant) {
+        if (constant.cst instanceof String text) return text;
+        // The JDK's explicit reference cast of a String literal to String returns
+        // that same interned reference. Keep every other bootstrap on the JVM.
+        if (constant.cst instanceof ConstantDynamic dynamic
+            && dynamic.getDescriptor().equals("Ljava/lang/String;")
+            && dynamic.getBootstrapMethod().equals(EXPLICIT_CAST_BOOTSTRAP)
+            && dynamic.getBootstrapMethodArgumentCount() == 1
+            && dynamic.getBootstrapMethodArgument(0) instanceof String text) return text;
+        return null;
+    }
+
     static Type linkedConstantType(LdcInsnNode constant) {
-        if (constant.cst instanceof String) return Type.getType(String.class);
+        if (stringLiteral(constant) != null) return Type.getType(String.class);
         if (constant.cst instanceof Handle) return Type.getType(MethodHandle.class);
         if (constant.cst instanceof Type type) {
             return switch (type.getSort()) {
@@ -165,6 +184,10 @@ final class JvmBridges {
                 default -> null;
             };
         }
+        if (constant.cst instanceof ConstantDynamic dynamic
+            && PRIMITIVE_CLASS_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
+            && dynamic.getDescriptor().equals("Ljava/lang/Class;")
+            && dynamic.getBootstrapMethodArgumentCount() == 0) return Type.getType(Class.class);
         if (constant.cst instanceof ConstantDynamic dynamic
             && NULL_CONSTANT_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
             && dynamic.getBootstrapMethodArgumentCount() == 0) {
@@ -243,7 +266,9 @@ final class JvmBridges {
             || dynamic.bsmArgs.length == 0 || !(dynamic.bsmArgs[0] instanceof String)) return false;
         for (Object constant : dynamic.bsmArgs) {
             if (!(constant instanceof String || constant instanceof Integer || constant instanceof Long
-                || constant instanceof Float || constant instanceof Double)) return false;
+                || constant instanceof Float || constant instanceof Double || constant instanceof Handle
+                || constant instanceof Type type && (type.getSort() == Type.OBJECT
+                    || type.getSort() == Type.ARRAY || type.getSort() == Type.METHOD))) return false;
         }
         return true;
     }

@@ -5,6 +5,7 @@ import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Type;
 
 import static org.objectweb.asm.Opcodes.*;
 
@@ -79,6 +80,35 @@ public final class GenerateCondy {
         badNull.visitLdcInsn(new ConstantDynamic("invalidNull", "I", nullBootstrap));
         badNull.visitInsn(IRETURN);
         finish(badNull);
+
+        var castBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "explicitCast",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;", false);
+        MethodVisitor cast = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcCastString", "()Ljava/lang/String;", null, null);
+        cast.visitCode();
+        cast.visitLdcInsn(new ConstantDynamic("literal", "Ljava/lang/String;", castBootstrap, "identity-cast-bootstrap-literal"));
+        cast.visitInsn(ARETURN);
+        finish(cast);
+
+        var primitiveBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "primitiveClass",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;", false);
+        for (String name : new String[]{"I", "invalid"}) {
+            MethodVisitor primitive = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcPrimitiveClass" + name,
+                "()Ljava/lang/Class;", null, null);
+            primitive.visitCode();
+            primitive.visitLdcInsn(new ConstantDynamic(name, "Ljava/lang/Class;", primitiveBootstrap));
+            primitive.visitInsn(ARETURN);
+            finish(primitive);
+        }
+
+        var concatBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/StringConcatFactory", "makeConcatWithConstants",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
+                + "Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;", false);
+        MethodVisitor concat = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcConcatClass", "()Ljava/lang/String;", null, null);
+        concat.visitCode();
+        concat.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap, "\002",
+            Type.getObjectType("java/lang/String"));
+        concat.visitInsn(ARETURN);
+        finish(concat);
 
         MethodVisitor nativeCandidate = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc\u03bb\uD801\uDC00",
                 "(IJL" + MARKER + ";)J", null, null);

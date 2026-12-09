@@ -81,7 +81,9 @@ javap -p -s -classpath input.jar my.mod.Math
   using it in production. JSON key is `nativeFlowSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
   methods, including empty strings and any length representable in a class-file
-  string constant. The decoder preserves UTF-16 code units, including embedded
+  string constant. For Java 21 or newer class files, this also covers a
+  `ConstantBootstraps.explicitCast` dynamic constant that casts a literal
+  String to String. The decoder preserves UTF-16 code units, including embedded
   nulls and unpaired surrogates, and interns the result. Repeat the option for
   `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
