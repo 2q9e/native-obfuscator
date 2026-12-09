@@ -193,10 +193,13 @@ public final class StringsFixture {
     public static boolean interned() { return alpha() == "alpha"; }
     public static int length() { return unicode().length(); }
     public static int only() { return "masked-only-literal".length(); }
+    public static int multi() { return "multi-only-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm".length(); }
+    public static int max() { return "max-only-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".length(); }
+    public static int over() { return "over-only-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy".length(); }
 
     public static void main(String[] arguments) {
         System.out.println(alpha() + "|" + unicode().equals("unicode-\u00e9\u4e16\ud83d\ude00") + "|"
-            + interned() + "|" + length() + "|" + only());
+            + interned() + "|" + length() + "|" + only() + "|" + multi() + "|" + max() + "|" + over());
     }
 }
 JAVA
@@ -205,7 +208,7 @@ JAVA
 "$java_home/bin/java" -Xverify:all -jar "$work/strings.jar" > "$work/strings.expected"
 "$tool" protect --input "$work/strings.jar" --output "$work/strings-protected.jar" \
     --include 'StringsFixture#alpha*' --include 'StringsFixture#unicode*' --include 'StringsFixture#interned*' \
-    --include 'StringsFixture#length*' --include 'StringsFixture#only*' --native-string-seed 7 --padding off "$@" \
+    --include 'StringsFixture#length*' --include 'StringsFixture#only*' --include 'StringsFixture#multi*' --include 'StringsFixture#max*' --include 'StringsFixture#over*' --native-string-seed 7 --padding off "$@" \
     > "$work/strings.jsonl"
 "$java_home/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar "$work/strings-protected.jar" \
     > "$work/strings.actual"
@@ -218,7 +221,12 @@ from zipfile import ZipFile
 work = Path(sys.argv[1])
 with ZipFile(work / 'strings-protected.jar') as jar:
     data = jar.read('StringsFixture.class')
-assert b'masked-only-literal' not in data, 'masked literal survived in the class file'
+    natives = [jar.read(name) for name in jar.namelist() if name.endswith(('.so', '.dylib', '.dll'))]
+assert natives, 'no native library in the protected JAR'
+for marker in (b'masked-only-literal', b'multi-only-', b'max-only-'):
+    assert marker not in data, f'masked literal survived in the class file: {marker!r}'
+    for payload in natives:
+        assert marker not in payload, f'masked literal survived in the native library: {marker!r}'
 PYTHON
 mkdir -p "$work/equals/classes"
 cat > "$work/equals/EqualsFixture.java" <<'JAVA'
