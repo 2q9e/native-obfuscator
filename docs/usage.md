@@ -124,7 +124,10 @@ When replacing an existing release, apply saves a backup under `~/.native-obfusc
 Run `native-obfuscator audit-release --input release.jar --rules literals.txt` before publishing. Supply one
 exact case sensitive literal per nonempty UTF-8 line and keep the rules file separate from the release. The
 report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
-The scan covers JVM string constants and recognized UTF-8 resources. Scan nested dependencies separately.
+The default scan covers JVM string constants and recognized UTF-8 resources.
+Add `--scan-native` to check shared libraries and native bundles for literal bytes
+in UTF-8, UTF-16LE, and UTF-16BE. The audit only reports exact matches.
+Scan nested dependencies separately.
 
 ### Embed a release watermark
 

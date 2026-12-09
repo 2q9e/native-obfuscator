@@ -48,7 +48,7 @@ public final class Main {
                   native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64 [--style absurd]
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
-                  native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt
+                  native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt [--scan-native]
                   native-obfuscator manifest-release --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator verify-release-manifest --manifest RELEASE.json --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator attest --input ARTIFACT --output ATTESTATION.json --private-key PRIVATE.pem
@@ -146,8 +146,9 @@ public final class Main {
             if (arguments[0].equals("protect-jvm") || arguments[0].equals("verify-jvm"))
                 return runJvmArchive(arguments, gson);
             if (arguments[0].equals("audit-release")) {
-                var options = fileOptions(arguments, Set.of("--input", "--rules"));
-                var report = ReleaseAudit.scan(path(options, "--input"), path(options, "--rules"));
+                var options = fileOptions(arguments, Set.of("--input", "--rules"), Set.of("--scan-native"));
+                var report = ReleaseAudit.scan(path(options, "--input"), path(options, "--rules"),
+                    options.containsKey("--scan-native"));
                 System.out.println(gson.toJson(Map.of("status", report.clean() ? "clean" : "review-required",
                     "audit", report)));
                 return report.clean() ? 0 : 1;
@@ -261,12 +262,21 @@ public final class Main {
     }
 
     private static Map<String, String> fileOptions(String[] arguments, Set<String> allowed) {
+        return fileOptions(arguments, allowed, Set.of());
+    }
+
+    private static Map<String, String> fileOptions(String[] arguments, Set<String> allowed, Set<String> flags) {
         var options = new HashMap<String, String>();
-        for (int i = 1; i < arguments.length; i += 2) {
+        for (int i = 1; i < arguments.length; i++) {
             String key = arguments[i];
-            if (!allowed.contains(key)) throw new IllegalArgumentException("Unknown option " + key);
-            if (i + 1 == arguments.length || options.putIfAbsent(key, arguments[i + 1]) != null)
-                throw new IllegalArgumentException("Expected one value for " + key);
+            if (flags.contains(key)) {
+                if (options.putIfAbsent(key, "true") != null)
+                    throw new IllegalArgumentException("Repeated option " + key);
+            } else {
+                if (!allowed.contains(key)) throw new IllegalArgumentException("Unknown option " + key);
+                if (++i == arguments.length || options.putIfAbsent(key, arguments[i]) != null)
+                    throw new IllegalArgumentException("Expected one value for " + key);
+            }
         }
         return options;
     }

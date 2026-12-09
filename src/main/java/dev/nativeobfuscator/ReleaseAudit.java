@@ -3,6 +3,7 @@ package dev.nativeobfuscator;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,7 +34,7 @@ final class ReleaseAudit {
 
     record Finding(String entry, int ruleLine) {}
 
-    record Result(int ruleCount, int classFiles, int textResources,
+    record Result(int ruleCount, int classFiles, int textResources, int nativeLibraries,
                   List<String> unscannedTextEntries, List<Finding> findings) {
         Result {
             unscannedTextEntries = List.copyOf(unscannedTextEntries);
@@ -46,8 +47,14 @@ final class ReleaseAudit {
     }
 
     static Result scan(Path jar, Path rules) throws IOException {
+        return scan(jar, rules, false);
+    }
+
+    static Result scan(Path jar, Path rules, boolean scanNative) throws IOException {
         var literals = readRules(rules);
         var matcher = new LiteralMatcher(literals);
+        var nativeMatcher = scanNative ? new LiteralMatcher(literals,
+            StandardCharsets.UTF_8, StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE) : null;
         Map<String, byte[]> entries;
         try {
             if (!Files.isRegularFile(jar)) throw new IOException("Expected a regular JAR file");
@@ -62,6 +69,7 @@ final class ReleaseAudit {
         var unscannedText = new ArrayList<String>();
         int classFiles = 0;
         int textResources = 0;
+        int nativeLibraries = 0;
         int entryNumber = 0;
         for (var entry : entries.entrySet()) {
             entryNumber++;
@@ -89,21 +97,46 @@ final class ReleaseAudit {
                     continue;
                 }
                 textResources++;
+            } else if (nativeMatcher != null && isNative(name)) {
+                matched = nativeMatcher.matches(bytes);
+                nativeLibraries++;
+            } else if (nativeMatcher != null && name.startsWith("META-INF/native-obfuscator/")
+                    && name.endsWith("/" + NativeBundle.NAME)) {
+                Map<String, byte[]> libraries;
+                try {
+                    libraries = NativeBundle.read(bytes);
+                } catch (IOException invalid) {
+                    throw new IOException("Could not inspect native bundle in " + entryLabel(name, entryNumber, matcher));
+                }
+                for (var library : libraries.entrySet()) {
+                    addFindings(findings, literals, nativeMatcher.matches(library.getValue()),
+                        entryLabel(name + "!/" + library.getKey(), entryNumber, matcher), unscannedText.size());
+                    nativeLibraries++;
+                }
+                continue;
             } else {
                 continue;
             }
 
-            if (matched != 0) {
-                String label = entryLabel(name, entryNumber, matcher);
-                while (matched != 0) {
-                    int index = Long.numberOfTrailingZeros(matched);
-                    findings.add(new Finding(label, literals.get(index).line()));
-                    checkReportLimit(findings.size() + unscannedText.size());
-                    matched &= matched - 1;
-                }
-            }
+            if (matched != 0)
+                addFindings(findings, literals, matched, entryLabel(name, entryNumber, matcher), unscannedText.size());
         }
-        return new Result(literals.size(), classFiles, textResources, unscannedText, findings);
+        return new Result(literals.size(), classFiles, textResources, nativeLibraries, unscannedText, findings);
+    }
+
+    private static boolean isNative(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".so") || lower.endsWith(".dll") || lower.endsWith(".dylib");
+    }
+
+    private static void addFindings(List<Finding> findings, List<Literal> literals,
+                                    long matched, String label, int unscanned) throws IOException {
+        while (matched != 0) {
+            int index = Long.numberOfTrailingZeros(matched);
+            findings.add(new Finding(label, literals.get(index).line()));
+            checkReportLimit(findings.size() + unscanned);
+            matched &= matched - 1;
+        }
     }
 
     private static void checkReportLimit(int count) throws IOException {
@@ -195,13 +228,15 @@ final class ReleaseAudit {
 
         private final State root = new State();
 
-        LiteralMatcher(List<Literal> literals) {
+        LiteralMatcher(List<Literal> literals, Charset... encodings) {
             for (int index = 0; index < literals.size(); index++) {
                 String value = literals.get(index).value();
-                State state = root;
-                for (int i = 0; i < value.length(); i++)
-                    state = state.edges.computeIfAbsent(value.charAt(i), ignored -> new State());
-                state.matches |= 1L << index;
+                if (encodings.length == 0) {
+                    add(value, index);
+                } else {
+                    for (var encoding : encodings)
+                        add(new String(value.getBytes(encoding), StandardCharsets.ISO_8859_1), index);
+                }
             }
 
             var pending = new ArrayDeque<State>();
@@ -218,6 +253,23 @@ final class ReleaseAudit {
                     pending.add(child);
                 }
             }
+        }
+
+        private void add(String value, int index) {
+            State state = root;
+            for (int i = 0; i < value.length(); i++)
+                state = state.edges.computeIfAbsent(value.charAt(i), ignored -> new State());
+            state.matches |= 1L << index;
+        }
+
+        long matches(byte[] bytes) {
+            State state = root;
+            long matched = 0;
+            for (byte value : bytes) {
+                state = transition(state, (char) Byte.toUnsignedInt(value));
+                matched |= state.matches;
+            }
+            return matched;
         }
 
         long matches(String value) {
