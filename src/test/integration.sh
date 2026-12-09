@@ -220,4 +220,49 @@ with ZipFile(work / 'strings-protected.jar') as jar:
     data = jar.read('StringsFixture.class')
 assert b'masked-only-literal' not in data, 'masked literal survived in the class file'
 PYTHON
+mkdir -p "$work/equals/classes"
+cat > "$work/equals/EqualsFixture.java" <<'JAVA'
+public final class EqualsFixture {
+    public static boolean same(String a, String b) { return a.equals(b); }
+    public static boolean any(String a, Object b) { return a.equals(b); }
+    public static boolean viaObject(Object a, Object b) { return a.equals(b); }
+
+    static String repeat(int count) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < count; i++) text.append('x');
+        return text.toString();
+    }
+
+    public static void main(String[] arguments) {
+        String s = "hello";
+        String t = new String("hello");
+        System.out.println(same(s, t) + " " + same(s, "hellp") + " " + any(s, 5) + " " + any(s, null));
+        System.out.println(same("a\ud83d\ude00b", new String("a\ud83d\ude00b")) + " " + same("\ud83d\ude00", "\ud83d\ude01"));
+        String big = repeat(300);
+        System.out.println(same(big, new String(big)) + " " + same(big, big.substring(1)) + " " + big.length());
+        System.out.println(same(repeat(127), repeat(127)) + " " + same(repeat(128), repeat(128)) + " " + same(repeat(129), repeat(129)));
+        try {
+            same(null, "x");
+            System.out.println("missing-npe");
+        } catch (NullPointerException expected) {
+            System.out.println("npe");
+        }
+        Object boxed = s;
+        System.out.println(viaObject(boxed, t) + " " + viaObject(boxed, 5));
+        System.out.println(same("", new String("")) + " " + same("", " "));
+    }
+}
+JAVA
+"$java_home/bin/javac" --release "$release" -d "$work/equals/classes" "$work/equals/EqualsFixture.java"
+"$java_home/bin/jar" --create --file "$work/equals.jar" --main-class EqualsFixture -C "$work/equals/classes" .
+"$java_home/bin/java" -Xverify:all -jar "$work/equals.jar" > "$work/equals.expected"
+"$tool" protect --input "$work/equals.jar" --output "$work/equals-protected.jar" \
+    --include 'EqualsFixture#same*' --include 'EqualsFixture#any*' --include 'EqualsFixture#viaObject*' \
+    --padding off "$@" > "$work/equals.jsonl"
+"$java_home/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar "$work/equals-protected.jar" \
+    > "$work/equals.actual"
+cmp "$work/equals.expected" "$work/equals.actual"
+"$tool" protect --input "$work/equals.jar" --output "$work/equals.c" --include 'EqualsFixture#same*' \
+    --emit-c "$@" > /dev/null
+grep -q 'string_equals(env' "$work/equals.c"
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
