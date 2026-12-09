@@ -36,6 +36,7 @@ struct PassConfig {
   TransformOptions Rewrite;
   std::string Prefix;
   std::optional<llvm::StringSet<>> Functions;
+  bool Once = false;
 };
 
 bool isSymbolCharacter(char C) {
@@ -104,6 +105,7 @@ bool readOptions(llvm::StringRef Name, PassConfig &Config) {
 
   bool HasSeed = false;
   bool HasMax = false;
+  bool HasRouterCount = false;
   while (!Name.empty()) {
     auto [Option, Remaining] = Name.split(';');
     auto [Key, Value] = Option.split('=');
@@ -113,6 +115,12 @@ bool readOptions(llvm::StringRef Name, PassConfig &Config) {
     } else if (Key == "max" && !HasMax &&
                !Value.getAsInteger(10, Config.Rewrite.MaxSites)) {
       HasMax = true;
+    } else if (Key == "routers" && Config.Definition.Kind == Transform::Dispatch &&
+               !HasRouterCount && !Value.getAsInteger(10, Config.Rewrite.RouterCount) &&
+               Config.Rewrite.RouterCount >= 1 && Config.Rewrite.RouterCount <= 4) {
+      HasRouterCount = true;
+    } else if (Key == "once" && !Config.Once && Value == "true") {
+      Config.Once = true;
     } else if (Key == "prefix" && Config.Prefix.empty() && isSymbol(Value)) {
       Config.Prefix = Value.str();
     } else if (Key == "functions" && !Config.Functions && !Value.empty() &&
@@ -140,7 +148,12 @@ void writeSiteRejections(llvm::raw_ostream &Stream, Transform Kind,
          << Statistics.TypeFilteredSites - Before.TypeFilteredSites;
   if (Kind == Transform::Dispatch)
     Stream << " skipped_size="
-           << Statistics.SizeFilteredSites - Before.SizeFilteredSites;
+           << Statistics.SizeFilteredSites - Before.SizeFilteredSites
+           << " skipped_spill=" << Statistics.SpillFilteredSites - Before.SpillFilteredSites
+           << " routers=" << Statistics.AddedRouters - Before.AddedRouters
+           << " relays=" << Statistics.AddedRelays - Before.AddedRelays;
+  Stream << " skipped_previous="
+         << Statistics.PreviouslyChangedFunctions - Before.PreviouslyChangedFunctions;
   if (Kind == Transform::Mix)
     Stream << " skipped_undefined="
            << Statistics.UndefinedOperandSites - Before.UndefinedOperandSites;
@@ -162,6 +175,7 @@ public:
     RewriteStatistics Statistics;
     auto Name = Config.Definition.Name;
     auto Kind = Config.Definition.Kind;
+    auto OnceMarker = ("nativeobfuscator.once." + Name).str();
     unsigned ScopeFilteredFunctions = 0;
     auto *Functions = Kind == Transform::Dispatch
         ? &Analysis.getResult<llvm::FunctionAnalysisManagerModuleProxy>(Module).getManager()
@@ -178,22 +192,29 @@ public:
         continue;
       }
       RewriteStatistics Before = Statistics;
+      bool FunctionChanged = false;
       if (Function.hasFnAttribute(llvm::Attribute::OptimizeNone)) {
         ++Statistics.OptimizeNoneFunctions;
+      } else if (Config.Once && Function.getMetadata(OnceMarker)) {
+        ++Statistics.PreviouslyChangedFunctions;
       } else {
         switch (Kind) {
         case Transform::Compare:
-          Changed |= rewriteComparisons(Function, Config.Rewrite, Statistics);
+          FunctionChanged = rewriteComparisons(Function, Config.Rewrite, Statistics);
           break;
         case Transform::Dispatch:
-          Changed |= rewriteDispatch(Function, *Functions, Config.Rewrite,
-                                     Statistics);
+          FunctionChanged = rewriteDispatch(Function, *Functions, Config.Rewrite,
+                                            Statistics);
           break;
         default:
-          Changed |= rewriteIntegerOperations(Function, Config.Rewrite,
-                                              Statistics);
+          FunctionChanged = rewriteIntegerOperations(Function, Config.Rewrite,
+                                                     Statistics);
+          break;
         }
       }
+      if (FunctionChanged && Config.Once)
+        Function.setMetadata(OnceMarker, llvm::MDNode::get(Function.getContext(), {}));
+      Changed |= FunctionChanged;
       auto &Stream = llvm::errs();
       Stream << "native-obfuscator-function: pass=" << Name
              << " function=" << Function.getName() << " candidates="
@@ -252,7 +273,11 @@ void registerPass(llvm::PassBuilder &Builder) {
           if (!InnerPipeline.empty() || !readOptions(Name, Config)) {
             llvm::errs() << "invalid " << Pass << " options; expected " << Pass
                          << "<seed=UINT64;max=UINT;prefix=NAME"
-                            ";functions=NAME+NAME or functions-file=BASENAME>\n";
+                            ";functions=NAME+NAME or functions-file=BASENAME"
+                            ";once=true";
+            if (Definition.Kind == Transform::Dispatch)
+              llvm::errs() << ";routers=1..4";
+            llvm::errs() << ">\n";
             return false;
           }
           Manager.addPass(NativeEncode(std::move(Config)));

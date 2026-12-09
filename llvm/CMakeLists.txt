@@ -46,6 +46,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify-randomized.py"
       --llvm-bin "${LLVM_TOOLS_BINARY_DIR}" --plugin "$<TARGET_FILE:NativeEncode>"
       --cc "${CMAKE_C_COMPILER}")
+  add_test(NAME llvm-partitioned-dispatch
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify-partitioned.py"
+      --llvm-bin "${LLVM_TOOLS_BINARY_DIR}" --plugin "$<TARGET_FILE:NativeEncode>"
+      --cc "${CMAKE_C_COMPILER}")
   add_test(NAME llvm-native-widths
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify-widths.py"

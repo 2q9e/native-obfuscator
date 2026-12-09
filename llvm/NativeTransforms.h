@@ -14,6 +14,7 @@ struct TransformOptions {
   Transform Kind;
   uint64_t Seed = 0;
   unsigned MaxSites;
+  unsigned RouterCount = 1;
 };
 
 struct RewriteStatistics {
@@ -23,6 +24,7 @@ struct RewriteStatistics {
   unsigned UndefinedOperandSites = 0;
   unsigned UnsafeBlockSites = 0;
   unsigned SizeFilteredSites = 0;
+  unsigned SpillFilteredSites = 0;
   unsigned GuardFilteredSites = 0;
   unsigned EligibleSites = 0;
   unsigned CapSkippedSites = 0;
@@ -31,6 +33,9 @@ struct RewriteStatistics {
   unsigned OptimizeNoneFunctions = 0;
   unsigned UnsafeControlFlowFunctions = 0;
   unsigned ChangedFunctions = 0;
+  unsigned PreviouslyChangedFunctions = 0;
+  unsigned AddedRouters = 0;
+  unsigned AddedRelays = 0;
 };
 
 uint64_t nextRandom(uint64_t &State);

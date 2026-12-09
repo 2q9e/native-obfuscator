@@ -139,8 +139,12 @@ def cases_for_width(width):
         edges.add(1 << width)
     rng = random.Random(0x57494454 + width)
     pairs = [(left, right) for left in sorted(edges) for right in sorted(edges)]
+    if width <= 5:
+        # Every pair at the narrowest widths, in addition to the upper-bit
+        # truncation and wider boundary cases used by the linked check.
+        pairs.extend((left, right) for left in range(mask + 1) for right in range(mask + 1))
     pairs.extend((rng.getrandbits(64), rng.getrandbits(64)) for _ in range(256))
-    return pairs
+    return list(dict.fromkeys(pairs))
 
 
 def expected_expression(opcode, width):

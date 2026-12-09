@@ -1,0 +1,93 @@
+# LLVM backend audit
+
+The default Java presets still select the existing single-router dispatcher.
+Settings on this page are for explicit LLVM pipelines. Selecting them by
+default would require a separate change to the CLI.
+
+| Pass | Default sites per function | Eligibility and semantic boundary |
+| --- | ---: | --- |
+| `native-encode` | 8 | Scalar add, subtract, and multiply on unflagged 4 to 64 bit words. Odd scales have multiplicative inverses modulo 2ⁿ. The rewrite uses each original operand once. |
+| `native-diversify` | 2 | Branches on four bits of an explicit `noundef` argument. It preserves entry frame setup and the other operand's ability to produce poison. |
+| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, and XOR on the same widths. Both operands need a proof of definedness because a replacement may reuse them. Poison-generating flags remain unsupported. |
+| `native-route` | 1 | Branches on a bit of a proved-defined nonconstant operand. Offset multiplication repeats only that operand. |
+| `native-compare` | 1 | Splits a single-use ordered comparison with nonconstant operands and distinct branch destinations. The high comparison retains signedness. Equal high portions use the unsigned order of the low bits. It skips `samesign` and freezes potentially undefined operands before duplicating them. |
+| `native-dispatch` | 16 | Normalizes duplicate edges and demotes PHIs and cross-block values with RegToMem. CFG sizes and spill costs have separate limits. |
+
+The [LLVM language reference](https://llvm.org/docs/LangRef.html) and
+[undefined behavior manual](https://llvm.org/docs/UndefinedBehavior.html)
+define the branch, PHI, and integer rules. Modular arithmetic identities hold
+for signed and unsigned bit patterns when the original operation lacks
+overflow promises. For multiplication by a variable, partitioning the second
+operand with an even mask means the added high bit contributes a multiple of
+2ⁿ. In the constant multiplier form, toggling bit `n - 1 - ctz(k)` of the
+input flips just the product's high bit modulo 2ⁿ. Toggling that output bit
+restores the product. The width, extended, and randomized suites compare
+linked results against independent computations. They are differential
+checks rather than a formal verification of all LLVM rewrites.
+
+Use the LLVM string attribute `"native-no-control-flow"` to keep a function
+out of diversify, route, compare, and dispatch. Encode and mix still follow
+their own eligibility rules. Exclude the function from the full pipeline if
+it needs audited machine timing. LLVM and the target can simplify arithmetic
+or turn branches into conditional instructions.
+
+## Partitioned routing
+
+`native-dispatch<seed=42;max=16;routers=2>` uses two routers. Values of three
+and four also work. The default `routers=1` keeps the original switch and
+private state word. Partitioned routing assigns the seeded block order to
+balanced partitions. A PHI in each router receives the token for its next
+block. Each switch has cases only for its own partition. The token needs no
+private stack slot. Original cross-block values can still need spill slots.
+
+Unconditional edges contribute a constant token. A conditional with
+destinations in different partitions branches to the two routers directly.
+When it stays within one partition its condition selects the token. A switch
+spanning partitions keeps its original cases and uses a shared relay for each
+distinct destination as needed. Every relay supplies exactly one incoming
+value to a router PHI. Critical-edge stores still execute along the original
+edge's demoted path. Returns and unreachable terminators remain terminal.
+
+The existing cap is 32 original blocks, 384 original instructions, and 32
+original switch cases. Partitioned routing requires at least twice as many
+original blocks as routers. The number of relays is bounded by the number of
+blocks after demotion. The spill estimate admits up to 16 KiB of additional
+private storage and 1,024 accesses. It accounts for alignment, PHI inputs,
+and the potential second slot for a cross-block PHI result. Scalable sizes
+use a declared upper bound or the AArch64 vector-length limit. Unsupported
+spill types and functions exceeding either budget stay unchanged. The final
+machine frame can also include original allocations and backend spills.
+
+The shared-dispatch designs in [O-MVLL](https://obfuscator.re/omvll/passes/control-flow-flattening/)
+and [Hikari Core](https://github.com/HikariObfuscator/Core) provide research
+context. This implementation uses the existing backend's labels and LLVM's
+demotion API. It uses edge splitting where needed to preserve PHI inputs.
+General block duplication would need rules for side effects, `noduplicate`,
+and convergence. Outlining would introduce ABI, live-value, and exception
+handling decisions. Natural loop regions would need a partition policy for
+irreducible graphs. Those transformations are outside the implemented mode.
+
+## Composition and evidence
+
+Use `once=true` from the first invocation of a pass to limit successive
+opted-in invocations to one successful rewrite per function for that pass.
+A run with no changes does not record a successful rewrite. The dispatcher
+also records completion independently of `once=true`. The record is LLVM
+metadata, so cloning or an optimization that removes metadata can affect
+what a later pass sees. Ordinary invocations of the other passes retain
+their existing behavior and site caps.
+
+Run arithmetic and local branch passes before dispatch. The dispatcher
+applies its limits to the graph it receives. Changes invalidate analyses
+through the new pass manager. Duplicate-edge normalization explicitly
+invalidates cached analyses before invoking RegToMem. See the
+[LLVM new pass manager guide](https://llvm.org/docs/NewPassManager.html) and
+[optimizer command guide](https://llvm.org/docs/CommandGuide/opt.html).
+
+The partitioned fixture covers nested loops, irreducible control flow,
+critical edges, PHIs, shared switch destinations, multiple returns and
+volatile memory effects. It executes both plain and optimized native
+variants, compares linked host instructions, and checks emitted objects
+for x86-64 and AArch64 on Linux, Windows, and macOS. Those checks establish
+behavior on the fixture and machine-code differences. They do not measure
+reconstruction difficulty or runtime overhead.

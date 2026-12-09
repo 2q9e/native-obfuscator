@@ -4,12 +4,15 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/IR/CFG.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/MDBuilder.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Transforms/Scalar/Reg2Mem.h"
 
 #include <algorithm>
+#include <optional>
 
 namespace nativeobfuscator {
 
@@ -35,6 +38,7 @@ static bool isBranch(const llvm::Instruction *Instruction) {
 
 bool canDiversify(const llvm::Function &Function, bool IsRoute) {
   if (Function.hasPersonalityFn() || Function.isPresplitCoroutine() ||
+      Function.hasFnAttribute("native-no-control-flow") ||
       Function.hasFnAttribute(llvm::Attribute::Convergent) ||
       Function.hasFnAttribute(llvm::Attribute::Naked))
     return false;
@@ -135,12 +139,31 @@ llvm::PHINode *branchOperation(llvm::BinaryOperator &Operation,
   return Result;
 }
 
-enum class DispatchSafety { Safe, UnsupportedControlFlow, UnsupportedType };
+enum class DispatchSafety { Safe, UnsupportedControlFlow, UnsupportedType, SpillBudget };
+
+static bool needsDispatchSpill(const llvm::Instruction &Instruction) {
+  if (Instruction.getType()->isVoidTy() ||
+      (llvm::isa<llvm::AllocaInst>(Instruction) && Instruction.getParent()->isEntryBlock()))
+    return false;
+  if (llvm::isa<llvm::PHINode>(Instruction))
+    return true;
+  return llvm::any_of(Instruction.users(), [&](const llvm::User *User) {
+    const auto *Use = llvm::dyn_cast<llvm::Instruction>(User);
+    return Use && (llvm::isa<llvm::PHINode>(Use) || Use->getParent() != Instruction.getParent());
+  });
+}
 
 static DispatchSafety assessDispatch(const llvm::Function &Function) {
   if (!canDiversify(Function, true) ||
       Function.hasFnAttribute(llvm::Attribute::Speculatable))
     return DispatchSafety::UnsupportedControlFlow;
+  // Reserve room for the legacy state word as well. These are limits on
+  // demotion, independent of the number of original CFG sites.
+  constexpr uint64_t SpillByteLimit = 16 * 1024;
+  constexpr unsigned SpillAccessLimit = 1024;
+  uint64_t SpillBytes = 4;
+  unsigned SpillAccesses = 0;
+  auto &Layout = Function.getParent()->getDataLayout();
   for (const auto &Block : Function) {
     auto *End = Block.getTerminator();
     if (Block.hasAddressTaken() || Block.isEHPad() ||
@@ -170,18 +193,43 @@ static DispatchSafety assessDispatch(const llvm::Function &Function) {
       if (Type->isTokenTy() || Type->isX86_AMXTy() ||
           Type->containsNonLocalTargetExtType())
         return DispatchSafety::UnsupportedType;
-      // RegToMem tries to spill used PHIs and leaves other unsized values in
-      // SSA form. The dispatcher needs those values to stay within one block.
-      if (!Instruction.use_empty() && !Type->isSized() &&
-          (llvm::isa<llvm::PHINode>(Instruction) ||
-           Instruction.isUsedOutsideOfBlock(&Block)))
+      if (!needsDispatchSpill(Instruction))
+        continue;
+      if (!Type->isSized())
         return DispatchSafety::UnsupportedType;
+      auto Size = Layout.getTypeAllocSize(Type);
+      uint64_t VScale = 1;
+      if (Size.isScalable()) {
+        auto Range = Function.getFnAttribute(llvm::Attribute::VScaleRange);
+        auto Upper = Range.isValid() ? Range.getVScaleRangeMax() : std::nullopt;
+        if (Function.getParent()->getTargetTriple().isAArch64())
+          VScale = std::min(Upper.value_or(16), 16u);
+        else if (Upper)
+          VScale = *Upper;
+        else
+          return DispatchSafety::UnsupportedType;
+      }
+      auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Instruction);
+      // A cross-block PHI result can get a slot in each RegToMem phase.
+      unsigned Slots = Phi ? 2 : 1;
+      uint64_t Alignment = Layout.getPrefTypeAlign(Type).value();
+      auto RemainingBytes = (SpillByteLimit - SpillBytes) / Slots;
+      if (Alignment > RemainingBytes ||
+          Size.getKnownMinValue() > (RemainingBytes - Alignment) / VScale)
+        return DispatchSafety::SpillBudget;
+      SpillBytes += Slots * (Size.getKnownMinValue() * VScale + Alignment);
+      // Charge by use edge, plus one store for a register or each PHI input.
+      unsigned Costs = Instruction.getNumUses() + (Phi ? Phi->getNumIncomingValues() + 2 : 1);
+      if (Costs > SpillAccessLimit - SpillAccesses)
+        return DispatchSafety::SpillBudget;
+      SpillAccesses += Costs;
     }
   }
   return DispatchSafety::Safe;
 }
 
-static void normalizeDuplicateEdges(llvm::Function &Function) {
+static bool normalizeDuplicateEdges(llvm::Function &Function) {
+  bool Changed = false;
   for (auto &Block : Function) {
     if (auto *Branch = conditionalBranch(Block.getTerminator());
         Branch && Branch->getSuccessor(0) == Branch->getSuccessor(1)) {
@@ -192,6 +240,7 @@ static void normalizeDuplicateEdges(llvm::Function &Function) {
       Builder.SetCurrentDebugLocation(Branch->getDebugLoc());
       Builder.CreateBr(Destination);
       Branch->eraseFromParent();
+      Changed = true;
       continue;
     }
     auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(Block.getTerminator());
@@ -208,14 +257,130 @@ static void normalizeDuplicateEdges(llvm::Function &Function) {
       // default edge and remove just one incoming value for this case.
       Default->removePredecessor(&Block, /*KeepOneInputPHIs=*/true);
       Case = Cases.removeCase(Case);
+      Changed = true;
     }
+  }
+  return Changed;
+}
+
+constexpr llvm::StringLiteral DispatchMarker = "nativeobfuscator.dispatch";
+using DispatchLabels = llvm::DenseMap<llvm::BasicBlock *, llvm::ConstantInt *>;
+
+static llvm::Value *transitionState(llvm::IRBuilder<> &Builder,
+                                   llvm::Instruction *End,
+                                   const DispatchLabels &States) {
+  if (auto *Branch = conditionalBranch(End))
+    return Builder.CreateSelect(Branch->getCondition(),
+                                States.lookup(Branch->getSuccessor(0)),
+                                States.lookup(Branch->getSuccessor(1)));
+  if (auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(End)) {
+    llvm::Value *State = States.lookup(Switch->getDefaultDest());
+    for (auto Case : Switch->cases()) {
+      // Only one comparison can match a defined selector.
+      auto *Matches = Builder.CreateICmpEQ(Switch->getCondition(), Case.getCaseValue());
+      State = Builder.CreateSelect(Matches, States.lookup(Case.getCaseSuccessor()), State);
+    }
+    return State;
+  }
+  return isBranch(End) ? States.lookup(End->getSuccessor(0)) : nullptr;
+}
+
+static void buildPartitionedDispatch(llvm::BasicBlock &Entry, llvm::BasicBlock *First,
+                                     llvm::BasicBlock *Invalid,
+                                     llvm::ArrayRef<llvm::BasicBlock *> Blocks,
+                                     const DispatchLabels &States, unsigned RouterCount,
+                                     RewriteStatistics &Statistics) {
+  struct Router {
+    llvm::BasicBlock *Block;
+    llvm::PHINode *State;
+    llvm::SwitchInst *Switch;
+  };
+  auto &Context = Entry.getContext();
+  llvm::SmallVector<Router, 4> Routers;
+  for (unsigned I = 0; I < RouterCount; ++I) {
+    auto *Block = llvm::BasicBlock::Create(Context, "dispatch.router", Entry.getParent(), First);
+    llvm::IRBuilder<> Builder(Block);
+    auto *State = Builder.CreatePHI(Builder.getInt32Ty(), Blocks.size(), "dispatch.token");
+    auto *Switch = Builder.CreateSwitch(State, Invalid, (Blocks.size() + RouterCount - 1) / RouterCount);
+    Switch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
+    Routers.push_back({Block, State, Switch});
+  }
+  Statistics.AddedRouters += RouterCount;
+
+  llvm::DenseMap<llvm::BasicBlock *, unsigned> Partition;
+  for (unsigned I = 0; I < Blocks.size(); ++I) {
+    auto *Block = Blocks[I];
+    unsigned Index = I % RouterCount;
+    Partition[Block] = Index;
+    Routers[Index].Switch->addCase(States.lookup(Block), Block);
+  }
+
+  auto &EntryRouter = Routers[Partition.lookup(First)];
+  EntryRouter.State->addIncoming(States.lookup(First), &Entry);
+  Entry.getTerminator()->setSuccessor(0, EntryRouter.Block);
+
+  // Multiple edges from the same switch to one router may carry distinct
+  // labels. Share one relay per destination, so each PHI predecessor has
+  // exactly one token without duplicating the original switch or its cases.
+  llvm::DenseMap<llvm::BasicBlock *, llvm::BasicBlock *> Relays;
+  auto GetRelay = [&](llvm::BasicBlock *Destination) {
+    auto [It, Inserted] = Relays.try_emplace(Destination, nullptr);
+    if (Inserted) {
+      auto *Relay = llvm::BasicBlock::Create(Context, "dispatch.relay", Entry.getParent(), Invalid);
+      auto &Router = Routers[Partition.lookup(Destination)];
+      llvm::IRBuilder<>(Relay).CreateBr(Router.Block);
+      Router.State->addIncoming(States.lookup(Destination), Relay);
+      It->second = Relay;
+      ++Statistics.AddedRelays;
+    }
+    return It->second;
+  };
+
+  for (auto *Block : Blocks) {
+    auto *End = Block->getTerminator();
+    if (End->getNumSuccessors() == 0)
+      continue;
+    auto &FirstRouter = Routers[Partition.lookup(End->getSuccessor(0))];
+    bool OneRouter = llvm::all_of(llvm::successors(Block), [&](auto *Destination) {
+      return Routers[Partition.lookup(Destination)].Block == FirstRouter.Block;
+    });
+    if (OneRouter) {
+      llvm::IRBuilder<> Builder(End);
+      Builder.SetCurrentDebugLocation(End->getDebugLoc());
+      FirstRouter.State->addIncoming(transitionState(Builder, End, States), Block);
+      Builder.CreateBr(FirstRouter.Block);
+      End->eraseFromParent();
+    } else if (auto *Branch = conditionalBranch(End)) {
+      // A conditional that spans routers contributes one predecessor to each.
+      for (unsigned I = 0; I < Branch->getNumSuccessors(); ++I) {
+        auto *Destination = Branch->getSuccessor(I);
+        auto &Router = Routers[Partition.lookup(Destination)];
+        Router.State->addIncoming(States.lookup(Destination), Block);
+        Branch->setSuccessor(I, Router.Block);
+      }
+    } else {
+      auto *Switch = llvm::cast<llvm::SwitchInst>(End);
+      for (unsigned I = 0; I < Switch->getNumSuccessors(); ++I)
+        Switch->setSuccessor(I, GetRelay(Switch->getSuccessor(I)));
+    }
+  }
+  // Disconnected blocks can occupy a partition with no incoming edge.
+  for (auto &Router : Routers) {
+    if (Router.State->getNumIncomingValues() != 0)
+      continue;
+    Router.Switch->eraseFromParent();
+    Router.State->eraseFromParent();
+    llvm::IRBuilder<>(Router.Block).CreateUnreachable();
   }
 }
 
 bool rewriteDispatch(llvm::Function &Function,
                      llvm::FunctionAnalysisManager &Analysis,
                      const TransformOptions &Config, RewriteStatistics &Statistics) {
-  constexpr llvm::StringLiteral DispatchMarker = "nativeobfuscator.dispatch";
+  if (Function.getMetadata(DispatchMarker)) {
+    ++Statistics.PreviouslyChangedFunctions;
+    return false;
+  }
   unsigned Sites = 0;
   unsigned SwitchCases = 0;
   bool HasConditional = false;
@@ -223,8 +388,10 @@ bool rewriteDispatch(llvm::Function &Function,
   for (const auto &Block : Function) {
     auto *End = Block.getTerminator();
     if (auto *Switch = llvm::dyn_cast<llvm::SwitchInst>(End)) {
-      if (Switch->getMetadata(DispatchMarker))
+      if (Switch->getMetadata(DispatchMarker)) {
+        ++Statistics.PreviouslyChangedFunctions;
         return false;
+      }
       unsigned Cases = Switch->getNumCases();
       SwitchCases += Cases;
       Sites += std::max(1u, Cases);
@@ -243,7 +410,8 @@ bool rewriteDispatch(llvm::Function &Function,
     return false;
   Statistics.CandidateSites += Sites;
   if (Function.size() > 32 || Function.getInstructionCount() > 384 ||
-      SwitchCases > 32) {
+      SwitchCases > 32 ||
+      (Config.RouterCount > 1 && Function.size() < 2 * Config.RouterCount)) {
     Statistics.SizeFilteredSites += Sites;
     return false;
   }
@@ -256,6 +424,9 @@ bool rewriteDispatch(llvm::Function &Function,
   case DispatchSafety::UnsupportedType:
     Statistics.TypeFilteredSites += Sites;
     return false;
+  case DispatchSafety::SpillBudget:
+    Statistics.SpillFilteredSites += Sites;
+    return false;
   case DispatchSafety::Safe:
     break;
   }
@@ -266,7 +437,8 @@ bool rewriteDispatch(llvm::Function &Function,
   }
 
   // Remove equivalent edges before RegToMem gives each its own block.
-  normalizeDuplicateEdges(Function);
+  if (normalizeDuplicateEdges(Function))
+    Analysis.invalidate(Function, llvm::PreservedAnalyses::none());
   // Dispatcher edges change dominance. Demote PHIs and cross-block values
   // before replacing edges, with critical edges split for PHI stores.
   llvm::RegToMemPass().run(Function, Analysis);
@@ -276,16 +448,15 @@ bool rewriteDispatch(llvm::Function &Function,
     ++FirstInstruction;
   auto *First = Entry.splitBasicBlock(FirstInstruction, "dispatch.first");
   auto &Context = Function.getContext();
-  auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", &Function, First);
   auto *Invalid = llvm::BasicBlock::Create(Context, "dispatch.invalid", &Function);
   llvm::IRBuilder<>(Invalid).CreateUnreachable();
   llvm::SmallVector<llvm::BasicBlock *, 32> Blocks;
   for (auto &Block : Function)
-    if (&Block != &Entry && &Block != Dispatch && &Block != Invalid)
+    if (&Block != &Entry && &Block != Invalid)
       Blocks.push_back(&Block);
 
   uint64_t State = functionState(Function, Config.Seed);
-  llvm::DenseMap<llvm::BasicBlock *, llvm::ConstantInt *> States;
+  DispatchLabels States;
   // Use a small linear table so every 32-bit label is valid. Older LLVM
   // DenseSet implementations reserve two integers as internal sentinels.
   llvm::SmallVector<uint32_t, 32> Used;
@@ -314,43 +485,32 @@ bool rewriteDispatch(llvm::Function &Function,
   for (auto *Block : Blocks)
     Block->moveBefore(Invalid);
 
-  auto *Slot = Setup.CreateAlloca(Setup.getInt32Ty(), nullptr, "dispatch.state");
-  // Ordinary private stack accesses preserve the memory effects declared by
-  // this definition and by direct or indirect callers.
-  Setup.CreateStore(States.lookup(First), Slot);
-  Entry.getTerminator()->setSuccessor(0, Dispatch);
-  llvm::IRBuilder<> Router(Dispatch);
-  auto *Switch = Router.CreateSwitch(Router.CreateLoad(Router.getInt32Ty(), Slot),
-                                     Invalid, Blocks.size());
-  Switch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
-  for (auto *Block : Blocks) {
-    Switch->addCase(States.lookup(Block), Block);
-    auto *End = Block->getTerminator();
-    llvm::IRBuilder<> Transition(End);
-    Transition.SetCurrentDebugLocation(End->getDebugLoc());
-    llvm::Value *Next;
-    if (auto *Conditional = conditionalBranch(End)) {
-      Next = Transition.CreateSelect(Conditional->getCondition(),
-                                     States.lookup(Conditional->getSuccessor(0)),
-                                     States.lookup(Conditional->getSuccessor(1)));
-    } else if (auto *OriginalSwitch = llvm::dyn_cast<llvm::SwitchInst>(End)) {
-      Next = States.lookup(OriginalSwitch->getDefaultDest());
-      // At most one case matches, and a defined switch has a defined selector.
-      for (auto Case : OriginalSwitch->cases()) {
-        auto *Matches = Transition.CreateICmpEQ(OriginalSwitch->getCondition(),
-                                                Case.getCaseValue());
-        Next = Transition.CreateSelect(
-            Matches, States.lookup(Case.getCaseSuccessor()), Next);
+  if (Config.RouterCount > 1) {
+    buildPartitionedDispatch(Entry, First, Invalid, Blocks, States, Config.RouterCount, Statistics);
+  } else {
+    auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", &Function, First);
+    auto *Slot = Setup.CreateAlloca(Setup.getInt32Ty(), nullptr, "dispatch.state");
+    // Ordinary private stack accesses preserve declared memory effects.
+    Setup.CreateStore(States.lookup(First), Slot);
+    Entry.getTerminator()->setSuccessor(0, Dispatch);
+    llvm::IRBuilder<> Router(Dispatch);
+    auto *Switch = Router.CreateSwitch(Router.CreateLoad(Router.getInt32Ty(), Slot),
+                                       Invalid, Blocks.size());
+    Switch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
+    for (auto *Block : Blocks) {
+      Switch->addCase(States.lookup(Block), Block);
+      auto *End = Block->getTerminator();
+      llvm::IRBuilder<> Transition(End);
+      Transition.SetCurrentDebugLocation(End->getDebugLoc());
+      if (auto *Next = transitionState(Transition, End, States)) {
+        Transition.CreateStore(Next, Slot);
+        Transition.CreateBr(Dispatch);
+        End->eraseFromParent();
       }
-    } else if (isBranch(End)) {
-      Next = States.lookup(End->getSuccessor(0));
-    } else {
-      continue;
     }
-    Transition.CreateStore(Next, Slot);
-    Transition.CreateBr(Dispatch);
-    End->eraseFromParent();
+    ++Statistics.AddedRouters;
   }
+  Function.setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
   Statistics.TransformedSites += Sites;
   ++Statistics.ChangedFunctions;
   return true;
@@ -433,6 +593,7 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
       continue;
     }
     if (!Comparison->hasOneUse() ||
+        Branch->getSuccessor(0) == Branch->getSuccessor(1) ||
         llvm::isa<llvm::Constant>(Comparison->getOperand(0)) ||
         llvm::isa<llvm::Constant>(Comparison->getOperand(1))) {
       ++Statistics.GuardFilteredSites;

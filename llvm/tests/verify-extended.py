@@ -366,7 +366,7 @@ def test_compare(args, work, tool, driver, triple):
     assert "icmp eq i32 %value, 1" in dense, dense
     assert dispatched["method_switch_caller"] == bodies["method_switch_caller"]
     sparse = dispatched["method_switch_sparse"].splitlines()[0]
-    attributes = re.search(r"#(\d+) \{$", sparse)[1]
+    attributes = re.search(r" #([0-9]+)(?= (?:![\w.]+ ![0-9]+ )*\{)", sparse)[1]
     assert re.search(rf"^attributes #{attributes} = \{{ .*\bmemory\(none\)", dispatched_ir, re.M)
     variants.append(dispatch)
     reoptimized = work / "dispatch-reoptimized.bc"

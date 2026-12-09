@@ -151,6 +151,12 @@ memory effects declared on the function and its callers. Run it after IR
 optimization and lower directly to object code. A subsequent optimizing IR
 pipeline can simplify the dispatcher.
 
+Use `routers=2`, `routers=3`, or `routers=4` for a partitioned dispatcher with
+SSA state and one switch per partition. The default `routers=1` keeps the
+single router. Use `once=true` on selected passes to prevent repeated
+rewrites by the same opted-in pass. See the [backend audit](backend-audit.md)
+for the spill limits, composition, timing exclusions, and test scope.
+
 A function must contain a branch or switch with distinct destinations.
 Duplicate conditional edges and switch cases targeting their own default
 destination are normalized before PHI demotion. The original site and case
