@@ -28,6 +28,18 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             throw new IllegalArgumentException("--metadata-decoy-count requires --metadata-decoy-seed");
     }
 
+    /** Keep the pre-remap names too, so --jvm-keep still applies next to --class-map. */
+    static Set<String> mapKeep(Set<String> keep, Map<String, String> aliases) {
+        if (aliases.isEmpty() || keep.isEmpty()) return keep;
+        var mapped = new HashSet<String>();
+        for (String name : keep) {
+            mapped.add(name);
+            String replacement = aliases.get(name);
+            if (replacement != null) mapped.add(replacement);
+        }
+        return Set.copyOf(mapped);
+    }
+
     static Set<String> readKeep(Path path) throws IOException {
         String content;
         try (var input = Files.newInputStream(path)) {

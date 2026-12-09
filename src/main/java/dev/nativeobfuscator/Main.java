@@ -247,9 +247,9 @@ public final class Main {
             "--metadata-decoy-seed", "--metadata-decoy-count", "--watermark"));
         Path input = path(options, "--input");
         Path output = path(options, destination);
-        var transforms = jvmTransforms(options);
         var aliases = options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map"))
             : Map.<String, String>of();
+        var transforms = jvmTransforms(options, aliases);
         if (!transforms.enabled() && aliases.isEmpty() && transforms.watermark() == null)
             throw new IllegalArgumentException("Select a JVM transformation, --class-map, or --watermark");
         if (!verify && (transforms.enabled() || !aliases.isEmpty())) warnJvmCompatibility();
@@ -721,7 +721,9 @@ public final class Main {
         long paddingSeed;
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
-        var jvmTransforms = jvmTransforms(options);
+        var classPaths = options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map"))
+            : Map.<String, String>of();
+        var jvmTransforms = jvmTransforms(options, classPaths);
         if (emitC && (jvmTransforms.enabled() || jvmTransforms.watermark() != null))
             throw new IllegalArgumentException("JVM transformations and watermarks require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
@@ -747,12 +749,13 @@ public final class Main {
             zig, skip, analyze || dryRun, emitC, options.get("--clang"), options.get("--llvm-opt"),
             plugin, plugin == null ? null : passes, growth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
-            options.containsKey("--class-map") ? ClassPaths.read(path(options, "--class-map")) : Map.of(),
+            classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
             unsignedOption(options, "--native-flow-seed"), unsignedOption(options, "--native-string-seed"));
     }
 
-    private static JvmTransforms jvmTransforms(Map<String, String> options) throws IOException {
+    private static JvmTransforms jvmTransforms(Map<String, String> options, Map<String, String> aliases)
+            throws IOException {
         Long layout = unsignedOption(options, "--jvm-layout-seed");
         Long integers = unsignedOption(options, "--jvm-integer-seed");
         Long strings = unsignedOption(options, "--jvm-string-seed");
@@ -766,7 +769,8 @@ public final class Main {
             throw new IllegalArgumentException("Choose --jvm-all-seed or other JVM seed options");
         if (noiseSeed != null && (layout != null || integers != null || strings != null))
             throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
-        var keep = options.containsKey("--jvm-keep") ? JvmTransforms.readKeep(path(options, "--jvm-keep"))
+        var keep = options.containsKey("--jvm-keep")
+            ? JvmTransforms.mapKeep(JvmTransforms.readKeep(path(options, "--jvm-keep")), aliases)
             : Set.<String>of();
         String watermark = options.get("--watermark");
         Long metadataSeed = unsignedOption(options, "--metadata-decoy-seed");
