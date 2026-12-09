@@ -316,6 +316,9 @@ grep -q 'dispatch_jump' "$work/flow.c"
 bash "$root/src/test/native-strings/verify.sh" "$tool"
 bash "$root/src/test/private-names/verify.sh" "$tool"
 bash "$root/src/test/chacha/verify.sh" "$tool"
+if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
+    python3 "$root/src/test/native-strings/protection.py" "$tool"
+fi
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
 
 
