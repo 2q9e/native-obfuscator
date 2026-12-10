@@ -37,7 +37,21 @@ public final class Fixture {
     static int first(int value) { return value + 2; }
     static int second(int value) { return value - 3; }
     static String bridged(int value) { return Integer.toString(value); }
-    public static void main(String[] args) { System.out.println(first(40) + second(4)); }
+    public static void main(String[] args) throws Exception {
+        System.out.println(first(40) + second(4));
+        if (args.length == 1) {
+            var directory = java.nio.file.Path.of(System.getProperty("nativeobfuscator.integrity.directory"));
+            try (var files = java.nio.file.Files.walk(directory)) {
+                if (files.noneMatch(java.nio.file.Files::isRegularFile))
+                    throw new AssertionError("No extracted library in the verified workspace");
+            }
+            var outside = java.nio.file.Path.of(args[0]);
+            java.nio.file.Files.createSymbolicLink(directory.resolve("outside"), outside);
+            java.nio.file.Files.writeString(directory.getParent().resolve("unexpected.jar"), "unexpected");
+            System.out.println(directory);
+            Thread.sleep(20000);
+        }
+    }
 }
 """, encoding="utf-8")
     run(java_tool("javac"), "--release", "21", "-d", work, source)
@@ -147,6 +161,15 @@ class AttestationKeys {
         "NATIVE_OBFUSCATOR_OPTS": "--invalid-tool-launch-option",
     })
     assert result.stdout.strip() == "43" and "Verified launch SHA-256" in result.stderr
+    if os.name == "posix":
+        outside = work / "outside"
+        outside.mkdir()
+        untouched = outside / "keep"
+        untouched.write_text("keep", encoding="utf-8")
+        aborted = run(*launch_options(release), "--integrity-interval-seconds", "1", "--", outside, expected=1)
+        value, extraction = aborted.stdout.splitlines()
+        assert value == "43" and not Path(extraction).parent.exists(), aborted.stderr
+        assert untouched.read_text(encoding="utf-8") == "keep" and "Unexpected private snapshot entry" in aborted.stderr
     wrong = run(*launch_options(release, key=work / "other.pem"), expected=1)
     assert not wrong.stdout and "does not match the trusted public key" in wrong.stderr
     wrong = run(*launch_options(release), "--expected-sha256", "0" * 64, expected=1)
@@ -422,6 +445,52 @@ public class BundleLeaf {
     reject_bundle("unversioned release under a sequence policy", inventory, inventory_signature, "--minimum-sequence", "1")
     rollback = launch_bundle(versioned, first_approval, "--minimum-sequence", "18", "--integrity-report", "json", expected=1)
     assert json.loads(rollback.stderr)["check"] == "release-sequence"
+
+    sequence_state = work / "sequence-state"
+    sequence_state.mkdir(mode=0o700)
+    state_options = ("--release-state-directory", sequence_state, "--integrity-report", "json")
+    v18, approval18, digest18 = sign_inventory("sequence-18", app, bridge, leaf, sequence=18)
+    for current, sidecar in ((versioned, first_approval), (v18, approval18), (v18, approval18)):
+        assert launch_bundle(current, sidecar, *state_options).stdout.strip() == "original with spaces"
+        marker.unlink()
+    state_file = sequence_state / "sequence"
+    assert state_file.read_text(encoding="ascii").splitlines()[1:] == ["18", digest18]
+    conflict = work / "same-sequence-different-inventory.json"
+    conflict.write_bytes(v18.read_bytes() + b" ")
+    conflicting_approval = work / "conflicting-approval.json"
+    attest(conflict, conflicting_approval)
+    v19, approval19, _ = sign_inventory("incomplete-19", app, bridge, sequence=19)
+    for content, sidecar, check, message in (
+        (versioned, first_approval, "release-sequence-state", "below the last accepted sequence"),
+        (conflict, conflicting_approval, "release-sequence-state", "different inventory"),
+        (inventory, inventory_signature, "release-sequence", "requires a signed release sequence"),
+        (v19, approval19, "release-authentication", "leaf.jar"),
+    ):
+        denied = launch_bundle(content, sidecar, *state_options, expected=1)
+        report = json.loads(denied.stderr)
+        assert not marker.exists() and not denied.stdout and report["check"] == check and message in report["reason"], report
+        assert state_file.read_text(encoding="ascii").splitlines()[1:] == ["18", digest18]
+    state_file.unlink()
+    missing_state = launch_bundle(v18, approval18, *state_options, expected=1)
+    assert "Previously initialized release sequence state is missing" in json.loads(missing_state.stderr)["reason"]
+    assert not marker.exists()
+
+    concurrent_state = work / "concurrent-state"
+    concurrent_state.mkdir(mode=0o700)
+    concurrent_options = ("--release-state-directory", concurrent_state, "--integrity-report", "json")
+    with subprocess.Popen(
+        (*launch_options(app, first_approval), "--manifest", versioned, *concurrent_options,
+         "--", work / "older-process", "older"), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as older:
+        newer = launch_bundle(v18, approval18, *concurrent_options)
+        old_stdout, old_stderr = older.communicate(timeout=30)
+        if older.returncode == 1:
+            assert not old_stdout and json.loads(old_stderr)["check"] == "release-sequence-state", old_stderr
+        else:
+            assert older.returncode == 0 and old_stdout.strip() == "original older", old_stderr
+        assert newer.stdout.strip() == "original with spaces"
+    marker.unlink()
+    assert (concurrent_state / "sequence").read_text(encoding="ascii").splitlines()[1:] == ["18", digest18]
 
     root_pin = hashlib.sha256(app.read_bytes()).hexdigest()
     reject_bundle("root JAR digest as inventory pin", inventory, inventory_signature, "--expected-sha256", root_pin)

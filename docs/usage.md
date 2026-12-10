@@ -361,6 +361,16 @@ and raise the minimum as you approve new versions. The minimum is managed by
 the deployment. You can also pin the inventory digest to require one exact
 release with that sequence.
 
+Set `--release-state-directory DIR` to remember the highest accepted sequence
+and its inventory digest across launches. Use a dedicated, existing private
+directory for each release channel, with mode `0700` on POSIX systems or an
+owner-only ACL. Keep the directory in trusted deployment storage outside the
+release directory. The launcher verifies all release files and then records
+the approval before starting the JVM. A lower sequence, a different inventory
+with the same sequence, or a missing or invalid state record after initialization
+stops launch. The state remains advanced if a fully verified release fails to
+start. Use `--minimum-sequence` to set the initial floor on a new deployment.
+
 Each signer runs `attest` over the same inventory using a distinct key. Pass
 their sidecars with repeated `--attestation` options and configure the trusted
 public keys independently with repeated `--public-key` options. For example:
@@ -394,6 +404,9 @@ The injected native runtime rereads the extracted library and checks its
 digest immediately before loading it. On its own, the bundled digest checks
 consistency with the archive. Verified launch supplies publisher authenticity
 by checking the archive that carries the library and its expected digest.
+When launched through `launch-verified`, newly built JARs extract their native
+libraries inside the private launch workspace. The launcher removes them even
+when an integrity failure forces it to stop the JVM.
 
 #### Enable kernel integrity on Linux
 

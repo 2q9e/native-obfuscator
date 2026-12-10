@@ -45,7 +45,7 @@ public final class Main {
                                                        [--expected-sha256 SHA256]
                   native-obfuscator launch-verified --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
                                                     [--manifest RELEASE.json] [--expected-sha256 SHA256]
-                                                    [--signature-threshold N] [--minimum-sequence N]
+                                                    [--signature-threshold N] [--minimum-sequence N] [--release-state-directory DIR]
                                                     [--jar-publisher-sha256 SHA256] [--integrity-report text|json]
                                                     [--integrity-interval-seconds N] [--kernel-integrity-tool PATH]
                                                     [--snapshot-directory DIR]
@@ -227,7 +227,7 @@ public final class Main {
         var options = fileOptions(remaining.toArray(String[]::new),
             Set.of("--input", "--manifest", "--expected-sha256", "--integrity-interval-seconds",
                 "--signature-threshold", "--minimum-sequence", "--jar-publisher-sha256", "--integrity-report",
-                "--kernel-integrity-tool", "--snapshot-directory"));
+                "--kernel-integrity-tool", "--snapshot-directory", "--release-state-directory"));
         if (attestations.isEmpty() || publicKeys.isEmpty())
             throw new IllegalArgumentException("Required options --attestation and --public-key");
         int threshold = 1;
@@ -241,11 +241,13 @@ public final class Main {
         Path inventory = optionalPath(options, "--manifest");
         String minimum = options.get("--minimum-sequence");
         if (minimum != null && inventory == null) throw new IllegalArgumentException("--minimum-sequence requires --manifest");
+        Path state = optionalPath(options, "--release-state-directory");
+        if (state != null && inventory == null) throw new IllegalArgumentException("--release-state-directory requires --manifest");
         String report = options.getOrDefault("--integrity-report", "text");
         if (!report.equals("text") && !report.equals("json"))
             throw new IllegalArgumentException("--integrity-report requires text or json");
         var policy = new VerifiedLaunch.Policy(new ArtifactAttestation.Trust(attestations, publicKeys, threshold),
-            inventory, expectedHash(options), minimum == null ? null : ReleaseManifest.sequence(minimum),
+            inventory, expectedHash(options), minimum == null ? null : ReleaseManifest.sequence(minimum), state,
             sha256Option(options, "--jar-publisher-sha256"), optionalPath(options, "--snapshot-directory"),
             optionalPath(options, "--kernel-integrity-tool"),
             integrityInterval(options.getOrDefault("--integrity-interval-seconds", "30")), report.equals("json"));
