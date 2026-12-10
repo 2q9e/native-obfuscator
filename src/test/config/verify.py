@@ -93,8 +93,14 @@ public final class Fixture {
 
     bad = work / "bad.json"
     for contents, diagnostic in [
-        ('{"padding":{"count":0},"paddingCount":1}', "Duplicate config option --padding-count"),
-        ('{"selection":{"include":["Fixture#first(I)I"],"include":[]}}', "Duplicate config option --include"),
+        ('{"padding":{"count":0},"paddingCount":1}', "Repeated option --padding-count"),
+        ('{"padding-count":0,"paddingCount":1}', "Repeated option --padding-count"),
+    ]:
+        bad.write_text(contents, encoding="utf-8")
+        failure = run(tool, "harden", "--config", bad, expected=2)
+        assert diagnostic in failure.stderr, failure.stderr
+    for contents, diagnostic in [
+        ('{"selection":{"include":["Fixture#first(I)I"],"include":[]}}', "Duplicate config field selection.include"),
         ('{"padding":0,"padding":1}', "Duplicate config field padding"),
         ('{"native":{"typo":0}}', "Unknown config field native.typo"),
         ('{"selection":{"include":"Fixture#first(I)I"}}', "selection.include must be an array"),

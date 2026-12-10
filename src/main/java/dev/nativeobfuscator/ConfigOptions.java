@@ -236,10 +236,13 @@ final class ConfigOptions {
                     if (!topLevel.add(name)) throw new IllegalArgumentException("Duplicate config field " + name);
                     var section = SECTIONS.get(name);
                     if (section != null && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                        var members = new HashSet<String>();
                         reader.beginObject();
                         while (reader.hasNext()) {
                             String key = reader.nextName();
-                            readValue(reader, section.get(key), name + "." + key, seen, values);
+                            String field = name + "." + key;
+                            if (!members.add(key)) throw new IllegalArgumentException("Duplicate config field " + field);
+                            readValue(reader, section.get(key), field, seen, values);
                         }
                         reader.endObject();
                     } else {
@@ -251,14 +254,25 @@ final class ConfigOptions {
                     throw new IllegalArgumentException("Trailing config data");
                 return values;
             }
+        } catch (RepeatedOption failure) {
+            throw failure;
         } catch (IOException | RuntimeException failure) {
             throw new IOException("Invalid config " + path + ": " + failure.getMessage(), failure);
         }
     }
 
+    // Separate colliding aliases (a usage error) from duplicate JSON members (a file error).
+    private static final class RepeatedOption extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        RepeatedOption(String flag) {
+            super("Repeated option " + flag);
+        }
+    }
+
     private static void readValue(JsonReader reader, Option option, String name, Set<Option> seen, List<Value> values) {
         if (option == null) throw new IllegalArgumentException("Unknown config field " + name);
-        if (!seen.add(option)) throw new IllegalArgumentException("Duplicate config option " + option.flag());
+        if (!seen.add(option)) throw new RepeatedOption(option.flag());
         JsonElement value = JsonParser.parseReader(reader);
         switch (option.kind) {
             case LIST -> {
