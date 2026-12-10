@@ -1,5 +1,6 @@
 package dev.nativeobfuscator.translate;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -16,6 +17,7 @@ import org.objectweb.asm.tree.LineNumberNode;
 import org.objectweb.asm.tree.LookupSwitchInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.MultiANewArrayInsnNode;
 import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -27,10 +29,11 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** Moves a closed constructor expression, with its original evaluation order, into a JVM bridge. */
 record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> arguments,
-                             List<Integer> sourceLocals, Type[] parameterTypes, int localSlots) {
+                             List<Integer> sourceLocals, Type[] parameterTypes, int localSlots, boolean keepsResult) {
     private static final int ARGUMENT_INSTRUCTION_LIMIT = 128;
 
     private record Capture(Type type, int slot) {}
+    private record Allocation(TypeInsnNode instruction, int argumentBase) {}
 
     static ConstructorExpression plan(TypeInsnNode allocation, MethodNode method, Frame<BasicValue>[] frames)
             throws MethodCompiler.Unsupported {
@@ -52,26 +55,44 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             }
         }
         AbstractInsnNode duplicate = nextExecutable(allocation, boundaries);
-        if (duplicate == null || duplicate.getOpcode() != DUP) throw unsupported("expected DUP after NEW");
-        int base = frames[method.instructions.indexOf(allocation)].getStackSize() + 2;
+        boolean keepsResult = duplicate != null && duplicate.getOpcode() == DUP;
+        int base = frames[method.instructions.indexOf(allocation)].getStackSize() + (keepsResult ? 2 : 1);
+        var allocations = new ArrayDeque<Allocation>();
+        allocations.push(new Allocation(allocation, base));
         var captures = new LinkedHashMap<Integer, Capture>();
         var arguments = new ArrayList<AbstractInsnNode>();
         int slots = 0;
-        for (AbstractInsnNode instruction = nextExecutable(duplicate, boundaries); instruction != null;
+        for (AbstractInsnNode instruction = (keepsResult ? nextExecutable(duplicate, boundaries) : duplicate);
+             instruction != null;
              instruction = nextExecutable(instruction, boundaries)) {
             int index = method.instructions.indexOf(instruction);
             Frame<BasicValue> frame = frames[index];
             if (frame == null) throw unsupported("unreachable instruction in argument region");
-            int argumentDepth = frame.getStackSize() - base;
-            if (matchingConstructor(allocation, instruction)) {
+            Allocation active = allocations.peek();
+            int argumentDepth = frame.getStackSize() - active.argumentBase();
+            if (matchingConstructor(active.instruction(), instruction)) {
                 var constructor = (MethodInsnNode) instruction;
                 if (argumentDepth != Type.getArgumentCount(constructor.desc))
                     throw unsupported("constructor stack includes values outside its arguments");
+                if (allocations.size() > 1) {
+                    append(arguments, instruction);
+                    allocations.pop();
+                    continue;
+                }
                 var parameters = captures.values().stream().map(Capture::type).toArray(Type[]::new);
-                return new ConstructorExpression(constructor, arguments, List.copyOf(captures.keySet()), parameters, slots);
+                return new ConstructorExpression(constructor, arguments, List.copyOf(captures.keySet()), parameters, slots, keepsResult);
             }
-            if (arguments.size() >= ARGUMENT_INSTRUCTION_LIMIT)
-                throw unsupported("argument region exceeds " + ARGUMENT_INSTRUCTION_LIMIT + " instructions");
+            if (instruction instanceof TypeInsnNode nested && nested.getOpcode() == NEW) {
+                AbstractInsnNode nestedDuplicate = nextExecutable(nested, boundaries);
+                if (nestedDuplicate == null || nestedDuplicate.getOpcode() != DUP)
+                    throw unsupported("expected DUP after nested NEW");
+                append(arguments, nested);
+                append(arguments, nestedDuplicate);
+                allocations.push(new Allocation(nested, frame.getStackSize() + 2));
+                instruction = nestedDuplicate;
+                continue;
+            }
+            checkLimit(arguments);
             int operands = consumedOperands(instruction);
             if (operands < 0) throw unsupported("unsupported argument opcode " + instruction.getOpcode());
             if (operands > argumentDepth)
@@ -107,6 +128,17 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
         throw unsupported("missing matching constructor");
     }
 
+    private static void append(List<AbstractInsnNode> arguments, AbstractInsnNode instruction)
+            throws MethodCompiler.Unsupported {
+        checkLimit(arguments);
+        arguments.add(instruction.clone(null));
+    }
+
+    private static void checkLimit(List<AbstractInsnNode> arguments) throws MethodCompiler.Unsupported {
+        if (arguments.size() >= ARGUMENT_INSTRUCTION_LIMIT)
+            throw unsupported("argument region exceeds " + ARGUMENT_INSTRUCTION_LIMIT + " instructions");
+    }
+
     private static AbstractInsnNode nextExecutable(AbstractInsnNode current, Set<LabelNode> boundaries)
             throws MethodCompiler.Unsupported {
         var next = current.getNext();
@@ -133,13 +165,14 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 var constant = (LdcInsnNode) instruction;
                 yield constant.cst instanceof Number || JvmBridges.linkedConstantType(constant) != null ? 0 : -1;
             }
-            case GETFIELD, INEG, LNEG, FNEG, DNEG, CHECKCAST, INSTANCEOF, ARRAYLENGTH,
+            case NEWARRAY, ANEWARRAY, GETFIELD, INEG, LNEG, FNEG, DNEG, CHECKCAST, INSTANCEOF, ARRAYLENGTH,
                  I2L, I2F, I2D, L2I, L2F, L2D, F2I, F2L, F2D, D2I, D2L, D2F, I2B, I2C, I2S -> 1;
             case IADD, ISUB, IMUL, IDIV, IREM, LADD, LSUB, LMUL, LDIV, LREM,
                  FADD, FSUB, FMUL, FDIV, FREM, DADD, DSUB, DMUL, DDIV, DREM,
-                 IAND, IOR, IXOR, LAND, LOR, LXOR, ISHL, ISHR, IUSHR, LSHL, LSHR, LUSHR,
+                 LCMP, FCMPL, FCMPG, DCMPL, DCMPG, IAND, IOR, IXOR, LAND, LOR, LXOR, ISHL, ISHR, IUSHR, LSHL, LSHR, LUSHR,
                  IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD -> 2;
-            case INVOKESTATIC, INVOKEVIRTUAL, INVOKEINTERFACE -> {
+            case MULTIANEWARRAY -> ((MultiANewArrayInsnNode) instruction).dims;
+            case INVOKESTATIC, INVOKEVIRTUAL, INVOKEINTERFACE, INVOKESPECIAL -> {
                 var call = (MethodInsnNode) instruction;
                 yield call.name.startsWith("<") ? -1 : Type.getArgumentCount(call.desc)
                     + (call.getOpcode() == INVOKESTATIC ? 0 : 1);

@@ -381,12 +381,28 @@ public class Coverage {
         }
     }
 
-    private static boolean rejectNestedMonitor(Object first, Object second) {
+    private static boolean covNestedMonitor(Object first, Object second) {
         synchronized (first) {
             synchronized (second) {
                 return Thread.holdsLock(first) && Thread.holdsLock(second);
             }
         }
+    }
+    private static void covNestedMonitorFailure(Object first, Object second, RuntimeException failure) {
+        synchronized (first) {
+            synchronized (second) {
+                if (failure != null) throw failure;
+            }
+        }
+    }
+
+    private static void checkSpecialDispatch() {
+        if (new RawOps().covOwnNonPrivateSpecial(41) != 42)
+            throw new AssertionError("Same-class invokespecial dispatched incorrectly");
+    }
+
+    private static String covNestedConstruction(String value, int size) {
+        return new String(new String(new char[size])).concat(value);
     }
     public static String covConcat(String name, int count, long offset) { return name + "=" + count + "/" + offset; }
     public static String covConcatObject(Object token, int value) {
@@ -648,6 +664,14 @@ public class Coverage {
             }
             throw new AssertionError("Expected a bounds failure in the monitor");
         });
+        checkSpecialDispatch();
+        RawOps.covDiscardedAllocation(4);
+        try {
+            RawOps.covDiscardedAllocation(-1);
+            throw new AssertionError("Expected discarded constructor to throw");
+        } catch (NegativeArraySizeException expected) {
+            // The constructor runs even when no object result is left on the stack.
+        }
         show(() -> new RawOps().covSpecial(Integer.MIN_VALUE));
         show(() -> RawOps.rejectRawCall(257));
         show(() -> covCallArray(new int[]{-17}, 0));
@@ -850,7 +874,27 @@ public class Coverage {
             return "constructor-dynamic:" + result.label() + "/" + result.supplier().getAsLong()
                 + "/" + dynamicConstructionTrace;
         });
-        show(() -> "nested-monitor-retained:" + rejectNestedMonitor(new Object(), new Object()));
+        show(() -> {
+            Object first = new Object();
+            Object second = new Object();
+            boolean held = covNestedMonitor(first, second) && covNestedMonitor(first, first);
+            var failure = new IllegalStateException("nested monitor failure");
+            try {
+                covNestedMonitorFailure(first, second, failure);
+                throw new AssertionError("Expected a body exception");
+            } catch (IllegalStateException caught) {
+                if (caught != failure || Thread.holdsLock(first) || Thread.holdsLock(second))
+                    throw new AssertionError("Nested monitors did not release on throw", caught);
+            }
+            try {
+                covNestedMonitorFailure(first, null, failure);
+                throw new AssertionError("Expected a null lock exception");
+            } catch (NullPointerException caught) {
+                if (Thread.holdsLock(first)) throw new AssertionError("Outer monitor did not release", caught);
+            }
+            return "nested-monitor:" + held;
+        });
+        show(() -> "nested-construction:" + covNestedConstruction("nested", 0));
         show(() -> covConstructFromArray(new double[0], 1, "unused"));
         show(() -> covConstructFromArray(new double[]{3.5}, 0, null));
         show(() -> {

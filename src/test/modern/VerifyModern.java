@@ -50,6 +50,19 @@ public final class VerifyModern {
         var castString = fixture.getDeclaredMethod("calcCastString");
         check(Modifier.isNative(castString.getModifiers()) == protectedJar, "dynamic string JNI flag");
         check(castString.invoke(null) == "identity-cast-bootstrap-literal", "dynamic string interning");
+        var castLong = fixture.getDeclaredMethod("calcCastLong");
+        var badCast = fixture.getDeclaredMethod("calcBadCast");
+        check(Modifier.isNative(castLong.getModifiers()) == protectedJar, "primitive dynamic cast JNI flag");
+        check(Modifier.isNative(badCast.getModifiers()) == protectedJar, "reference dynamic cast JNI flag");
+        check(castLong.invoke(null).equals(42L), "primitive dynamic cast value");
+        for (int i = 0; i < 2; i++) {
+            try {
+                badCast.invoke(null);
+                throw new AssertionError("Invalid dynamic cast unexpectedly resolved");
+            } catch (InvocationTargetException failure) {
+                check(failure.getCause() instanceof BootstrapMethodError, "dynamic cast linkage failure");
+            }
+        }
         var primitive = fixture.getDeclaredMethod("calcPrimitiveClassI");
         check(Modifier.isNative(primitive.getModifiers()) == protectedJar, "primitive class JNI flag");
         check(primitive.invoke(null) == int.class, "primitive class value");

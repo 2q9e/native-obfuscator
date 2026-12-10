@@ -72,7 +72,9 @@ final class JvmBridges {
     }
 
     static boolean usesCallBridge(ClassNode owner, MethodInsnNode call) {
-        return supportsCall(call) && declaredMethod(owner, call) == null;
+        if (!supportsCall(call)) return false;
+        MethodNode declaration = declaredMethod(owner, call);
+        return declaration == null || call.getOpcode() == INVOKESPECIAL && (declaration.access & ACC_PRIVATE) == 0;
     }
 
     static FieldNode declaredField(ClassNode owner, FieldInsnNode field) {
@@ -200,6 +202,18 @@ final class JvmBridges {
             && dynamic.getBootstrapMethodArgumentCount() == 0
             && Type.getType(dynamic.getDescriptor()).getSort() == Type.OBJECT)
             return Type.getType(Object.class);
+        if (constant.cst instanceof ConstantDynamic dynamic
+            && EXPLICIT_CAST_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
+            && dynamic.getBootstrapMethodArgumentCount() == 1) {
+            // Restrict the argument to constants whose linkage cannot run user bootstrap code.
+            Object argument = dynamic.getBootstrapMethodArgument(0);
+            if (argument instanceof Number || argument instanceof String || argument instanceof Type
+                || argument instanceof Handle) {
+                Type type = Type.getType(dynamic.getDescriptor());
+                return type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY
+                    ? Type.getType(Object.class) : type;
+            }
+        }
         if (constant.cst instanceof ConstantDynamic dynamic
             && NULL_CONSTANT_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
             && dynamic.getBootstrapMethodArgumentCount() == 0) {
@@ -370,14 +384,14 @@ final class JvmBridges {
     }
 
     MethodNode construct(TypeInsnNode allocation, ConstructorExpression expression, int instructionIndex) {
-        Type type = Type.getObjectType(allocation.desc);
+        Type type = expression.keepsResult() ? Type.getObjectType(allocation.desc) : Type.VOID_TYPE;
         MethodNode bridge = newMethod(Integer.toString(instructionIndex),
             Type.getMethodDescriptor(type, expression.parameterTypes()));
         bridge.instructions.add(allocation.clone(null));
-        bridge.instructions.add(new InsnNode(DUP));
+        if (expression.keepsResult()) bridge.instructions.add(new InsnNode(DUP));
         expression.arguments().forEach(bridge.instructions::add);
         bridge.instructions.add(expression.constructor().clone(null));
-        bridge.instructions.add(new InsnNode(ARETURN));
+        bridge.instructions.add(new InsnNode(type.getOpcode(IRETURN)));
         bridge.maxLocals = expression.localSlots();
         bridge.maxStack = caller.maxStack;
         return bridge;

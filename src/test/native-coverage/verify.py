@@ -76,7 +76,7 @@ serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rej
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
 assert set(retained) == {"rejectAllocation", "rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
-                         "rejectNestedMonitor", "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
+                         "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
     assert retained[method] == "native rewrite would change the default serialVersionUID", retained
 for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefault", "rejectDefaultPlatformDirect"),
@@ -86,7 +86,6 @@ for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefa
     strict_decision = json.loads(strict.stdout)
     assert strict_decision["result"] == "rejected", strict.stdout
     assert strict_decision["reason"] == retained[method], strict.stdout
-assert "explicit monitor ownership is not proven" in retained["rejectNestedMonitor"]
 assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownReturn"]
@@ -172,7 +171,7 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-literal-resolution:2/1", "constructor-reflection:method/argument",
                 "constructor-dynamic-skipped:true/0", "constructor-dynamic-failure:true/12",
                 "constructor-dynamic:dynamic:null/-9223372036854775798/1223",
-                "constructor-array:array", "reference-monitor:true/true", "nested-monitor-retained:true",
+                "constructor-array:array", "reference-monitor:true/true", "nested-monitor:true", "nested-construction:nested",
                 "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true", "unknown-assignments:true",
                 "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",
                 "own-inherited-special:21", "own-linkage-errors:NoSuchMethodError/NoSuchFieldError/"

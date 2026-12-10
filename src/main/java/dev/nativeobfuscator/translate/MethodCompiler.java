@@ -195,7 +195,7 @@ public final class MethodCompiler {
         } catch (AnalyzerException unavailable) {
             // Translation remains valid with the ordinary explicit null checks.
         }
-        boolean hasMonitor = MonitorPlan.verify(method, frames, handlers);
+        int monitorDepth = MonitorPlan.verify(method, frames, handlers);
         var callbacks = bridges == null ? Map.<AbstractInsnNode, JvmBridges.BoxedCallback>of() : bridges.boxedCallbacks();
         // A boxed value and the callback result stay on the JVM stack in a combined bridge.
         int baseCapacity = referenceCapacity(method) - 2 * callbacks.size();
@@ -220,9 +220,11 @@ public final class MethodCompiler {
         int capacityOffset = code.length();
         String entryFailure = zeroReturn(type.getReturnType());
         String returnOnFailure = entryFailure;
-        if (hasMonitor) {
-            line(code, "jobject held_monitor = NULL;");
-            returnOnFailure = "if (held_monitor != NULL) release_failed_monitor(env, held_monitor); " + returnOnFailure;
+        if (monitorDepth > 0) {
+            line(code, "jobject held_monitors[" + monitorDepth + "];");
+            line(code, "unsigned held_count = 0;");
+            returnOnFailure = "while (held_count != 0) release_failed_monitor(env, held_monitors[--held_count]); "
+                + returnOnFailure;
         }
         String failureReturn = returnOnFailure;
         Supplier<String> uncaught = () -> failureReturn;
@@ -611,11 +613,11 @@ public final class MethodCompiler {
             case MONITORENTER -> {
                 if (!NonNullValues.at(facts, depth - 1)) nullCheck(code, a + ".r", failure);
                 line(code, "if ((*env)->MonitorEnter(env, " + a + ".r) != JNI_OK) { " + failure.get() + " }");
-                line(code, "held_monitor = " + a + ".r;");
+                line(code, "held_monitors[held_count++] = " + a + ".r;");
             }
             case MONITOREXIT -> {
-                line(code, "held_monitor = NULL;");
                 line(code, "if ((*env)->MonitorExit(env, " + a + ".r) != JNI_OK) { " + failure.get() + " }");
+                line(code, "--held_count;");
             }
             case INVOKEDYNAMIC -> {
                 var dynamic = (InvokeDynamicInsnNode) insn;
@@ -1096,7 +1098,7 @@ public final class MethodCompiler {
             return;
         }
         MethodNode declaration = JvmBridges.declaredMethod(owner, insn);
-        if (declaration == null) {
+        if (declaration == null || JvmBridges.usesCallBridge(owner, insn)) {
             if (bridges == null || !JvmBridges.supportsCall(insn))
                 throw new Unsupported("call resolution requires a JVM bridge");
             Type[] parameters = Type.getArgumentTypes(insn.desc);

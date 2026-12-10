@@ -8,14 +8,14 @@ The verified additions are:
 | --- | --- | --- |
 | Array length | Proven primitive/reference array descriptors | Null checks and length |
 | Array loads and stores | All eight primitive element types, reference elements, and arrays containing arrays, with an exact descriptor | Signed byte/short extension, unsigned char extension, boolean low-bit stores, null before bounds before reference-store compatibility, category-2 values |
-| Object allocation | `NEW`/`DUP` with straight-line constructor arguments, including across source line boundaries. Includes symbolic literals, numeric operations and conversions, array and field reads, casts, calls, and supported dynamic sites for string concatenation and lambda factories. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
+| Object allocation | Straight-line construction with a retained or discarded result. Arguments can include nested construction, array allocation and reads, field reads, casts, numeric operations, calls, and supported dynamic sites. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
 | Array allocation | Primitive, reference, and multi-dimensional allocations | Component type, zero initialization, negative and zero dimensions, class resolution failures, and repeated allocation in loops |
 | Fields | Static and instance fields of primitive or reference type declared by the translated method's class | Null receivers, narrow values, reference identity, final-write rejection, descriptors and staticness |
 | Direct calls | Static calls, virtual dispatch, and private calls within the translated method's class | Null receivers, virtual overrides, private dispatch on subclass receivers, primitive ABI categories, reference arguments and results used within the method, exception propagation |
 | Cross-class static calls | JVM linkage bridges for external static class and interface methods | Lazy initialization of the resolved declaring class, nestmate access, missing methods, exception propagation, full JVM int-stack arguments |
 | Cross-class instance calls | External virtual and interface dispatch with a proven receiver type | Overrides, interface defaults, null receivers, and resolution errors before null checks |
 | Inherited member references | JVM linkage bridges when the symbolic owner is the translated class and it has no matching declaration | Static and virtual methods, instance and static fields, lazy interface initialization, null receivers, and missing or incompatible member errors |
-| Super calls | `invokespecial` to a proven superclass or direct superinterface, executed in a caller-class bridge | Superclass lookup through an intermediate override, explicit interface-default dispatch, null receivers, linkage errors, and caught exception identity |
+| Special calls | `invokespecial` to a proven superclass, direct superinterface, or a non-private method declared by the caller, executed in a caller-class bridge | Superclass lookup through an intermediate override, explicit interface-default dispatch, null receivers, linkage errors, and caught exception identity |
 | Cross-class fields | Static and instance field reads and writes in JVM linkage bridges | Lazy initialization, nestmate access, reference identity, volatile JVM operations, and resolution errors before null checks |
 | Reference returns | Proven object and array return assignments | Receiver and array identity, nulls, covariant arrays, array and call exceptions, and generic bridge dispatch |
 | Casts and type tests | JVM `CHECKCAST` and `INSTANCEOF` bridges | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
@@ -31,7 +31,7 @@ The verified additions are:
 
 Every JNI lookup or potentially throwing operation checks for a pending exception before execution continues. Static JNI entries use the class handle supplied by the JVM for declaring-class lookups. Instance entries resolve the declaring class on first use and keep its local handle for the invocation. Acyclic methods keep reference results for the invocation. In cyclic methods, backward targets reclaim owned JNI handles outside the verifier's reference slots. An object-returning JNI operation in a protected range uses a temporary local frame so a failed call releases its temporary references before handler execution. Outside a protected range, it records the result directly after checking for a pending exception, since a failure exits the invocation and releases its JNI references. Exception routing also reserves capacity for each protected operation that can produce a caught throwable. A JVM bridge applies the original exception table order. Native handler code resumes with the original throwable as its sole stack operand. If the handler immediately pops it or stores it into a local slot the method never loads as a reference, the native code releases the caught JNI handle before entering the handler. For methods that may need more than JNI's guaranteed 16 local slots, it reserves capacity with `EnsureLocalCapacity` and propagates allocation failure. The bound includes the handles that can survive cleanup and the reference producers that can execute before the next cleanup. A differential fixture performs 64 reference loads in one invocation. Primitive array loops remain supported. Category-aware stack duplication covers long and double array and field compound assignments. POP, POP2, and SWAP check operand categories explicitly.
 
-The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, general `ConstantDynamic` bootstraps, and dynamic calls outside the supported bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
+The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, custom `ConstantDynamic` bootstraps, and dynamic calls outside the supported bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
 
 For classes with a proven `Serializable` or `Externalizable` ancestor, native
 conversion follows the unsupported policy when it would change the default
@@ -52,9 +52,9 @@ protected builds and compares their bytes.
 Structured synchronized blocks can use paired JNI monitor operations. The translator
 requires a stable local holding the identical lock, a proven ownership state at
 each control-flow join, and a cleanup handler for throwing operations while the
-lock is held. It supports one explicit monitor at a time within a translated
-method. Tests cover contention, null acquisition, exception propagation,
-reentry when the Java caller already holds the lock, and entry reservation
+lock is held. It supports up to 32 nested monitors when every path releases
+them in reverse order. Tests cover contention, null acquisition, exception
+propagation, nested reentry on the same lock, and entry reservation
 for a synchronized block that loads 17 local references. Native execution may pin
 a virtual thread's carrier while it waits or calls back into Java.
 
@@ -62,8 +62,9 @@ The constructor bridge evaluates the original instructions in order under the
 original caller class. Its arguments are captured JVM locals. A constructor
 region must fit within one straight-line slice, contain at most 128 argument
 instructions, and never consume an unrelated operand below the allocation.
-Nested allocations or conditional constructor argument expressions can still
-require retention of the method in Java.
+Nested allocations must use the same straight-line form and leave a result for
+the surrounding expression. Conditional constructor arguments and expressions
+that cross exception boundaries can still require retention.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
@@ -92,7 +93,9 @@ supported dynamic constant arguments. They keep the original recipe and
 bootstrap instruction in Java, including supported dynamic String recipes.
 The JDK's `primitiveClass` and `enumConstant` dynamic constants use bridges, so
 lazy resolution, enum initialization, and linkage errors still come from the
-JVM. Chains of exact String-to-String `explicitCast` constants that end in a
+JVM. Standard `explicitCast` constants with a direct numeric, string, type,
+or method handle argument also use bridges for primitive and reference results.
+Chains of exact String-to-String `explicitCast` constants that end in a
 literal can use the native decoder on Java 21 or newer class files. Custom
 bootstraps stay in Java under the retain policy.
 

@@ -1,26 +1,28 @@
 package dev.nativeobfuscator.translate;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.BasicValue;
 import org.objectweb.asm.tree.analysis.Frame;
 
 import static org.objectweb.asm.Opcodes.*;
 
-/** Proves one structured explicit monitor at a time, with an immutable lock local while held. */
+/** Proves a stack of structured monitors, each with an immutable lock local while held. */
 final class MonitorPlan {
-    private static final int UNSEEN = -2;
-    private static final int UNLOCKED = -1;
+    private static final int MAX_DEPTH = 32;
 
     private MonitorPlan() {}
 
-    static boolean verify(MethodNode method, Frame<BasicValue>[] frames, ExceptionHandlers handlers)
+    static int verify(MethodNode method, Frame<BasicValue>[] frames, ExceptionHandlers handlers)
             throws MethodCompiler.Unsupported {
         var code = method.instructions.toArray();
         if (Arrays.stream(code).noneMatch(i -> i.getOpcode() == MONITORENTER || i.getOpcode() == MONITOREXIT))
-            return false;
+            return 0;
         var targets = new HashSet<LabelNode>();
         for (var handler : method.tryCatchBlocks) {
             targets.add(handler.start);
@@ -38,36 +40,42 @@ final class MonitorPlan {
                 targets.addAll(lookup.labels);
             }
         }
-        int[] states = new int[code.length];
-        Arrays.fill(states, UNSEEN);
+        var states = new ArrayList<List<Integer>>(Collections.nCopies(code.length, null));
         var pending = new ArrayDeque<Integer>();
-        enqueue(0, UNLOCKED, states, pending);
+        enqueue(0, List.of(), states, pending);
+        int maxDepth = 0;
         while (!pending.isEmpty()) {
             int index = pending.removeFirst();
-            int held = states[index];
+            List<Integer> held = states.get(index);
             var instruction = code[index];
             int op = instruction.getOpcode();
-            int after = held;
-            if (held >= 0 && (frames[index] == null || !frames[index].getLocal(held).isReference()))
-                throw unsupported("lock local is not live while held");
-            if (held >= 0 && (instruction instanceof VarInsnNode var && var.getOpcode() >= ISTORE
-                && var.getOpcode() <= ASTORE && (var.var == held
-                    || (var.getOpcode() == LSTORE || var.getOpcode() == DSTORE) && var.var + 1 == held)
-                || instruction instanceof IincInsnNode increment && increment.var == held))
-                throw unsupported("lock local is overwritten while held");
+            List<Integer> after = held;
+            for (int lock : held) {
+                if (frames[index] == null || !frames[index].getLocal(lock).isReference())
+                    throw unsupported("lock local is not live while held");
+                if (instruction instanceof VarInsnNode var && var.getOpcode() >= ISTORE
+                    && var.getOpcode() <= ASTORE && (var.var == lock
+                        || (var.getOpcode() == LSTORE || var.getOpcode() == DSTORE) && var.var + 1 == lock)
+                    || instruction instanceof IincInsnNode increment && increment.var == lock)
+                    throw unsupported("lock local is overwritten while held");
+            }
             if (op == MONITORENTER) {
                 var previous = previousInstruction(instruction, targets);
-                if (held != UNLOCKED || !(previous instanceof VarInsnNode store) || store.getOpcode() != ASTORE
+                if (!(previous instanceof VarInsnNode store) || store.getOpcode() != ASTORE
                     || previousInstruction(store, targets).getOpcode() != DUP)
-                    throw unsupported("expected a single monitor captured by DUP and ASTORE");
-                after = store.var;
+                    throw unsupported("expected a monitor captured by DUP and ASTORE");
+                if (held.size() == MAX_DEPTH) throw unsupported("monitor nesting exceeds " + MAX_DEPTH);
+                var locks = new ArrayList<>(held);
+                locks.add(store.var);
+                after = List.copyOf(locks);
+                maxDepth = Math.max(maxDepth, after.size());
             } else if (op == MONITOREXIT) {
-                if (!(previousInstruction(instruction, targets) instanceof VarInsnNode load)
-                    || load.getOpcode() != ALOAD || load.var != held)
+                if (held.isEmpty() || !(previousInstruction(instruction, targets) instanceof VarInsnNode load)
+                    || load.getOpcode() != ALOAD || load.var != held.getLast())
                     throw unsupported("monitor exit does not load the held lock local");
-                after = UNLOCKED;
+                after = List.copyOf(held.subList(0, held.size() - 1));
             }
-            if (op >= IRETURN && op <= RETURN && held != UNLOCKED)
+            if (op >= IRETURN && op <= RETURN && !held.isEmpty())
                 throw unsupported("method can return with a monitor held");
             if (canThrow(op)) {
                 boolean catchAll = false;
@@ -78,7 +86,7 @@ final class MonitorPlan {
                         break;
                     }
                 }
-                if (held != UNLOCKED && !catchAll && op != MONITOREXIT)
+                if (!held.isEmpty() && !catchAll && op != MONITOREXIT)
                     throw unsupported("exception can leave the synchronized block without releasing its lock");
             }
             if (instruction instanceof JumpInsnNode jump) {
@@ -96,11 +104,11 @@ final class MonitorPlan {
                 enqueue(index + 1, after, states, pending);
         }
         for (int i = 0; i < code.length; i++) {
-            if (frames[i] != null && states[i] == UNSEEN
+            if (frames[i] != null && states.get(i) == null
                 && (code[i].getOpcode() == MONITORENTER || code[i].getOpcode() == MONITOREXIT))
                 throw unsupported("monitor in an unproven exception path");
         }
-        return true;
+        return maxDepth;
     }
 
     private static AbstractInsnNode previousInstruction(AbstractInsnNode instruction, HashSet<LabelNode> targets)
@@ -126,13 +134,13 @@ final class MonitorPlan {
         };
     }
 
-    private static void enqueue(int index, int state, int[] states, ArrayDeque<Integer> pending)
+    private static void enqueue(int index, List<Integer> state, List<List<Integer>> states, ArrayDeque<Integer> pending)
             throws MethodCompiler.Unsupported {
-        if (index < 0 || index >= states.length) throw unsupported("invalid control-flow edge");
-        if (states[index] == UNSEEN) {
-            states[index] = state;
+        if (index < 0 || index >= states.size()) throw unsupported("invalid control-flow edge");
+        if (states.get(index) == null) {
+            states.set(index, state);
             pending.add(index);
-        } else if (states[index] != state) {
+        } else if (!states.get(index).equals(state)) {
             throw unsupported("control-flow paths disagree on monitor ownership");
         }
     }

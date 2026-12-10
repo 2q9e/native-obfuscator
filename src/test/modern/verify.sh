@@ -68,6 +68,8 @@ dynamic_null = {
     "modern/CondyFixture#calcMissingNull(Z)Ljava/lang/Object;",
 }
 supported_bootstraps = {
+    "modern/CondyFixture#calcCastLong()J",
+    "modern/CondyFixture#calcBadCast()Ljava/lang/Number;",
     "modern/CondyFixture#calcCastString()Ljava/lang/String;",
     "modern/CondyFixture#calcPrimitiveClassI()Ljava/lang/Class;",
     "modern/CondyFixture#calcPrimitiveClassinvalid()Ljava/lang/Class;",

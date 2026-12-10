@@ -91,6 +91,18 @@ public final class GenerateCondy {
         cast.visitInsn(ARETURN);
         finish(cast);
 
+        MethodVisitor castLong = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcCastLong", "()J", null, null);
+        castLong.visitCode();
+        castLong.visitLdcInsn(new ConstantDynamic("widen", "J", castBootstrap, 42));
+        castLong.visitInsn(LRETURN);
+        finish(castLong);
+
+        MethodVisitor badCast = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcBadCast", "()Ljava/lang/Number;", null, null);
+        badCast.visitCode();
+        badCast.visitLdcInsn(new ConstantDynamic("wrongType", "Ljava/lang/Number;", castBootstrap, "text"));
+        badCast.visitInsn(ARETURN);
+        finish(badCast);
+
         var primitiveBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "primitiveClass",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;", false);
         for (String name : new String[]{"I", "invalid"}) {
