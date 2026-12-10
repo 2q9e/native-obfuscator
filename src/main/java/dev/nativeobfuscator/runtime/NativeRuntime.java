@@ -4,12 +4,24 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -97,16 +109,10 @@ public final class NativeRuntime {
                 if (hex.length != 64) throw new IOException("Invalid native library checksum length");
                 expected = decodeSha256(hex);
             }
-            Path directory;
-            if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                directory = Files.createTempDirectory("native-obfuscator-",
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-            } else {
-                directory = Files.createTempDirectory("native-obfuscator-");
-            }
+            String kernelTool = System.getProperty("nativeobfuscator.integrity.tool");
+            Path directory = extractionDirectory();
             directory.toFile().deleteOnExit();
             Path file = directory.resolve(binary);
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try {
                 try (InputStream input = library(libraryPath, targetPath);
                      var output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
@@ -116,15 +122,16 @@ public final class NativeRuntime {
                     for (int read; (read = input.read(buffer)) != -1;) {
                         total += read;
                         if (total > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
-                        digest.update(buffer, 0, read);
                         output.write(buffer, 0, read);
                     }
                 }
-                if (!MessageDigest.isEqual(expected, digest.digest()))
-                    throw new IOException("Native library checksum mismatch");
                 file.toFile().deleteOnExit();
+                if (kernelTool != null) enableKernelIntegrity(kernelTool, file);
+                var posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                if (posix != null) posix.setPermissions(PosixFilePermissions.fromString("r--------"));
+                verifyExtracted(file, expected);
                 System.load(file.toAbsolutePath().toString());
-            } catch (IOException | LinkageError | RuntimeException failure) {
+            } catch (IOException | NoSuchAlgorithmException | LinkageError | RuntimeException failure) {
                 try {
                     Files.deleteIfExists(file);
                     Files.deleteIfExists(directory);
@@ -138,6 +145,67 @@ public final class NativeRuntime {
             error.initCause(failure);
             throw error;
         }
+    }
+
+    private static Path extractionDirectory() throws IOException {
+        Path parent = Path.of(System.getProperty("nativeobfuscator.integrity.directory", System.getProperty("java.io.tmpdir")));
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            return Files.createTempDirectory(parent, "native-obfuscator-",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        }
+        Path directory = Files.createTempDirectory(parent, "native-obfuscator-");
+        try {
+            var acl = Files.getFileAttributeView(directory, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (acl == null) throw new IOException("Cannot restrict native extraction directory access");
+            acl.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(acl.getOwner())
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
+            return directory;
+        } catch (IOException | RuntimeException failure) {
+            try {
+                Files.deleteIfExists(directory);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
+
+    private static void enableKernelIntegrity(String tool, Path file) throws IOException {
+        if (!System.getProperty("os.name").equalsIgnoreCase("Linux") || !Path.of(tool).isAbsolute())
+            throw new IOException("Native kernel integrity requires Linux and an absolute tool path");
+        Process process = new ProcessBuilder(tool, "enable", "--hash-alg=sha256", file.toString())
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            if (!process.waitFor(120, TimeUnit.SECONDS) || process.exitValue() != 0)
+                throw new IOException("Could not enable kernel integrity on the extracted native library");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Native kernel integrity was interrupted", interrupted);
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static void verifyExtracted(Path file, byte[] expected) throws IOException, NoSuchAlgorithmException {
+        var before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!before.isRegularFile() || before.size() > MAX_LIBRARY_BYTES)
+            throw new IOException("Invalid extracted native library");
+        var digest = MessageDigest.getInstance("SHA-256");
+        long size = 0;
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[65536];
+            for (int read; (read = input.read(buffer)) != -1;) {
+                size += read;
+                if (size > before.size()) throw new IOException("Extracted native library changed during verification");
+                digest.update(buffer, 0, read);
+            }
+        }
+        var after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!after.isRegularFile() || size != before.size() || size != after.size()
+                || !before.lastModifiedTime().equals(after.lastModifiedTime()) || !Objects.equals(before.fileKey(), after.fileKey()))
+            throw new IOException("Extracted native library changed during verification");
+        if (!MessageDigest.isEqual(expected, digest.digest())) throw new IOException("Native library checksum mismatch");
     }
 
     private static byte[] decodeSha256(byte[] hex) throws IOException {
