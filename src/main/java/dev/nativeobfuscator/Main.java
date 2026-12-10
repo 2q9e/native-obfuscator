@@ -86,6 +86,7 @@ public final class Main {
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
                 --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
+                --native-vm-ratio PERCENT   Deterministically virtualize this percent of filtered methods (default 100).
                 --native-layout MODE  separate (default) or bundle.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,

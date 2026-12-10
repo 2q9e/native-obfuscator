@@ -1214,7 +1214,8 @@ public final class MethodCompiler {
                 : customIntrinsic(customFunction, firstArgument, parameters, Type.getReturnType(insn.desc));
             String guard = null;
             if (intrinsic == null) {
-                var lowering = PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1));
+                var lowering = PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1),
+                    stack(firstArgument + 2));
                 if (lowering != null) {
                     intrinsic = lowering.code();
                     guard = lowering.guard();

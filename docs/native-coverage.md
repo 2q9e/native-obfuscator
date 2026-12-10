@@ -127,6 +127,9 @@ in `Math`, `StrictMath`, `Integer`, `Long`, `Float`, and `Double`. The compiler
 matches the JVM owner, method and descriptor. Later loop iterations can use
 the native operation after the JVM call site succeeds. Floating-point values
 whose NaN payload behavior depends on the JVM follow the original Java call.
+The integral `Math.clamp` overloads use native comparisons after successful
+linkage. Reversed bounds continue through the Java bridge so the JDK supplies
+the original exception type and message.
 
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM

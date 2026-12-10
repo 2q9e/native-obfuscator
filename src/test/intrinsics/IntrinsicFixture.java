@@ -52,6 +52,7 @@ public final class IntrinsicFixture {
         long hash = 1;
         for (int a : inputs) {
             for (int b : inputs) {
+                int c = ~b;
                 hash = hash * MULTIPLIER + Integer.min(a, b);
                 hash = hash * MULTIPLIER + Integer.max(a, b);
                 hash = hash * MULTIPLIER + Integer.sum(a, b);
@@ -64,6 +65,11 @@ public final class IntrinsicFixture {
                 hash = hash * MULTIPLIER + StrictMath.max(a, b);
                 hash = hash * MULTIPLIER + Math.abs(a);
                 hash = hash * MULTIPLIER + StrictMath.abs(b);
+                try {
+                    hash = hash * MULTIPLIER + Math.clamp((long) a, b, c);
+                } catch (IllegalArgumentException invalidRange) {
+                    hash = hash * MULTIPLIER + 7;
+                }
             }
         }
         return hash;
@@ -73,6 +79,7 @@ public final class IntrinsicFixture {
         long hash = 1;
         for (long a : inputs) {
             for (long b : inputs) {
+                long c = ~b;
                 hash = hash * MULTIPLIER + Long.min(a, b);
                 hash = hash * MULTIPLIER + Long.max(a, b);
                 hash = hash * MULTIPLIER + Long.sum(a, b);
@@ -85,6 +92,11 @@ public final class IntrinsicFixture {
                 hash = hash * MULTIPLIER + Math.max(a, b);
                 hash = hash * MULTIPLIER + Math.abs(a);
                 hash = hash * MULTIPLIER + StrictMath.abs(b);
+                try {
+                    hash = hash * MULTIPLIER + Math.clamp(a, b, c);
+                } catch (IllegalArgumentException invalidRange) {
+                    hash = hash * MULTIPLIER + 11;
+                }
             }
         }
         return hash;

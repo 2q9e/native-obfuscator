@@ -10,9 +10,21 @@ final class PrimitiveIntrinsics {
 
     record Lowering(String code, String guard) {}
 
-    static Lowering lower(MethodInsnNode call, String first, String second) {
+    static Lowering lower(MethodInsnNode call, String first, String second, String third) {
         if (call.getOpcode() != INVOKESTATIC || call.itf) return null;
         boolean math = call.owner.equals("java/lang/Math") || call.owner.equals("java/lang/StrictMath");
+        if (call.owner.equals("java/lang/Math")) {
+            if (call.name.equals("clamp") && call.desc.equals("(JII)I")) {
+                return new Lowering(first + ".i = " + first + ".j < " + second + ".i ? " + second + ".i : "
+                    + first + ".j > " + third + ".i ? " + third + ".i : (jint)" + first + ".j;",
+                    second + ".i <= " + third + ".i");
+            }
+            if (call.name.equals("clamp") && call.desc.equals("(JJJ)J")) {
+                return new Lowering(first + ".j = " + first + ".j < " + second + ".j ? " + second + ".j : "
+                    + first + ".j > " + third + ".j ? " + third + ".j : " + first + ".j;",
+                    second + ".j <= " + third + ".j");
+            }
+        }
         Floating floating = switch (call.owner) {
             case "java/lang/Float" -> Floating.FLOAT;
             case "java/lang/Double" -> Floating.DOUBLE;

@@ -128,9 +128,10 @@ final class ProtectionOptions {
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
+        int vmRatio = vmRatio(options.getOrDefault("--native-vm-ratio", "100"));
         if (vmSeed == null && (options.containsKey("--native-vm-mode") || options.containsKey("--native-vm-fallback")
-                || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
-            throw new IllegalArgumentException("VM mode, fallback and filters require --native-vm-seed");
+                || options.containsKey("--native-vm-ratio") || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
+            throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
         var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
             case "stack" -> IntegerVm.Mode.STACK;
             case "register" -> IntegerVm.Mode.REGISTER;
@@ -144,7 +145,8 @@ final class ProtectionOptions {
         };
         if (vmSeed != null && analysis.enabled())
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance");
-        if (vmSeed != null && vmIncludes.isEmpty() && vmExcludes.isEmpty() && (flowSeed != null || stringSeed != null))
+        if (vmSeed != null && vmRatio == 100 && vmIncludes.isEmpty() && vmExcludes.isEmpty()
+                && (flowSeed != null || stringSeed != null))
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with native flow or native string masking without VM filters");
         boolean requireLlvmChange = options.containsKey("--require-llvm-change");
         if (requireLlvmChange && llvm.plugin == null)
@@ -161,12 +163,24 @@ final class ProtectionOptions {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback,
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio,
             options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
             options.containsKey("--outline-constructors"), intrinsics);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
+
+    private static int vmRatio(String value) {
+        final int ratio;
+        try {
+            ratio = Integer.parseInt(value);
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException("--native-vm-ratio must be an integer from 0 to 100");
+        }
+        if (ratio < 0 || ratio > 100)
+            throw new IllegalArgumentException("--native-vm-ratio must be an integer from 0 to 100");
+        return ratio;
+    }
 
     private static LlvmSettings resolveLlvm(Map<String, String> options, LlvmScope llvmScope, AnalysisConfig analysis,
                                             boolean analyze, boolean emitC) {

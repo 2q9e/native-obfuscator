@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     options = ["--input", original, "--include", "IntrinsicFixture#probe*"]
     run(tool, "protect", *options, "--emit-c", "--output", emitted)
     source = emitted.read_text(encoding="utf-8")
-    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 66
+    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 68
     assert source.count("&& (raw_f_bits(") == 10
     assert source.count("&& (raw_d_bits(") == 10
     assert source.count("&& ((uint32_t)s[") == 2

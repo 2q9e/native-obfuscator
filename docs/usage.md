@@ -225,11 +225,16 @@ that narrow virtualization within the normal method selection. Exclusions
 override VM inclusions. Other selected methods use ordinary JNI. Set
 `--native-vm-fallback native` to try ordinary JNI if a method in the VM scope
 uses an unsupported operation. Its report includes the VM rejection reason.
+`--native-vm-ratio 50` deterministically virtualizes approximately half of the
+methods left in that scope; the rest use ordinary JNI. Selection is stable for
+the same seed and method signature, and staged verification binds the ratio.
+Use an integer from 0 to 100. The default is 100. A ratio below 100 can be
+combined with native flow or string masking for the methods routed to JNI.
 With VM filters, native branch dispatch and string masking can apply to the
 ordinary JNI methods in the same build. Analysis resistance remains a separate
 native mode. Repeat the VM settings for `verify` and `apply`. The grouped
 JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
-`native.vmExclude`.
+`native.vmExclude`, and `native.vmRatio`.
 
 ## Outlining constructor suffixes
 

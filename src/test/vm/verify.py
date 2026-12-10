@@ -77,6 +77,30 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     stage, replica = work / "stage.jar", work / "replica.jar"
     build = run(tool, "harden", *common, "--output", stage)
     assert vm_methods(build) == selected
+    native_opts = ["-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED"]
+    baseline = run(jdk / "java", "-Xverify:all", "-jar", original).stdout
+    ratio_options = [*common, "--native-vm-ratio", "50"]
+    ratio_stage, ratio_replica = work / "ratio-stage.jar", work / "ratio-replica.jar"
+    ratio_build = run(tool, "harden", *ratio_options, "--output", ratio_stage)
+    ratio_selected = vm_methods(ratio_build)
+    assert ratio_selected < selected and ratio_selected, (len(ratio_selected), len(selected))
+    assert any(line.get("result") == "native-vm-skipped" for line in
+               (json.loads(row) for row in ratio_build.stdout.splitlines()))
+    run(tool, "verify", *ratio_options, "--staged", ratio_stage)
+    run(tool, "protect", *ratio_options, "--output", ratio_replica)
+    assert ratio_stage.read_bytes() == ratio_replica.read_bytes(), "VM ratio selection was not reproducible"
+    run(tool, "verify", *common, "--staged", ratio_stage, expected=1)
+    run(tool, "harden", *common, "--native-vm-ratio", "101", "--output", work / "invalid-ratio.jar", expected=2)
+    zero_config = work / "vm-ratio-zero.json"
+    zero_settings = json.loads(config.read_text(encoding="utf-8"))
+    zero_settings["native"]["vmRatio"] = 0
+    zero_config.write_text(json.dumps(zero_settings), encoding="utf-8")
+    zero_options = ["--config", zero_config]
+    zero_stage = work / "ratio-zero.jar"
+    zero_build = run(tool, "harden", *zero_options, "--output", zero_stage)
+    assert not vm_methods(zero_build)
+    run(tool, "verify", *zero_options, "--staged", zero_stage)
+    assert run(jdk / "java", *native_opts, "-jar", zero_stage, "native").stdout == baseline
     if platform.system() == "Linux":
         architecture = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine(), platform.machine())
         target = architecture + "-linux"
@@ -100,8 +124,6 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     run(tool, "verify", *common, "--staged", stage)
     run(tool, "protect", *common, "--output", replica)
     assert stage.read_bytes() == replica.read_bytes()
-    native_opts = ["-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED"]
-    baseline = run(jdk / "java", "-Xverify:all", "-jar", original).stdout
     output = run(jdk / "java", *native_opts, "-jar", stage, "native")
     assert output.stdout == baseline and "WARNING in native method" not in output.stderr
     run(tool, "protect", *common, "--native-vm-seed", "17", "--output", replica)

@@ -49,7 +49,7 @@ final class Protector {
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
-                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, boolean customDynamic, LlvmScope nativeVmScope,
+                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, boolean customDynamic, LlvmScope nativeVmScope,
                   boolean outlineConstructors, CustomIntrinsics intrinsics) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
@@ -65,7 +65,7 @@ final class Protector {
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
-                null, null, null, null, false, IntegerVm.Mode.STACK, false, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
         }
 
         Config withOutput(Path replacement) {
@@ -73,7 +73,7 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, customDynamic, nativeVmScope,
+                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio, customDynamic, nativeVmScope,
                 outlineConstructors, intrinsics);
         }
 
@@ -83,10 +83,12 @@ final class Protector {
         }
 
         byte[] vmPolicy() {
-            if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback && !nativeVmScope.enabled())
+            if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback
+                    && nativeVmRatio == 100 && !nativeVmScope.enabled())
                 return null;
             var digest = Archive.sha256();
-            digest.update(("integer VM options v1\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback)
+            digest.update(("numeric VM options v2\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback
+                + "\n" + nativeVmRatio)
                 .getBytes(StandardCharsets.US_ASCII));
             updatePatterns(digest, nativeVmScope.includes());
             updatePatterns(digest, nativeVmScope.excludes());
@@ -239,7 +241,8 @@ final class Protector {
                         var constructor = constructorPlan(node, method, config.outlineConstructors);
                         MethodNode body = constructor == null ? method : constructor.body();
                         var site = nativePlan != null && !required && constructor == null ? nativePlan.prepare(method, symbol, name) : null;
-                        boolean virtualized = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
+                        boolean vmCandidate = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
+                        boolean virtualized = vmCandidate && selectedByVmRatio(name, config.nativeVmSeed, config.nativeVmRatio);
                         String fallback = null;
                         MethodCompiler.Compilation compiled = null;
                         if (virtualized) {
@@ -294,8 +297,11 @@ final class Protector {
                             report.accept(new Decision(name, "native-vm-fallback", fallback));
                         else if (virtualized)
                             report.accept(new Decision(name, config.analyze ? "native-vm-eligible" : "native-vm-selected",
-                                config.nativeVmMode == IntegerVm.Mode.STACK ? "integer virtual machine"
-                                    : "integer virtual machine (" + config.nativeVmMode.name().toLowerCase(Locale.ROOT) + ")"));
+                                config.nativeVmMode == IntegerVm.Mode.STACK ? "numeric virtual machine"
+                                    : "numeric virtual machine (" + config.nativeVmMode.name().toLowerCase(Locale.ROOT) + ")"));
+                        else if (vmCandidate)
+                            report.accept(new Decision(name, "native-vm-skipped",
+                                "outside the deterministic " + config.nativeVmRatio + "% VM selection"));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",
@@ -579,7 +585,7 @@ final class Protector {
         if (config.nativeStringSeed != null)
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
-            digest.update(("integer VM v1 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
+            digest.update(("numeric VM v2 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
         byte[] vmPolicy = config.vmPolicy();
         if (vmPolicy != null) digest.update(vmPolicy);
         if (config.customDynamic)
@@ -786,6 +792,16 @@ final class Protector {
     private static NativeConstructor.Plan constructorPlan(ClassNode owner, MethodNode method, boolean enabled)
             throws MethodCompiler.Unsupported {
         return enabled && method.name.equals(NativeConstructor.NAME) ? NativeConstructor.plan(owner, method) : null;
+    }
+
+    private static boolean selectedByVmRatio(String signature, long seed, int ratio) {
+        if (ratio >= 100) return true;
+        if (ratio <= 0) return false;
+        var digest = Archive.sha256();
+        digest.update(ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
+        digest.update(signature.getBytes(StandardCharsets.UTF_8));
+        int bucket = Integer.remainderUnsigned(ByteBuffer.wrap(digest.digest()).getInt(), 100);
+        return bucket < ratio;
     }
 
     private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
