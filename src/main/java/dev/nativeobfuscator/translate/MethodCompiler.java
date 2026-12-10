@@ -70,7 +70,11 @@ public final class MethodCompiler {
         }
 
         String slot(int instructionIndex) {
-            return slot(instructionIndex, "jmethodID", "cached_method_");
+            return slot(instructionIndex, "jmethodID", "cached_method_", "NULL");
+        }
+
+        String intrinsicSlot(int instructionIndex) {
+            return slot(instructionIndex, "jboolean", "intrinsic_ready_", "JNI_FALSE");
         }
 
         String stringSlot(int instructionIndex, String text) {
@@ -83,11 +87,11 @@ public final class MethodCompiler {
             return "pinned_strings[" + slot + "]";
         }
 
-        private String slot(int instructionIndex, String type, String prefix) {
+        private String slot(int instructionIndex, String type, String prefix, String initialValue) {
             if (slots >= MAX_SLOTS || !candidates.get(instructionIndex)) return null;
             slots++;
             String name = prefix + instructionIndex;
-            line(declarations, type + " " + name + " = NULL;");
+            line(declarations, type + " " + name + " = " + initialValue + ";");
             return name;
         }
     }
@@ -1150,8 +1154,20 @@ public final class MethodCompiler {
             for (int i = 0; i < parameters.length; i++)
                 parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
+            String intrinsic = integerIntrinsic(insn, firstArgument);
+            String ready = intrinsic == null ? null : lookups.intrinsicSlot(instructionIndex);
+            if (ready != null) {
+                line(code, "if (" + ready + ") {");
+                line(code, "    " + intrinsic);
+                line(code, "} else {");
+            }
+            // The first successful call at each loop site performs JVM linkage and class initialization.
             emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                lookups.slot(instructionIndex));
+                ready == null ? lookups.slot(instructionIndex) : null);
+            if (ready != null) {
+                line(code, "    " + ready + " = JNI_TRUE;");
+                line(code, "}");
+            }
             return;
         }
         boolean statik = insn.getOpcode() == INVOKESTATIC;
@@ -1165,6 +1181,40 @@ public final class MethodCompiler {
         emitCall(code, owner, method, insn.name, insn.desc, frame, failure, references, statik,
             !statik && (declaration.access & ACC_PRIVATE) != 0,
             lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
+    }
+
+    private static String integerIntrinsic(MethodInsnNode call, int firstArgument) {
+        if (call.getOpcode() != INVOKESTATIC || call.itf) return null;
+        boolean wide = call.owner.equals("java/lang/Long");
+        if (!wide && !call.owner.equals("java/lang/Integer")) return null;
+        String type = wide ? "J" : "I";
+        String slot = stack(firstArgument);
+        String value = wide ? "(uint64_t)" + slot + ".j" : "(uint32_t)" + slot + ".i";
+        if (call.desc.equals("(" + type + ")I")) {
+            String suffix = wide ? "ll" : "";
+            int bits = wide ? 64 : 32;
+            String count = switch (call.name) {
+                case "bitCount" -> "__builtin_popcount" + suffix + "(" + value + ")";
+                // The C builtins require nonzero input. Java defines the zero case as the bit width.
+                case "numberOfLeadingZeros" -> value + " == 0 ? " + bits + " : __builtin_clz" + suffix + "(" + value + ")";
+                case "numberOfTrailingZeros" -> value + " == 0 ? " + bits + " : __builtin_ctz" + suffix + "(" + value + ")";
+                default -> null;
+            };
+            if (count != null) return slot + ".i = " + count + ";";
+        }
+        if (!wide && call.name.equals("toUnsignedLong") && call.desc.equals("(I)J"))
+            return slot + ".j = (jlong)" + value + ";";
+
+        String destination = wide ? slot + ".j = bits_j(" : slot + ".i = bits_i(";
+        if (call.name.equals("reverseBytes") && call.desc.equals("(" + type + ")" + type))
+            return destination + "__builtin_bswap" + (wide ? "64" : "32") + "(" + value + "));";
+        if (call.desc.equals("(" + type + "I)" + type)
+            && (call.name.equals("rotateLeft") || call.name.equals("rotateRight"))) {
+            String distance = "(uint32_t)" + stack(firstArgument + 1) + ".i";
+            if (call.name.equals("rotateRight")) distance = "0U - " + distance;
+            return destination + (wide ? "rotl_j(" : "rotl_i(") + value + ", " + distance + "));";
+        }
+        return null;
     }
 
     private static void emitCall(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
@@ -1389,6 +1439,12 @@ public final class MethodCompiler {
             static inline jfloat bits_f(uint32_t bits) { jfloat value; memcpy(&value, &bits, sizeof value); return value; }
             static inline jdouble bits_d(uint64_t bits) { jdouble value; memcpy(&value, &bits, sizeof value); return value; }
 
+            static inline uint32_t rotl_i(uint32_t x, uint32_t n) {
+                return (x << (n & 31U)) | (x >> ((0U - n) & 31U));
+            }
+            static inline uint64_t rotl_j(uint64_t x, uint32_t n) {
+                return (x << (n & 63U)) | (x >> ((0U - n) & 63U));
+            }
             static inline uint32_t sar_i(uint32_t x, unsigned n) {
                 return (x >> n) | ((UINT32_C(0) - (x >> 31)) ^ ((UINT32_C(0) - (x >> 31)) >> n));
             }

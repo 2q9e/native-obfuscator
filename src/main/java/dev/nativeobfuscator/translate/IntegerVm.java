@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.SplittableRandom;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.IincInsnNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LabelNode;
@@ -28,7 +29,10 @@ public final class IntegerVm {
     private enum Op {
         LOAD(0, 1), STORE(1, 0), CONSTANT(0, 1),
         ADD(2, 1), SUBTRACT(2, 1), MULTIPLY(2, 1), AND(2, 1), OR(2, 1), XOR(2, 1),
-        SHIFT_LEFT(2, 1), SHIFT_RIGHT(2, 1), SHIFT_UNSIGNED(2, 1), NEGATE(1, 1), RETURN(1, 0);
+        SHIFT_LEFT(2, 1), SHIFT_RIGHT(2, 1), SHIFT_UNSIGNED(2, 1), NEGATE(1, 1), RETURN(1, 0),
+        DIVIDE(2, 1), REMAINDER(2, 1), INCREMENT(0, 0), TO_BYTE(1, 1), TO_CHAR(1, 1), TO_SHORT(1, 1),
+        NOP(0, 0), POP(1, 0), POP2(2, 0), SWAP(2, 2),
+        DUP(1, 2), DUP_X1(2, 3), DUP_X2(3, 4), DUP2(2, 4), DUP2_X1(3, 5), DUP2_X2(4, 6);
 
         final int pops;
         final int pushes;
@@ -72,7 +76,7 @@ public final class IntegerVm {
 
             Instruction instruction = decode(insn, initialized.length);
             Op op = instruction.op();
-            // Every supported producer yields one category-1 int. There are no control-flow joins.
+            // All stack values are category-1 ints, and there are no control-flow joins.
             if (depth < op.pops || (op == Op.RETURN && depth != 1))
                 throw new Unsupported("invalid integer VM stack depth at JVM opcode " + insn.getOpcode());
             depth = depth - op.pops + op.pushes;
@@ -81,6 +85,8 @@ public final class IntegerVm {
 
             if (op == Op.LOAD && !initialized[instruction.operand()])
                 throw new Unsupported("integer VM ILOAD reads an uninitialized local");
+            if (op == Op.INCREMENT && !initialized[instruction.operand() & 0xffff])
+                throw new Unsupported("integer VM IINC reads an uninitialized local");
             if (op == Op.STORE) initialized[instruction.operand()] = true;
             returned = op == Op.RETURN;
             instructions.add(instruction);
@@ -108,6 +114,14 @@ public final class IntegerVm {
                     throw new Unsupported("invalid integer VM local index");
                 yield new Instruction(opcode == ILOAD ? Op.LOAD : Op.STORE, local.var);
             }
+            case IINC -> {
+                if (!(insn instanceof IincInsnNode increment) || increment.var < 0 || increment.var >= locals)
+                    throw new Unsupported("invalid integer VM local index");
+                if (increment.incr < Short.MIN_VALUE || increment.incr > Short.MAX_VALUE)
+                    throw new Unsupported("invalid integer VM increment operand");
+                // Pack the signed wide increment and the local index into one VM operand.
+                yield new Instruction(Op.INCREMENT, (increment.incr << 16) | increment.var);
+            }
             case BIPUSH, SIPUSH -> {
                 int minimum = opcode == BIPUSH ? Byte.MIN_VALUE : Short.MIN_VALUE;
                 int maximum = opcode == BIPUSH ? Byte.MAX_VALUE : Short.MAX_VALUE;
@@ -125,6 +139,8 @@ public final class IntegerVm {
             case IADD -> simple(insn, Op.ADD, 0);
             case ISUB -> simple(insn, Op.SUBTRACT, 0);
             case IMUL -> simple(insn, Op.MULTIPLY, 0);
+            case IDIV -> simple(insn, Op.DIVIDE, 0);
+            case IREM -> simple(insn, Op.REMAINDER, 0);
             case IAND -> simple(insn, Op.AND, 0);
             case IOR -> simple(insn, Op.OR, 0);
             case IXOR -> simple(insn, Op.XOR, 0);
@@ -132,6 +148,19 @@ public final class IntegerVm {
             case ISHR -> simple(insn, Op.SHIFT_RIGHT, 0);
             case IUSHR -> simple(insn, Op.SHIFT_UNSIGNED, 0);
             case INEG -> simple(insn, Op.NEGATE, 0);
+            case I2B -> simple(insn, Op.TO_BYTE, 0);
+            case I2C -> simple(insn, Op.TO_CHAR, 0);
+            case I2S -> simple(insn, Op.TO_SHORT, 0);
+            case NOP -> simple(insn, Op.NOP, 0);
+            case POP -> simple(insn, Op.POP, 0);
+            case POP2 -> simple(insn, Op.POP2, 0);
+            case SWAP -> simple(insn, Op.SWAP, 0);
+            case DUP -> simple(insn, Op.DUP, 0);
+            case DUP_X1 -> simple(insn, Op.DUP_X1, 0);
+            case DUP_X2 -> simple(insn, Op.DUP_X2, 0);
+            case DUP2 -> simple(insn, Op.DUP2, 0);
+            case DUP2_X1 -> simple(insn, Op.DUP2_X1, 0);
+            case DUP2_X2 -> simple(insn, Op.DUP2_X2, 0);
             case IRETURN -> simple(insn, Op.RETURN, 0);
             case -1 -> throw new Unsupported("integer VM does not support stack-map frames or unrecognized metadata");
             default -> throw new Unsupported("integer VM does not support JVM opcode " + opcode);
@@ -199,9 +228,12 @@ public final class IntegerVm {
             case LOAD -> "stack[sp++] = locals[operand]; break;";
             case STORE -> "locals[operand] = stack[--sp]; break;";
             case CONSTANT -> "stack[sp++] = operand; break;";
+            case INCREMENT -> "locals[operand & 65535U] += sar_i(operand, 16U); break;";
             case ADD -> binary("left + right");
             case SUBTRACT -> binary("left - right");
             case MULTIPLY -> binary("left * right");
+            case DIVIDE -> division("/");
+            case REMAINDER -> division("%");
             case AND -> binary("left & right");
             case OR -> binary("left | right");
             case XOR -> binary("left ^ right");
@@ -209,6 +241,15 @@ public final class IntegerVm {
             case SHIFT_RIGHT -> binary("sar_i(left, right & 31U)");
             case SHIFT_UNSIGNED -> binary("left >> (right & 31U)");
             case NEGATE -> "stack[sp - 1] = UINT32_C(0) - stack[sp - 1]; break;";
+            case TO_BYTE -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 255U, 128U); break;";
+            case TO_CHAR -> "stack[sp - 1] &= 65535U; break;";
+            case TO_SHORT -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 65535U, 32768U); break;";
+            case NOP -> "break;";
+            case POP -> "sp--; break;";
+            case POP2 -> "sp -= 2; break;";
+            case SWAP -> "{ uint32_t top = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = top; break; }";
+            case DUP, DUP_X1, DUP_X2 -> duplicate(1, op.pops);
+            case DUP2, DUP2_X1, DUP2_X2 -> duplicate(2, op.pops);
             case RETURN -> "return bits_i(stack[sp - 1]);";
         };
     }
@@ -216,5 +257,19 @@ public final class IntegerVm {
     private static String binary(String expression) {
         return "{ uint32_t right = stack[--sp]; uint32_t left = stack[sp - 1]; stack[sp - 1] = "
             + expression + "; break; }";
+    }
+
+    private static String division(String operator) {
+        // Widen signed operands before division so Integer.MIN_VALUE / -1 can wrap in uint32_t.
+        return "{ int64_t right = bits_i(stack[--sp]); int64_t left = bits_i(stack[sp - 1]); "
+            + "if (right == 0) { arithmetic_error(env); return 0; } "
+            + "stack[sp - 1] = (uint32_t)(left " + operator + " right); break; }";
+    }
+
+    private static String duplicate(int count, int affected) {
+        // Shift the affected suffix up to make a gap, then copy the relocated top words into it.
+        return "{ uint32_t *start = stack + sp - " + affected + "; "
+            + "memmove(start + " + count + ", start, " + affected + " * sizeof *start); "
+            + "memcpy(start, stack + sp, " + count + " * sizeof *start); sp += " + count + "; break; }";
     }
 }

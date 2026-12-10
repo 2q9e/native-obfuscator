@@ -19,6 +19,16 @@ data class KotlinFixture(val count: Int) {
     }
 }
 
+interface KotlinTextFixture {
+    fun defaultText(): String = "kotlin-interface-default-body"
+
+    fun delegatedText(): String = privateText()
+
+    private fun privateText(): String = "kotlin-interface-private-body"
+
+    fun defaultArgument(value: String? = "kotlin-interface-synthetic-default"): String? = value
+}
+
 fun calcStatic(left: Long, right: Long, shift: Int): Long = (left xor right) shl shift
 
 fun main(args: Array<String>) {
@@ -45,4 +55,13 @@ fun main(args: Array<String>) {
     check(calcStatic(12L, 5L, 3) == 72L)
     check(calcStatic(12L, 5L, 65) == 18L)
     println("primitive=91, lambda=91, reference=19, static=72/18, metadata=count")
+
+    val text = object : KotlinTextFixture {}
+    val defaultText = text.defaultText()
+    val delegatedText = text.delegatedText()
+    val defaultArgument = text.defaultArgument()
+    check(defaultText == "kotlin-interface-default-body")
+    check(delegatedText == "kotlin-interface-private-body")
+    check(defaultArgument == "kotlin-interface-synthetic-default")
+    println("interface=$defaultText/$delegatedText/$defaultArgument")
 }

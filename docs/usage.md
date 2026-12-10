@@ -164,14 +164,14 @@ dependencies compatible with the JVM that runs your protected artifact.
 ## Select a static initializer
 
 Use an exact signature such as `--include 'app/Numbers#<clinit>()V'` with
-`analyze` first. The supported subset is straight-line integer and long
-primitive computation that reads or writes the class's own private mutable
+`analyze` first. The supported subset is primitive computation with straight-line code or
+bounded forward branches that reads or writes the class's own private mutable
 nonvolatile primitive fields. The JVM still initializes the class, registers the native
 methods, and invokes a private native helper from the initializer. It also
 owns initialization locking and error propagation.
 
 Initializers with final field writes, field access across classes, calls,
-object allocation, branches, or exception handlers remain in Java with
+object allocation, loops, or exception handlers remain in Java with
 `--unsupported retain`.
 Class annotation selection still leaves initializers out.
 
@@ -181,6 +181,9 @@ Use the experimental `--native-vm-seed 42` to virtualize explicitly selected sta
 kernels. The seed controls the instruction encoding. The generated native
 function executes a custom instruction stream. This mode supports bounded
 straight-line methods with only `int` parameters and an `int` result.
+It handles integer arithmetic, shifts, bitwise operations, local increments,
+integer narrowing, and category-1 stack operations. Division and remainder
+preserve Java's overflow and divide-by-zero behavior.
 Select the same methods and seed in `harden`, `verify`, and `apply`
 (grouped JSON key `native.vmSeed`). Standard staged verification checks
 the selected declarations, archive structure, and native registrations.
@@ -298,7 +301,10 @@ Set `--jvm-string-seed 42` (JSON `jvmStringSeed`) to mask eligible JVM string lo
 The generated decoder has a seeded name and restores an interned string when the instruction
 runs. A key per literal site and a changing mask per UTF-16 code unit avoid repeating one XOR
 key across an entire literal. Field constants, annotation values, bootstrap arguments,
-constructors and class initializers stay outside the pass. The JAR contains everything needed
+constructors and class initializers stay outside the pass. Eligible Kotlin
+interface bodies can use their own private decoder on Java 9 or newer
+classfiles. Synthetic and bridge methods on those interfaces stay outside
+the pass. The JAR contains everything needed
 to reverse the mask. It adds allocation and decoding work on each use. Keep secrets out of the
 release and use the same tool version and seed for staged verification.
 

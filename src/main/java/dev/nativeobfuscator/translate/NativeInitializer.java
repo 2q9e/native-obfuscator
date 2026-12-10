@@ -1,8 +1,10 @@
 package dev.nativeobfuscator.translate;
 
+import java.util.BitSet;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
@@ -22,12 +24,25 @@ public final class NativeInitializer {
             throw unsupported("requires a small static initializer without exception handlers");
         if (owner.methods.stream().anyMatch(m -> m.name.equals(HELPER) && m.desc.equals(DESCRIPTOR)))
             throw unsupported("reserved initializer helper already exists");
-        boolean returned = false;
+
+        var instructions = method.instructions;
+        var terminal = instructions.getLast();
+        while (terminal != null && terminal.getOpcode() < 0) terminal = terminal.getPrevious();
+        if (terminal == null || terminal.getOpcode() != RETURN)
+            throw unsupported("requires a field store followed by return");
+        int returnIndex = instructions.indexOf(terminal);
+
+        // Forward edges let us check reachability in instruction order. MethodCompiler verifies the
+        // types of stack operands and locals on both sides of a merge before lowering them.
+        var targets = new BitSet();
+        boolean reachable = true;
         boolean stored = false;
-        for (var instruction : method.instructions) {
+        for (var instruction : instructions) {
+            int index = instructions.indexOf(instruction);
+            reachable |= targets.get(index);
             int opcode = instruction.getOpcode();
             if (opcode < 0) continue;
-            if (returned) throw unsupported("contains instructions after return");
+            if (!reachable) throw unsupported("contains unreachable instructions");
             if ((opcode == GETSTATIC || opcode == PUTSTATIC) && instruction instanceof FieldInsnNode access) {
                 var field = JvmBridges.declaredField(owner, access);
                 int sort = Type.getType(access.desc).getSort();
@@ -35,16 +50,30 @@ public final class NativeInitializer {
                         != (ACC_PRIVATE | ACC_STATIC) || sort < Type.BOOLEAN || sort > Type.DOUBLE)
                     throw unsupported("only own private mutable nonvolatile primitive fields are supported");
                 stored |= opcode == PUTSTATIC;
+            } else if (instruction instanceof JumpInsnNode jump && primitiveBranch(opcode)) {
+                int target = instructions.indexOf(jump.label);
+                if (target <= index || target >= returnIndex)
+                    throw unsupported("branches must target a later instruction through the final return");
+                targets.set(target);
+                reachable = opcode != GOTO;
             } else if (opcode == RETURN) {
-                returned = true;
+                if (index != returnIndex) throw unsupported("requires a single final return");
             } else if (!(opcode == LDC && instruction instanceof LdcInsnNode literal
                     && (literal.cst instanceof Integer || literal.cst instanceof Long
                         || literal.cst instanceof Float || literal.cst instanceof Double))
                 && !primitiveInstruction(opcode)) {
-                throw unsupported("opcode " + opcode + " can leave the supported straight-line primitive subset");
+                throw unsupported("opcode " + opcode + " can leave the supported primitive subset");
             }
         }
-        if (!stored || !returned) throw unsupported("requires a field store followed by return");
+        if (!stored) throw unsupported("requires a field store followed by return");
+    }
+
+    private static boolean primitiveBranch(int opcode) {
+        return switch (opcode) {
+            case IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE, IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT,
+                IF_ICMPLE, GOTO -> true;
+            default -> false;
+        };
     }
 
     private static boolean primitiveInstruction(int opcode) {

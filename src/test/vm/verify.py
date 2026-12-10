@@ -14,6 +14,9 @@ from zipfile import ZipFile
 
 tool = Path(sys.argv[1]).resolve()
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
+fixtures = Path(__file__).resolve().parent
+classpath = tool.parent.parent / "lib" / "*"
+seed = "18446744073709551615"
 
 
 def run(*args, expected=0):
@@ -22,63 +25,63 @@ def run(*args, expected=0):
     return result
 
 
+def vm_methods(result):
+    decisions = (json.loads(line) for line in result.stdout.splitlines())
+    return {decision["method"] for decision in decisions if decision.get("result") == "native-vm-selected"}
+
+
+def instruction_tables(path):
+    source = path.read_text(encoding="utf-8")
+    programs = re.findall(r"static const volatile uint32_t program\[\]\[2\] = \{(.*?)\};", source, re.S)
+    tables = []
+    for program in programs:
+        words = [int(word) for pair in re.findall(r"\{(\d+)U, UINT32_C\((\d+)\)\}", program) for word in pair]
+        assert len(words) >= 4, "VM instruction table is missing its instructions"
+        tables.append(struct.pack(f"<{len(words)}I", *words))
+    return tables
+
+
 with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as directory:
     work = Path(directory)
-    source = work / "VirtualFixture.java"
-    source.write_text("""\
-public final class VirtualFixture {
-    static int kernel(int a, int b, int shift) {
-        return -((a + b) * 0x76543210 ^ (a >> shift)) + (b >>> shift) - (a << shift)
-            + (a & b) - (a | b);
-    }
-
-    static int branch(int x) { return x < 0 ? 1 : -2; }
-
-    public static void main(String[] args) throws Exception {
-        boolean expectedNative = args.length == 1;
-        var method = VirtualFixture.class.getDeclaredMethod("kernel", int.class, int.class, int.class);
-        if (java.lang.reflect.Modifier.isNative(method.getModifiers()) != expectedNative)
-            throw new AssertionError("unexpected JNI declaration");
-        long checksum = 0;
-        for (int value : new int[]{0, -1, Integer.MIN_VALUE, Integer.MAX_VALUE})
-            for (int shift = -33; shift <= 33; shift++)
-                checksum = checksum * 31 + kernel(value, ~value, shift);
-        var random = new java.util.Random(42);
-        for (int i = 0; i < 40000; i++)
-            checksum = checksum * 31 + kernel(random.nextInt(), random.nextInt(), random.nextInt());
-        System.out.println(checksum);
-    }
-}
-""", encoding="utf-8")
-    run(jdk / "javac", "--release", "21", "-d", work, source)
+    run(jdk / "javac", "--release", "21", "-cp", classpath, "-d", work, fixtures / "GenerateVmChecks.java")
+    run(jdk / "java", "-cp", f"{work}{os.pathsep}{classpath}", "GenerateVmChecks", work)
+    run(jdk / "javac", "--release", "21", "-cp", work, "-d", work, fixtures / "VirtualFixture.java")
     original = work / "original.jar"
     run(jdk / "jar", "--create", "--file", original, "--main-class", "VirtualFixture",
-        "-C", work, "VirtualFixture.class")
+        "-C", work, "VirtualFixture.class", "-C", work, "StackFixture.class")
+    selected = {
+        "VirtualFixture#kernel(III)I", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
+        *(f"VirtualFixture#vm{name}(I)I" for name in ("Byte", "Char", "Short", "Increment")),
+        *(f"StackFixture#vm{name}(IIII)I" for name in
+          ("Nop", "Pop", "Pop2", "Swap", "Dup", "DupX1", "DupX2", "Dup2", "Dup2X1", "Dup2X2")),
+    }
     config = work / "vm.json"
     config.write_text(json.dumps({
         "files": {"input": str(original)},
-        "selection": {"include": ["VirtualFixture#kernel(III)I"], "maxJvmBridgeInstructions": 0},
-        "native": {"vmSeed": "18446744073709551615"},
+        "selection": {"include": sorted(selected), "maxJvmBridgeInstructions": 0},
+        "native": {"vmSeed": seed},
         "padding": {"count": 0},
     }), encoding="utf-8")
     common = ["--config", config]
     stage, replica = work / "stage.jar", work / "replica.jar"
     build = run(tool, "harden", *common, "--output", stage)
-    assert any(json.loads(line).get("result") == "native-vm-selected" for line in build.stdout.splitlines())
+    assert vm_methods(build) == selected
     if platform.system() == "Linux":
         architecture = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine(), platform.machine())
         target = architecture + "-linux"
         emitted = work / "vm.c"
-        run(tool, "protect", "--input", original, "--include", "VirtualFixture#kernel(III)I",
-            "--native-vm-seed", "18446744073709551615", "--target", target, "--emit-c", "--output", emitted)
-        program = re.search(r"static const volatile uint32_t program\[\]\[2\] = \{(.*?)\};",
-                            emitted.read_text(encoding="utf-8"), re.S)
-        assert program, "generated C is missing the VM instruction table"
-        words = [int(word) for pair in re.findall(r"\{(\d+)U, UINT32_C\((\d+)\)\}", program[1]) for word in pair]
-        assert len(words) >= 4
+        includes = [part for method in sorted(selected) for part in ("--include", method)]
+        emit = [tool, "protect", "--input", original, *includes, "--max-jvm-bridge-instructions", "0",
+                "--target", target, "--emit-c", "--output", emitted]
+        run(*emit, "--native-vm-seed", seed)
+        tables = instruction_tables(emitted)
+        assert len(tables) == len(selected), "generated C is missing a VM instruction table"
         with ZipFile(stage) as jar:
             library, = (name for name in jar.namelist() if name.endswith(".so"))
-            assert struct.pack(f"<{len(words)}I", *words) in jar.read(library), "linked library lost its VM instruction table"
+            native_image = jar.read(library)
+            assert all(table in native_image for table in tables), "linked library lost a VM instruction table"
+        run(*emit, "--native-vm-seed", "17")
+        assert instruction_tables(emitted) != tables, "VM instruction tables did not change with the seed"
     run(tool, "verify", *common, "--staged", stage)
     run(tool, "protect", *common, "--output", replica)
     assert stage.read_bytes() == replica.read_bytes()
@@ -88,12 +91,13 @@ public final class VirtualFixture {
     assert output.stdout == baseline and "WARNING in native method" not in output.stderr
     run(tool, "protect", *common, "--native-vm-seed", "17", "--output", replica)
     assert stage.read_bytes() != replica.read_bytes()
-    assert run(jdk / "java", *native_opts, "-jar", replica, "native").stdout == baseline
+    reseeded = run(jdk / "java", *native_opts, "-jar", replica, "native")
+    assert reseeded.stdout == baseline and "WARNING in native method" not in reseeded.stderr
     rejected = work / "rejected.jar"
     failed = run(tool, "harden", *common, "--include", "VirtualFixture#branch(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout
-    assert not any(json.loads(line).get("result") == "native-vm-selected" for line in failed.stdout.splitlines())
+    assert not vm_methods(failed)
     run(tool, "protect", *common, "--native-flow-seed", "1", "--output", rejected, expected=2)
     assert not rejected.exists()
 
-print("Integer VM matched JVM behavior on 40,268 inputs and reproduced its staged JAR.")
+print("Integer VM matched JVM behavior for 17 kernels across two seeds and reproduced its staged JAR.")

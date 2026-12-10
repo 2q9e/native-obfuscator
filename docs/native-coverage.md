@@ -112,6 +112,14 @@ UTF-16 regions without acquiring a whole-string buffer. `String.charAt(int)`
 and `String.hashCode()` use JVM bridges to preserve the JDK's bounds messages
 and cached hash behavior.
 
+For exact `Integer` and `Long` bit operations at eligible loop sites, the
+first successful call in each native invocation still runs through Java,
+which performs linkage and class initialization. Later iterations at that
+site use native rotations, byte reversal, bit counts, zero counts, or
+`Integer.toUnsignedLong`. The readiness marker is local to the invocation
+and uses the existing bounded lookup budget. These methods still report a
+bridge because the first call needs it.
+
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM
 retains ownership of bootstrap lookup, result caching, and linkage errors.
@@ -126,11 +134,12 @@ Chains of exact String-to-String `explicitCast` constants that end in a
 literal can use the native decoder on Java 21 or newer class files. Custom
 bootstraps stay in Java under the retain policy.
 
-Selected static initializers can use a private native helper for straight-line
-primitive computation and reads or writes of their own private mutable
-nonvolatile primitive fields. Registration runs first inside the JVM initializer.
-Final fields, reads across classes, and calls remain in Java under the retain
-policy.
+Selected static initializers can use a private native helper for primitive
+computation with straight-line code or forward branches. They can read and
+write their own private mutable nonvolatile primitive fields. Registration
+runs first inside the JVM initializer. Initializers that write final fields,
+access fields across classes, call methods, loop, or use exception handlers
+remain in Java under the retain policy.
 
 A wrapper `valueOf` followed immediately by an erased instance call, a return cast, and an unbox can share one bridge. The JVM executes the four instructions in their original order. Labelled instruction boundaries keep the calls in separate bridges. Use the same compiler version for staging and verification because the verifier reconstructs the exact bridge bytecode.
 

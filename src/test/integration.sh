@@ -311,6 +311,20 @@ cmp "$work/flow.expected" "$work/flow.actual"
 "$tool" protect --input "$work/flow.jar" --output "$work/flow.c" --include 'FlowFixture#run*' \
     --native-flow-seed 3 --emit-c "$@" > /dev/null
 grep -q 'dispatch_jump' "$work/flow.c"
+
+mkdir "$work/integer-intrinsics"
+"$java_home/bin/javac" --release "$release" -Xlint:all -Werror -d "$work/integer-intrinsics" \
+    "$root/src/test/fixtures/IntegerIntrinsics.java"
+"$java_home/bin/jar" --create --file "$work/integer-intrinsics.jar" --main-class IntegerIntrinsics \
+    -C "$work/integer-intrinsics" .
+integer_intrinsics=(--input "$work/integer-intrinsics.jar"
+    --include 'IntegerIntrinsics#probeInt([I[I[J)V' --include 'IntegerIntrinsics#probeLong([J[I[J)V')
+"$tool" protect "${integer_intrinsics[@]}" --padding off --output "$work/integer-intrinsics-protected.jar" "$@" > /dev/null
+"$tool" protect "${integer_intrinsics[@]}" --output "$work/integer-intrinsics.c" --emit-c "$@" > /dev/null
+test "$(grep -c 'jboolean intrinsic_ready_' "$work/integer-intrinsics.c")" -eq 13
+"$java_home/bin/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
+    -jar "$work/integer-intrinsics-protected.jar"
+
 # The focused regression scripts run here so the workflow matrix covers them
 # without a separate workflow edit.
 bash "$root/src/test/native-strings/verify.sh" "$tool"

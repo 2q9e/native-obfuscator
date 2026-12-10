@@ -43,10 +43,12 @@ final class JvmStringMask implements Opcodes {
 
             var random = new SplittableRandom(seedForEntry(entry, seed));
             String decoder = availableName(node, random);
+            boolean interfaceOwner = (node.access & ACC_INTERFACE) != 0;
             boolean changed = false;
             for (var method : node.methods) {
                 if (method.name.startsWith("<") || method.maxStack == U2_MAX
-                    || (method.access & (ACC_NATIVE | ACC_ABSTRACT)) != 0) continue;
+                    || (method.access & (ACC_NATIVE | ACC_ABSTRACT)) != 0
+                    || (interfaceOwner && (method.access & (ACC_SYNTHETIC | ACC_BRIDGE)) != 0)) continue;
                 boolean methodChanged = false;
                 for (var instruction : method.instructions.toArray()) {
                     if (!(instruction instanceof LdcInsnNode literal) || !(literal.cst instanceof String text)
@@ -58,7 +60,7 @@ final class JvmStringMask implements Opcodes {
                     var push = new LdcInsnNode(key);
                     method.instructions.insert(literal, push);
                     method.instructions.insert(push,
-                        new MethodInsnNode(INVOKESTATIC, node.name, decoder, DECODER_DESCRIPTOR, false));
+                        new MethodInsnNode(INVOKESTATIC, node.name, decoder, DECODER_DESCRIPTOR, interfaceOwner));
                     methodChanged = true;
                 }
                 if (methodChanged) {
@@ -82,8 +84,12 @@ final class JvmStringMask implements Opcodes {
     }
 
     private static boolean eligible(ClassNode node) {
-        int specialTypes = ACC_INTERFACE | ACC_ENUM | ACC_RECORD | ACC_MODULE;
-        return (node.version & U2_MAX) >= V1_8 && (node.access & specialTypes) == 0
+        int version = node.version & U2_MAX;
+        int specialTypes = ACC_ANNOTATION | ACC_ENUM | ACC_RECORD | ACC_MODULE;
+        // Private interface methods require Java 9. Limit the new coverage to Kotlin interfaces.
+        return version >= V1_8 && (node.access & specialTypes) == 0
+            && ((node.access & ACC_INTERFACE) == 0
+                || (version >= V9 && (kotlinMetadata(node.visibleAnnotations) || kotlinMetadata(node.invisibleAnnotations))))
             && node.methods.size() < U2_MAX && node.attrs == null
             && !loaderAnnotation(node.visibleAnnotations) && !loaderAnnotation(node.invisibleAnnotations)
             && node.fields.stream().noneMatch(field -> field.attrs != null)
@@ -91,6 +97,10 @@ final class JvmStringMask implements Opcodes {
                 || method.desc.equals(DECODER_DESCRIPTOR) && (method.access & (ACC_STATIC | ACC_SYNTHETIC)) ==
                     (ACC_STATIC | ACC_SYNTHETIC) && (method.name.startsWith(LEGACY_DECODER_NAME)
                         || DECODER_NAME.matcher(method.name).matches()));
+    }
+
+    private static boolean kotlinMetadata(List<AnnotationNode> annotations) {
+        return annotations != null && annotations.stream().anyMatch(annotation -> "Lkotlin/Metadata;".equals(annotation.desc));
     }
 
     private static boolean loaderAnnotation(List<AnnotationNode> annotations) {
