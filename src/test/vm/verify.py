@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     run(jdk / "jar", "--create", "--file", original, "--main-class", "VirtualFixture",
         "-C", work, "VirtualFixture.class", "-C", work, "StackFixture.class")
     selected = {
-        "VirtualFixture#kernel(III)I", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
+        "VirtualFixture#kernel(III)I", "VirtualFixture#vmBranch(II)I", "VirtualFixture#vmLoop(II)I", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
         *(f"VirtualFixture#vm{name}(I)I" for name in ("Byte", "Char", "Short", "Increment")),
         *(f"StackFixture#vm{name}(IIII)I" for name in
           ("Nop", "Pop", "Pop2", "Swap", "Dup", "DupX1", "DupX2", "Dup2", "Dup2X1", "Dup2X2")),
@@ -94,10 +94,10 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     reseeded = run(jdk / "java", *native_opts, "-jar", replica, "native")
     assert reseeded.stdout == baseline and "WARNING in native method" not in reseeded.stderr
     rejected = work / "rejected.jar"
-    failed = run(tool, "harden", *common, "--include", "VirtualFixture#branch(I)I", "--output", rejected, expected=1)
+    failed = run(tool, "harden", *common, "--include", "VirtualFixture#unsupportedSwitch(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout
     assert not vm_methods(failed)
     run(tool, "protect", *common, "--native-flow-seed", "1", "--output", rejected, expected=2)
     assert not rejected.exists()
 
-print("Integer VM matched JVM behavior for 17 kernels across two seeds and reproduced its staged JAR.")
+print("Integer VM matched JVM behavior for 19 kernels across two seeds and reproduced its staged JAR.")

@@ -23,7 +23,26 @@ public final class VirtualFixture {
         return (before * 31 + above) * 31 + --local;
     }
 
-    static int branch(int x) { return x < 0 ? 1 : -2; }
+    static int vmBranch(int x, int y) {
+        if (x == 0) return y;
+        if (x != y && x < y) return x - y;
+        if (x > y) return x + y;
+        return x <= 0 ? -1 : 1;
+    }
+
+    static int vmLoop(int x, int y) {
+        int acc = x;
+        int limit = y & 31;
+        for (int i = 0; i < limit; i++) {
+            if ((i & 1) == 0) acc = acc * 31 + i;
+            else acc ^= y >> i;
+        }
+        return acc;
+    }
+
+    static int unsupportedSwitch(int x) {
+        return switch (x) { case 0 -> 5; case 1 -> 7; case 2 -> 9; default -> -1; };
+    }
 
     public static void main(String[] args) {
         boolean expectedNative = args.length == 1;
@@ -40,22 +59,30 @@ public final class VirtualFixture {
             for (int shift = -33; shift <= 33; shift++)
                 checksum = checksum * 31 + kernel(value, ~value, shift);
         var random = new Random(42);
-        for (int i = 0; i < 40000; i++)
-            checksum = checksum * 31 + kernel(random.nextInt(), random.nextInt(), random.nextInt());
-        System.out.println(checksum);
-
+        for (int i = 0; i < 40000; i++) {
+            int x = random.nextInt(), y = random.nextInt(), z = random.nextInt();
+            checksum = checksum * 31 + kernel(x, y, z);
+            checksum = checksum * 31 + vmBranch(x, y);
+            checksum = checksum * 31 + vmLoop(x, y);
+        }
         int[] edges = {Integer.MIN_VALUE, Integer.MIN_VALUE + 1, -65537, -32769, -32768,
             -129, -128, -7, -3, -1, 0, 1, 3, 7, 127, 128, 255, 32767, 32768, 65535, 65536,
             Integer.MAX_VALUE - 1, Integer.MAX_VALUE};
         for (int a : edges) {
             checkNarrowingAndIncrement(a);
-            for (int b : edges) checkDivision(a, b);
+            for (int b : edges) {
+                checkDivision(a, b);
+                checksum = checksum * 31 + vmBranch(a, b);
+                checksum = checksum * 31 + vmLoop(a, b);
+            }
         }
         for (int i = 0; i < 2048; i++) {
             int a = random.nextInt();
             checkNarrowingAndIncrement(a);
             checkDivision(a, random.nextInt());
         }
+
+        System.out.println(checksum);
 
         long stackChecksum = 0;
         for (int i = 0; i < 256; i++) {

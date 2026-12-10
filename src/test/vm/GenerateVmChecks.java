@@ -6,6 +6,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.IincInsnNode;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -32,6 +33,7 @@ public final class GenerateVmChecks {
         checkIncrements();
         checkStackDepths();
         checkLimits();
+        checkControlFlow();
     }
 
     private static void stackMethod(ClassWriter writer, String name, int opcode, int inputs, int outputs) {
@@ -99,6 +101,33 @@ public final class GenerateVmChecks {
         compile(peak);
         peak.maxStack = 63;
         reject(peak, "stack exceeds declared maxStack");
+    }
+
+    private static void checkControlFlow() throws Unsupported {
+        var badTarget = constantMethod(1, 1);
+        var missing = new LabelNode();
+        badTarget.instructions.insert(new JumpInsnNode(GOTO, missing));
+        reject(badTarget, "invalid integer VM jump target");
+        badTarget.instructions.add(missing);
+        reject(badTarget, "invalid integer VM jump target");
+
+        var merged = new MethodNode(ACC_STATIC, "merge", "(I)I", null, null);
+        merged.maxStack = 1;
+        merged.maxLocals = 2;
+        var join = new LabelNode();
+        merged.instructions.add(new VarInsnNode(ILOAD, 0));
+        merged.instructions.add(new JumpInsnNode(IFEQ, join));
+        merged.instructions.add(new InsnNode(ICONST_1));
+        var store = new VarInsnNode(ISTORE, 1);
+        merged.instructions.add(store);
+        merged.instructions.add(join);
+        var load = new VarInsnNode(ILOAD, 1);
+        merged.instructions.add(load);
+        merged.instructions.add(new InsnNode(IRETURN));
+        reject(merged, "ILOAD reads an uninitialized local");
+        merged.instructions.remove(store);
+        load.var = 0;
+        reject(merged, "inconsistent integer VM stack depth");
     }
 
     private static void checkLimits() throws Unsupported {
