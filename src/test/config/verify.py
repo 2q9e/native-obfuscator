@@ -228,6 +228,8 @@ public class SnapshotProbe {
     app_source, bridge_source, leaf_source = (work / f"{name}.java" for name in (
         "BundleApp", "BundleBridge", "BundleLeaf"))
     app_source.write_text("""\
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -235,11 +237,51 @@ import java.nio.file.StandardCopyOption;
 public class BundleApp {
     public static void main(String[] args) throws Exception {
         Files.writeString(Path.of(args[0]), "started");
+        if (args.length > 2 && args[2].equals("--runtime-probe")) {
+            runtimeProbe(args[3], Path.of(args[4]), Path.of(args[5]), Path.of(args[6]));
+            return;
+        }
         if (args.length > 2) {
             Files.move(Path.of(args[2]), Path.of(args[3]), StandardCopyOption.REPLACE_EXISTING);
         }
         Object message = Class.forName("BundleBridge").getMethod("message").invoke(null);
         System.out.println(message + " " + args[1]);
+    }
+
+    private static void runtimeProbe(String mode, Path shutdown, Path source, Path replacement) throws Exception {
+        Path leaf = Path.of(Class.forName("BundleLeaf").getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path snapshot = mode.equals("final") ? inventorySnapshot(leaf.getParent(), source) : leaf;
+        if (Files.isSameFile(source, snapshot)) throw new AssertionError("Expected a private copy");
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                Files.createFile(shutdown);
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }));
+        System.out.println(snapshot);
+        System.out.println(ProcessHandle.current().pid());
+        if (!mode.equals("healthy")) {
+            byte[] bytes = Files.readAllBytes(replacement);
+            if (bytes.length != Files.size(snapshot)) throw new AssertionError("Replacement changed the file size");
+            Path prepared = Files.createTempFile(snapshot.getParent(), "integrity-replacement-", ".tmp");
+            Files.write(prepared, bytes);
+            Files.setPosixFilePermissions(prepared, Files.getPosixFilePermissions(snapshot));
+            Files.setLastModifiedTime(prepared, Files.getLastModifiedTime(snapshot));
+            Files.move(prepared, snapshot, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        }
+        // The timeout lets the shutdown hook run if the launcher misses the live change.
+        if (mode.equals("periodic")) Thread.sleep(20_000);
+        System.exit(37);
+    }
+
+    private static Path inventorySnapshot(Path workspace, Path source) throws IOException {
+        try (var files = Files.newDirectoryStream(workspace)) {
+            for (Path candidate : files) {
+                if (Files.isRegularFile(candidate) && Files.mismatch(source, candidate) == -1) return candidate;
+            }
+        }
+        throw new IOException("Could not find the private inventory copy");
     }
 }
 """, encoding="utf-8")
@@ -312,6 +354,44 @@ public class BundleLeaf {
     assert leaf.read_bytes() == rebuilt_leaf
     marker.unlink()
     leaf.write_bytes(original_leaf)
+
+    for interval in ((), ("0",), ("3601",), ("1.5",), ("not-an-integer",)):
+        invalid = launch_bundle(inventory, inventory_signature, "--integrity-interval-seconds", *interval, expected=2)
+        assert not marker.exists() and "--integrity-interval-seconds" in invalid.stderr, invalid.stderr
+
+    shutdown = work / "bundle-shutdown"
+    runtime_replacement = work / "rebuilt-leaf.jar"
+    runtime_replacement.write_bytes(rebuilt_leaf)
+    changed_inventory = work / "changed-inventory.json"
+    inventory_bytes = inventory.read_bytes()
+    assert inventory_bytes.endswith(b"\n")
+    changed_inventory.write_bytes(inventory_bytes[:-1] + b" ")
+
+    def check_runtime(mode, interval, source, changed, expected):
+        before = source.read_bytes()
+        result = launch_bundle(inventory, inventory_signature, "--integrity-interval-seconds", str(interval),
+                               expected=expected, app_args=("--runtime-probe", mode, shutdown, source, changed))
+        snapshot_name, pid = result.stdout.splitlines()
+        snapshot = Path(snapshot_name)
+        assert snapshot != source and not snapshot.parent.exists(), (mode, snapshot, result.stderr)
+        assert source.read_bytes() == before, (mode, source)
+        assert shutdown.exists() == (mode != "periodic"), (mode, result.stderr)
+        if sys.platform.startswith("linux"):
+            assert not Path(f"/proc/{int(pid)}").exists(), (mode, pid)
+        diagnostics = [line for line in result.stderr.splitlines() if "Runtime integrity check failed" in line]
+        if expected == 1:
+            assert any(snapshot.name in line for line in diagnostics), (mode, snapshot, result.stderr)
+            if mode == "periodic":
+                assert any(snapshot.name in line and "SHA-256" in line and "does not match" in line
+                           for line in diagnostics), result.stderr
+        else:
+            assert not diagnostics, result.stderr
+        marker.unlink()
+        shutdown.unlink(missing_ok=True)
+
+    check_runtime("periodic", 1, leaf, runtime_replacement, expected=1)
+    check_runtime("healthy", 3600, leaf, runtime_replacement, expected=37)
+    check_runtime("final", 3600, inventory, changed_inventory, expected=1)
 
     unlisted, unlisted_signature, _ = sign_inventory("unlisted-leaf", app, bridge)
     reject_bundle("present transitive dependency omitted from inventory", unlisted, unlisted_signature)

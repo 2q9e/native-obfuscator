@@ -45,6 +45,7 @@ public final class Main {
                                                        [--expected-sha256 SHA256]
                   native-obfuscator launch-verified --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
                                                     [--manifest RELEASE.json] [--expected-sha256 SHA256]
+                                                    [--integrity-interval-seconds N]
                                                     [-- APPLICATION_ARGUMENTS...]
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
@@ -129,6 +130,7 @@ public final class Main {
                 --dry-run             With harden, report eligible methods without writing output.
                 --state-dir PATH      Store apply/restore state (default ~/.native-obfuscator/state).
                 --attestation PATH --public-key PATH  Require a valid signature before apply.
+                --integrity-interval-seconds N        Set the delay between verified-launch checks (default 30).
                 """);
             return arguments.length == 0 ? 2 : 0;
         }
@@ -207,12 +209,22 @@ public final class Main {
         int separator = 1;
         while (separator < arguments.length && !arguments[separator].equals("--")) separator++;
         var options = fileOptions(Arrays.copyOf(arguments, separator),
-            Set.of("--input", "--manifest", "--attestation", "--public-key", "--expected-sha256"));
+            Set.of("--input", "--manifest", "--attestation", "--public-key", "--expected-sha256",
+                "--integrity-interval-seconds"));
         var appArguments = Arrays.asList(arguments).subList(Math.min(separator + 1, arguments.length), arguments.length);
         return VerifiedLaunch.run(ConfigOptions.path(options, "--input"), ConfigOptions.path(options, "--attestation"),
             ConfigOptions.path(options, "--public-key"),
             options.containsKey("--manifest") ? ConfigOptions.path(options, "--manifest") : null,
-            expectedHash(options), appArguments);
+            expectedHash(options), integrityInterval(options.getOrDefault("--integrity-interval-seconds", "30")),
+            appArguments);
+    }
+
+    private static int integrityInterval(String value) {
+        if (value.matches("[0-9]{1,4}")) {
+            int seconds = Integer.parseInt(value);
+            if (seconds >= 1 && seconds <= 3600) return seconds;
+        }
+        throw new IllegalArgumentException("--integrity-interval-seconds requires an integer from 1 to 3600");
     }
 
     private static String expectedHash(Map<String, String> options) {

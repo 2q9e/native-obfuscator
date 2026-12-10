@@ -306,6 +306,15 @@ application. The launcher drops Java option injection variables, checks
 classfiles in the child JVM, forwards application arguments and exit status,
 and removes its snapshot when the child exits.
 
+During execution, the parent launcher rechecks the private directory and
+rehashes the executable JAR, every staged dependency, and the signed inventory
+when present. It waits 30 seconds between passes by default. Use
+`--integrity-interval-seconds N` to set a delay from 1 to 3600 seconds. Each
+pass reads the full contents, so the total scan time depends on release size.
+An integrity failure stops the child JVM and makes the launcher exit with
+status 1. A final pass runs after the child exits before the launcher returns
+the child's status.
+
 The optional SHA-256 pin authorizes one exact release. Keep it in the same
 trusted deployment configuration as the public key, and update it only when
 approving a new release. The same option is available on `verify-attestation`
@@ -332,12 +341,13 @@ JAR and launches the private copies together, preserving manifest classpath
 order. Each dependency must match the inventory even when another version
 carries a valid signature. The optional release pin covers the inventory.
 
-Both modes reject launcher agents and JAR indexes. They authenticate the
-shipped bytes at launch. The host, JDK, verifier, private temporary
-directory, and deployment configuration remain trusted. An application can
-still load its own files or plugins after startup. A library or mod loaded
-by an external launcher needs that launcher to enforce publisher trust
-before loading it.
+Both modes reject launcher agents and JAR indexes. The checks cover the staged
+files on disk, and polling detects changes present when the files are read.
+The host, JDK, verifier, and deployment configuration remain trusted. Loaded
+class and native code in memory, extracted native libraries, and files or
+plugins opened by the application are outside the supervisor's scope. A
+library or mod loaded by an external launcher needs that launcher to enforce
+publisher trust before loading it.
 
 ### Verify a release with multiple JARs
 

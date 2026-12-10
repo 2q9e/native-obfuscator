@@ -159,9 +159,18 @@ final class ArtifactAttestation {
     }
 
     static Result digest(Path path) throws IOException {
+        return digest(path, Archive.FILE_SIZE_LIMIT);
+    }
+
+    static void verifyContents(Path path, Result expected) throws IOException {
+        requireMatch(expected, digest(path, expected.bytes()));
+    }
+
+    private static Result digest(Path path, long limit) throws IOException {
         var before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!before.isRegularFile()) throw new IOException("Artifact must be a regular file: " + path);
         Archive.checkFileSize(before.size());
+        if (before.size() > limit) throw new IOException("Artifact exceeds its verified length: " + path);
         var digest = Archive.sha256();
         long size = 0;
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
