@@ -96,7 +96,10 @@ enum NativeTarget {
 
     record LinkedComparison(long baselineExecutableBytes, int baselineLibraryBytes,
                             String baselineExecutableSha256, String executableSha256,
-                            boolean executableChanged) {}
+                            boolean executableChanged, List<LinkedMethod> methods) {}
+
+    record LinkedMethod(String method, String status, ElfFunctionSizes.Body baseline,
+                        ElfFunctionSizes.Body output) {}
 
     record Limits(int maxLibraryBytes, int timeoutSeconds) {
         static final Limits DEFAULT = new Limits(0, 180);
@@ -150,6 +153,9 @@ enum NativeTarget {
         String clangTriple = macos() ? macosArchitecture() + "-apple-macosx" + MACOS_MINIMUM
             : machine + (linux ? "-unknown-linux-gnu" : "-w64-windows-gnu");
         LinkedBaseline baseline = null;
+        var baselineBodies = new LinkedHashMap<String, ElfFunctionSizes.Body>();
+        var protectedBodies = new LinkedHashMap<String, ElfFunctionSizes.Body>();
+        Consumer<Map<String, ElfFunctionSizes.Body>> measure = sizes != null && linux ? protectedBodies::putAll : null;
         int timeout = config.nativeLimits().timeoutSeconds();
         MacToolchain mac = macos() ? macToolchain(config, output.getParent(), timeout) : null;
         var llvmPasses = new ArrayList<LlvmPassReport>();
@@ -200,11 +206,11 @@ enum NativeTarget {
                     System.err.println("target=" + key + " " + line + (method == null ? "" : " method=" + method));
                 });
             // Keep both links at the same paths so names cannot affect their layout.
-            lower(config, optimized, output, clangTriple, linux, mac, null);
+            lower(config, optimized, output, clangTriple, linux, mac, measure == null ? null : baselineBodies::putAll);
             byte[] unprotected = readLibrary(output, 0);
             var unprotectedCode = NativeImage.measureExecutable(unprotected, this);
             baseline = new LinkedBaseline(unprotectedCode.bytes(), unprotected.length, unprotectedCode.sha256());
-            lower(config, transformed, output, clangTriple, linux, mac, sizes);
+            lower(config, transformed, output, clangTriple, linux, mac, measure);
         } else {
             var compileFlags = new ArrayList<>(flags);
             compileFlags.addAll(includeFlags);
@@ -216,10 +222,15 @@ enum NativeTarget {
                 compile.addAll(compileFlags);
                 compile.addAll(List.of("-c", source.toString(), "-o", object.toString()));
                 execute(compile, "Native object compilation for " + key, timeout);
-                link(config, object, output, List.of(), linux, mac, sizes);
+                link(config, object, output, List.of(), linux, mac, measure);
             } else {
-                link(config, source, output, compileFlags, linux, mac, sizes);
+                link(config, source, output, compileFlags, linux, mac, measure);
             }
+        }
+        if (measure != null) {
+            var lengthBySymbol = new LinkedHashMap<String, Long>();
+            protectedBodies.forEach((name, body) -> lengthBySymbol.put(name, body.bytes()));
+            sizes.accept(lengthBySymbol);
         }
         byte[] binary = readLibrary(output, config.nativeLimits().maxLibraryBytes());
         var protectedImage = baseline == null ? null : NativeImage.measureExecutable(binary, this);
@@ -235,7 +246,18 @@ enum NativeTarget {
                     + " -> " + protectedCode + " executable bytes (limit " + config.maxGrowth() + "%)");
             String before = baseline.executableSha256();
             String after = protectedImage.sha256();
-            comparison = new LinkedComparison(baselineCode, baseline.libraryBytes(), before, after, !before.equals(after));
+            var methods = new ArrayList<LinkedMethod>();
+            if (measure != null) {
+                selectedSymbols.forEach((symbol, method) -> {
+                    var original = baselineBodies.get(symbol);
+                    var modified = protectedBodies.get(symbol);
+                    String status = original == null || modified == null || original.bytes() == 0 || modified.bytes() == 0
+                        ? "unavailable" : original.equals(modified) ? "unchanged" : "changed";
+                    methods.add(new LinkedMethod(method, status, original, modified));
+                });
+            }
+            comparison = new LinkedComparison(baselineCode, baseline.libraryBytes(), before, after,
+                !before.equals(after), List.copyOf(methods));
             if (!comparison.executableChanged()) {
                 String message = key + " LLVM pipeline left final executable sections unchanged";
                 if (config.requireLlvmChange()) throw new IOException(message);
@@ -322,7 +344,7 @@ enum NativeTarget {
     }
 
     private void lower(Protector.Config config, Path bitcode, Path output, String clangTriple, boolean linux,
-                       MacToolchain mac, Consumer<Map<String, Long>> sizes)
+                       MacToolchain mac, Consumer<Map<String, ElfFunctionSizes.Body>> sizes)
             throws IOException, InterruptedException {
         Path object = output.resolveSibling(output.getFileName() + ".o");
         // The frontend already ran the IR optimizer. Optimize machine code
@@ -337,7 +359,7 @@ enum NativeTarget {
     }
 
     private void link(Protector.Config config, Path input, Path output, List<String> flags, boolean linux,
-                      MacToolchain mac, Consumer<Map<String, Long>> sizes) throws IOException, InterruptedException {
+                      MacToolchain mac, Consumer<Map<String, ElfFunctionSizes.Body>> sizes) throws IOException, InterruptedException {
         int timeout = config.nativeLimits().timeoutSeconds();
         if (mac != null && mac.systemStub() != null) {
             linkMacosSections(config.clang(), mac.systemStub(), input, output, timeout);

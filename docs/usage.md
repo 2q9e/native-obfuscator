@@ -542,6 +542,10 @@ pipeline. The comparison link uses the same backend settings as the protected li
 sections match the linked baseline byte for byte. In grouped configuration use
 `llvm.requireLlvmChange`. This gate measures aggregate executable changes.
 Use per-function LLVM reports to inspect which methods the passes selected.
+On Linux targets, add `--report-native-sizes` to report each selected method's
+linked size and byte hash before and after the pipeline. Changes can include
+layout and relocation effects. The report identifies unchanged method bodies
+and does not estimate the effort needed to reconstruct them.
 
 `--max-growth` caps executable code growth relative to the LLVM baseline. `--max-native-bytes` caps each packaged native library, including its headers and non-executable sections. `--native-timeout-seconds` sets the timeout for each compiler, linker, or LLVM process. The default is 180 seconds. A violated limit fails the build before it replaces the output. For repeatable comparisons of build time, runtime, memory, and conversion coverage, see the [benchmark runner](../benchmarks/README.md).
 

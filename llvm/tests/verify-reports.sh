@@ -102,3 +102,19 @@ cmp "$work/capped-0.ll" "$work/capped-repeat.ll"
 # A later instruction must be selected for at least one seed, leaving the first add intact.
 grep -qF '%first = add i32 %x, %y' "$work"/capped-*.ll
 echo 'Capped LLVM selection reaches later sites and reproduces with a fixed seed.'
+
+cat > "$work/mix-product.ll" <<'IR'
+define i32 @method_product(i32 %x, i32 %y) {
+  %index = xor i32 %y, 33
+  %p = mul i32 %x, 29
+  %result = add i32 %p, %index
+  ret i32 %result
+}
+IR
+"$llvm_bin/opt" -load-pass-plugin="$plugin" -verify-each -S \
+  '-passes=native-mix<seed=42;max=1;prefix=method_>' \
+  "$work/mix-product.ll" -o "$work/mix-product-output.ll" 2> "$work/mix-product.log"
+grep -q 'function=method_product candidates=3 eligible=1 transformed=1 ' "$work/mix-product.log"
+grep -q 'xor i32 %y, -2147483615' "$work/mix-product-output.ll"
+grep -q 'native.mix.shifted = xor i32 %x,' "$work/mix-product-output.ll"
+echo 'Constant-product mixing preserves single-use operands and absorbs the correction.'

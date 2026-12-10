@@ -125,6 +125,14 @@ def scoped(tool, original_jar, original, java, work, options):
     first = output.read_bytes()
     run(command)
     assert first == output.read_bytes(), "Identical LLVM builds produced different JAR bytes"
+    if target["target"].endswith("-linux"):
+        measured = run([*command, "--report-native-sizes"])
+        measured_target, = json.loads(measured.stdout.splitlines()[-1])["targets"]
+        methods = measured_target["llvmComparison"]["methods"]
+        assert {row["method"] for row in methods} == {row["method"] for row in records[:-1]}, methods
+        assert any(row["status"] == "changed" for row in methods), methods
+        assert all(row["baseline"]["bytes"] and row["output"]["bytes"] for row in methods), methods
+        assert first == output.read_bytes(), "Native-size reporting changed the release JAR"
 
     values["llvm-exclude"] = ["Arithmetic#*"]
     config.write_text(json.dumps(values), encoding="utf-8")
@@ -135,6 +143,12 @@ def scoped(tool, original_jar, original, java, work, options):
     assert not target["llvmComparison"]["executableChanged"], target
     assert target["llvmPasses"] and all(entry["transformed"] == 0 for entry in target["llvmPasses"]), target
     assert execute(java, output) == original
+    if target["target"].endswith("-linux"):
+        measured = run([*command, "--report-native-sizes"])
+        measured_target, = json.loads(measured.stdout.splitlines()[-1])["targets"]
+        methods = measured_target["llvmComparison"]["methods"]
+        assert methods and all(row["status"] == "unchanged" and row["baseline"] == row["output"]
+                               for row in methods), methods
 
     previous = output.read_bytes()
     values["requireLlvmChange"] = True

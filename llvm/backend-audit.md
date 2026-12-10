@@ -8,7 +8,7 @@ default would require a separate change to the CLI.
 | --- | ---: | --- |
 | `native-encode` | 8 | Scalar add, subtract, and multiply on unflagged 4 to 64 bit words. Odd scales have multiplicative inverses modulo 2ⁿ. The rewrite uses each original operand once. |
 | `native-diversify` | 2 | Branches on four bits of an explicit `noundef` argument. It preserves entry frame setup and the other operand's ability to produce poison. |
-| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, and XOR on the same widths. Both operands need a proof of definedness because a replacement may reuse them. Poison-generating flags remain unsupported. |
+| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, and XOR on the same widths. Rewrites that reuse operands require a definedness proof. Nonzero constant multiplication uses its variable operand once. Poison-generating flags remain unsupported. |
 | `native-route` | 1 | Branches on a bit of a proved-defined nonconstant operand. Offset multiplication repeats only that operand. |
 | `native-compare` | 1 | Splits a single-use ordered comparison with nonconstant operands and distinct branch destinations. The high comparison retains signedness. Equal high portions use the unsigned order of the low bits. It skips `samesign` and freezes potentially undefined operands before duplicating them. |
 | `native-dispatch` | 16 | Normalizes duplicate edges and demotes PHIs and cross-block values with RegToMem. CFG sizes and spill costs have separate limits. |
@@ -110,3 +110,14 @@ show concrete recovery and coverage limitations. They do not estimate blind
 analyst effort on stripped production libraries. Use linked coverage of each
 required function and matched recovery checks when evaluating stronger or
 faster LLVM settings.
+
+## Loop-carried arithmetic follow-up
+
+On Linux AArch64 with Clang and LLVM 23.1.4, the single-use constant
+multiply rewrite changed the linked `workload_batch` body at seed 42.
+The previous pass left it byte-identical to baseline. Folding the correction
+into an existing immediate kept the function at 14 machine instructions.
+The two builds matched both probe seeds and all timed checksums. With nine
+alternating forks pinned to CPU 4, batch medians were 1.3423 and 1.3430 ns
+per update. These figures describe the arithmetic fixture and host.
+[Raw samples and batch instruction words](../benchmarks/results/llvm-mix-loop-linux-arm64-2026-12-10.json)

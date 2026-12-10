@@ -96,8 +96,12 @@ wraps at the operand width.
 | `or` | `(x + y) - (x & y)` |
 | `xor` | `(x \| y) - (x & y)` |
 
-The pass requires LLVM ValueTracking to prove that both operands are free of
-poison and `undef`, since the replacement can use each operand more than once.
+Replacements that can reuse an operand require LLVM ValueTracking to prove
+that both operands are free of poison and `undef`. Multiplication by a
+nonzero integer constant uses its variable operand once, so it can also
+transform values such as loop PHIs whose definedness is unproven. When the
+product has a single unflagged add, subtract, or XOR consumer, an immediate
+on its other input can absorb the product's sign-bit correction.
 Examples of eligible inputs include integer constants, `noundef` arguments,
 and results of `freeze`. The pass skips `optnone` and `naked` functions and
 instructions with poison-generating flags such as `nuw`, `nsw`, and `disjoint`.

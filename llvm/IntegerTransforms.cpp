@@ -132,6 +132,50 @@ static llvm::Value *buildConstantProduct(llvm::IRBuilder<> &Builder,
   return Builder.CreateXor(Product, SignBit);
 }
 
+static bool hasNonzeroConstantMultiplier(const llvm::BinaryOperator &Operation) {
+  if (Operation.getOpcode() != llvm::Instruction::Mul)
+    return false;
+  for (const auto &Operand : Operation.operands())
+    if (auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Operand.get());
+        Constant && !Constant->isZero())
+      return true;
+  return false;
+}
+
+static llvm::Value *absorbProductCorrection(llvm::BinaryOperator &Original,
+                                            llvm::BinaryOperator &Correction) {
+  if (!Original.hasOneUse())
+    return &Correction;
+  auto *User = llvm::dyn_cast<llvm::BinaryOperator>(*Original.user_begin());
+  if (!User || User->getParent() != Original.getParent() ||
+      User->hasPoisonGeneratingFlags())
+    return &Correction;
+  unsigned Opcode = User->getOpcode();
+  if (Opcode != llvm::Instruction::Add && Opcode != llvm::Instruction::Sub &&
+      Opcode != llvm::Instruction::Xor)
+    return &Correction;
+  unsigned OtherIndex = User->getOperand(0) == &Original ? 1 : 0;
+  auto *Other = User->getOperand(OtherIndex);
+  auto *Sign = llvm::cast<llvm::ConstantInt>(Correction.getOperand(1));
+  auto toggle = [&](llvm::ConstantInt &Constant) {
+    return llvm::ConstantInt::get(Constant.getType(), Constant.getValue() ^ Sign->getValue());
+  };
+  // A sign-bit toggle can be supplied by either input. Fold it into an
+  // existing immediate to keep it off the product's dependency chain.
+  if (auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Other)) {
+    User->setOperand(OtherIndex, toggle(*Constant));
+  } else if (auto *Xor = llvm::dyn_cast<llvm::BinaryOperator>(Other);
+             Xor && Xor->getOpcode() == llvm::Instruction::Xor && Xor->hasOneUse()) {
+    auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Xor->getOperand(1));
+    if (!Constant)
+      return &Correction;
+    Xor->setOperand(1, toggle(*Constant));
+  } else {
+    return &Correction;
+  }
+  return Correction.getOperand(0);
+}
+
 static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
                          const llvm::BinaryOperator &Operation,
                          llvm::Value *Left, llvm::Value *Right,
@@ -293,7 +337,9 @@ bool rewriteIntegerOperations(llvm::Function &Function,
       ++Statistics.FlagFilteredSites;
       continue;
     }
-    if (IsMix &&
+    // Constant-product mixing uses the variable input once. Unlike the
+    // general identities it does not require a definedness proof for it.
+    if (IsMix && !hasNonzeroConstantMultiplier(*Operation) &&
         (!llvm::isGuaranteedNotToBeUndefOrPoison(Operation->getOperand(0)) ||
          !llvm::isGuaranteedNotToBeUndefOrPoison(Operation->getOperand(1)))) {
       ++Statistics.UndefinedOperandSites;
@@ -357,8 +403,13 @@ bool rewriteIntegerOperations(llvm::Function &Function,
       // Constant multiplication is the only product form with an XOR result.
       auto *Binary = llvm::dyn_cast<llvm::BinaryOperator>(Result);
       if (Opcode == llvm::Instruction::Mul && Binary &&
-          Binary->getOpcode() == llvm::Instruction::Xor)
-        ProductCorrections.insert(Binary);
+          Binary->getOpcode() == llvm::Instruction::Xor) {
+        Result = absorbProductCorrection(*Operation, *Binary);
+        if (Result == Binary)
+          ProductCorrections.insert(Binary);
+        else
+          Binary->eraseFromParent();
+      }
     } else {
       auto *Type = llvm::cast<llvm::IntegerType>(Operation->getType());
       Result = buildEncoding(Builder, *Operation,
