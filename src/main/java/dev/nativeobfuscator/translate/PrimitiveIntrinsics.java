@@ -165,6 +165,24 @@ final class PrimitiveIntrinsics {
                 if (call.name.equals("copySign") && call.desc.equals(pair + descriptor)) {
                     return read(A, a) + read(B, b) + write(a, magnitude(A) + " | (" + B + " & " + sign + ")");
                 }
+                if (call.desc.equals(single + descriptor)) {
+                    if (call.name.equals("nextUp")) {
+                        return read(A, a) + write(a, magnitude(A) + " == 0 ? (" + unsigned + ")1 : (" + A + " & "
+                            + sign + ") != 0 ? " + A + " - 1 : " + A + " == " + infinity + " ? " + A + " : " + A + " + 1");
+                    }
+                    if (call.name.equals("nextDown")) {
+                        return read(A, a) + write(a, magnitude(A) + " == 0 ? (" + sign + " | (" + unsigned
+                            + ")1) : (" + A + " & " + sign + ") != 0 ? " + magnitude(A) + " == " + infinity
+                            + " ? " + A + " : " + A + " + 1 : " + A + " - 1");
+                    }
+                    if (call.name.equals("ulp")) {
+                        String exponent = "((" + A + " & " + infinity + ") >> " + exponentShift + ")";
+                        return read(A, a) + write(a, exponent + " == 0 ? (" + unsigned + ")1 : " + exponent + " <= "
+                            + exponentShift + " ? (" + unsigned + ")1 << (" + exponent + " - 1) : " + exponent + " == "
+                            + (2 * exponentBias + 1) + " ? " + infinity + " : (" + exponent + " - " + exponentShift
+                            + ") << " + exponentShift);
+                    }
+                }
                 if (!call.desc.equals(single + descriptor)) return null;
                 return switch (call.name) {
                     case "abs" -> read(A, a) + write(a, magnitude(A));
@@ -207,7 +225,7 @@ final class PrimitiveIntrinsics {
             String firstFiniteOrInfinite = notNaN(rawBits + "(" + first + field + ")");
             return switch (call.name) {
                 case "min", "max", "copySign" -> firstFiniteOrInfinite + " && " + notNaN(rawBits + "(" + second + field + ")");
-                case "abs", "signum" -> firstFiniteOrInfinite;
+                case "abs", "signum", "nextUp", "nextDown", "ulp" -> firstFiniteOrInfinite;
                 case "intBitsToFloat", "longBitsToDouble" -> notNaN("(" + unsigned + ")" + first + intField);
                 default -> null;
             };

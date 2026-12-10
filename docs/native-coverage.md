@@ -122,11 +122,12 @@ and uses the existing bounded lookup budget. These methods still report a
 bridge because the first call needs it.
 
 Additional exact intrinsic sites cover selected integral operations and
-floating-point comparisons, classification, bit conversion, and sign handling
-in `Math`, `StrictMath`, `Integer`, `Long`, `Float`, and `Double`. The compiler
-matches the JVM owner, method and descriptor. Later loop iterations can use
-the native operation after the JVM call site succeeds. Floating-point values
-whose NaN payload behavior depends on the JVM follow the original Java call.
+floating-point comparisons, classification, bit conversion, adjacent-value
+stepping, ULP calculation, and sign handling in `Math`, `StrictMath`,
+`Integer`, `Long`, `Float`, and `Double`. The compiler matches the JVM owner,
+method and descriptor. Later loop iterations can use the native operation
+after the JVM call site succeeds. Floating-point values whose NaN payload
+behavior depends on the JVM follow the original Java call.
 The integral `Math.clamp` overloads use native comparisons after successful
 linkage. Reversed bounds continue through the Java bridge so the JDK supplies
 the original exception type and message.
