@@ -28,9 +28,9 @@ final class MetadataDecoys {
         "Anvil", "Axolotl", "Badger", "Biscuit", "Cobbler", "Gasket",
         "Marmalade", "Pancake", "Saucer", "Sprocket", "Teapot", "Turnip"
     };
-    private static final int MAX_SOURCE_FILE_BYTES = 96;
+    private static final int MAX_SOURCE_FILE_BYTES = 224;
     private static final int ATTRIBUTE_HEADER_BYTES = 3;
-    private static final int MAX_ATTRIBUTE_BYTES = 128;
+    private static final int MAX_ATTRIBUTE_BYTES = 256;
 
     private MetadataDecoys() {}
 
@@ -92,19 +92,26 @@ final class MetadataDecoys {
     }
 
     private static String sourceFile(byte[] key) throws IOException {
-        String name = word(ADJECTIVES, key[0]) + word(OBJECTS, key[1]) + "__"
-            + word(ADJECTIVES, key[2]) + word(OBJECTS, key[3]) + "_"
-            + HexFormat.of().formatHex(key, 4, 12) + ".java";
-        if (name.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_FILE_BYTES)
+        var name = new StringBuilder("SyntheticDecoy__");
+        for (int index = 0; index < 16; index += 2) {
+            name.append(word(ADJECTIVES, key[index]))
+                .append(word(OBJECTS, key[index + 1]))
+                .append("__");
+        }
+        name.append(HexFormat.of().formatHex(key, 16, 28)).append(".java");
+        // All parts are ASCII, so the character count is also the encoded byte count.
+        if (name.length() > MAX_SOURCE_FILE_BYTES)
             throw new IOException("Generated source file name exceeds its size limit");
-        return name;
+        return name.toString();
     }
 
     private static byte[] payload(byte[] key) throws IOException {
-        String text = word(ADJECTIVES, key[12]) + word(OBJECTS, key[13]) + "__"
-            + word(ADJECTIVES, key[14]) + word(OBJECTS, key[15]) + "_"
-            + HexFormat.of().formatHex(key, 16, 24);
-        byte[] content = text.getBytes(StandardCharsets.UTF_8);
+        var text = new StringBuilder("Synthetic metadata decoy");
+        for (int index = 16; index < key.length; index += 2) {
+            text.append(" | ").append(word(ADJECTIVES, key[index]))
+                .append(' ').append(word(OBJECTS, key[index + 1]));
+        }
+        byte[] content = text.toString().getBytes(StandardCharsets.UTF_8);
         if (content.length > MAX_ATTRIBUTE_BYTES - ATTRIBUTE_HEADER_BYTES)
             throw new IOException("Generated metadata decoy exceeds its size limit");
         // Payload format: one version byte, an unsigned two-byte UTF-8 length, then bounded filler text.

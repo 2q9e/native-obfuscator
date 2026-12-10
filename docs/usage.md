@@ -167,8 +167,12 @@ exact case sensitive literal per nonempty UTF-8 line and keep the rules file sep
 report identifies affected entries and rule line numbers. Findings or unreadable recognized text fail the check.
 The default scan covers JVM string constants and recognized UTF-8 resources.
 Add `--scan-native` to check shared libraries and native bundles for literal bytes
-in UTF-8, UTF-16LE, and UTF-16BE. The audit only reports exact matches.
-Scan nested dependencies separately.
+in UTF-8, UTF-16LE, and UTF-16BE. Add `--scan-paths` to search JAR entry names,
+including directory entries, and every classfile UTF-8 constant for the same
+literal rules. This includes class names, descriptors, debug filenames, and unused
+constant-pool entries that can remain after stripping. Reports withhold entry
+names that contain a matching literal. Audit only checks the literals and formats
+listed here. Scan nested dependencies separately.
 
 ### Embed a release watermark
 
@@ -261,9 +265,9 @@ a class map, and a release watermark. Repeat the seed and other options during v
 ## Optional metadata decoys
 
 Set `--metadata-decoy-seed 42` (JSON `metadataDecoySeed`) to give eligible classes
-synthetic source filenames and add small custom class attributes with nonsense
-records. The same seed also generates 128 inert entries with unusual names and
-contents under `META-INF/`. Use `--metadata-decoy-count 384` (JSON
+long, synthetic source filenames and add custom class attributes with up to
+256 bytes of generated text and framing. The same seed also generates 128 inert
+entries with long, unusual names and contents under `META-INF/`. Use `--metadata-decoy-count 384` (JSON
 `metadataDecoyCount`) to choose 0 to 1,000 entries. Zero enables just the class
 metadata. Identical inputs and settings reproduce the same decoys.
 
@@ -284,8 +288,10 @@ missing, changed, or unexpected entries.
 The mode runs after the usual debug cleanup and uses the JVM keep rules.
 Loader entry points and Mixin classes keep the metadata they need. Existing
 resources retain their paths and contents. Synthetic source filenames can appear
-in stack traces. Use `audit-release` to check for specific original strings,
-including paths embedded in recognized resources or JVM string constants.
+in stack traces. Use `audit-release --scan-paths` with your original package
+paths and source filenames to check what still appears in the archive. Add
+`--scan-native` for the native libraries. Repeat staging and verification with
+the same tool version because the generated metadata format can change.
 
 ## Minecraft mods
 
@@ -325,6 +331,26 @@ to select more owners. The generator keeps classes in their packages and checks 
 same compatibility rules used in protection. Choose classes whose callers ship with the JAR and
 whose names are free of external reflection, serialization, and plugin dependencies.
 
+To hide the original package path as well, generate a relocation map for an
+internal package. A matching class selects its whole package, including
+nested classes and `package-info` when present. The planner rejects packages
+that contain a class reserved by loader metadata or a package-relative
+resource. Review the map before using it.
+
+```sh
+"$tool" generate-class-map --input input.jar --include 'my/mod/internal/Kernel' \
+  --seed 42 --style absurd --relocate-packages > classes.map
+"$tool" protect-jvm --input input.jar --output protected.jar --class-map classes.map \
+  --metadata-decoy-seed 42
+printf '%s\n' 'my/mod/internal/' 'my.mod.internal.' > original-paths.txt
+"$tool" audit-release --input protected.jar --rules original-paths.txt --scan-paths
+```
+
+The JVM can enumerate the replacement class names. The original paths can
+still appear in resources, reflection strings, nested dependencies, or external
+copies. Add exact literals for paths you need to check and keep the map out of
+the distributed artifact.
+
 Select methods by their new names, for example `--include 'q7/A8#mix(II)I'`. Use the same map for `analyze`, `protect`, `harden`, `verify`, and `apply`. Keep the map outside the release JAR.
 
 The tool rewrites JAR entries, bytecode references, descriptors, generic signatures, and class metadata together. Nested classes must map under their new enclosing class name. Member, local, and anonymous class metadata stays intact. To relocate a package, map all its classes into one unused package. Select internal classes whose callers ship in the same JAR, and keep names used by reflection, serialization, other mods, or custom resources. Fabric metadata targets, manifest entrypoints, and service providers keep their names. The class map supports ordinary Java JARs. Use a metadata-aware external remapper for Kotlin, modular, or multi-release JARs.
@@ -339,7 +365,7 @@ native-obfuscator strip-metadata --input build.jar --output clean.jar
 ```
 
 The cleanup strips source filenames, source maps, and line tables from class files and removes
-the Gradle compiler cache at the archive root. It preserves method parameter names for reflection
+known Gradle compiler cache entries. It preserves method parameter names for reflection
 and local variable tables on declared Mixin classes for name-based injection. Classes with opaque
 attributes keep their original constant pool and instruction offsets, so unused strings can remain
 in those classes. Nested JARs and ordinary resources retain their original bytes and paths.

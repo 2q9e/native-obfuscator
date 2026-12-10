@@ -4,7 +4,6 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ByteVector;
@@ -44,9 +43,12 @@ public final class MetadataDecoysTest {
         ClassNode before = read(input);
         ClassNode after = read(first);
         require(before.sourceFile.equals("OriginalFixture.java"), "Fixture source metadata is missing");
-        require(after.sourceFile.matches("[A-Z][a-zA-Z]+[A-Z][a-zA-Z]+__[A-Z][a-zA-Z]+[A-Z][a-zA-Z]+_[0-9a-f]{16}\\.java"),
+        require(after.sourceFile.matches("SyntheticDecoy__(?:[A-Z][a-z]+[A-Z][a-z]+__){8}[0-9a-f]{24}\\.java"),
             "Synthetic source filename is not in the expected form");
-        require(after.sourceFile.getBytes(StandardCharsets.UTF_8).length <= 96, "Synthetic source filename is too long");
+        require(after.sourceFile.length() >= 140 && after.sourceFile.length() <= 224,
+            "Synthetic source filename length is out of bounds");
+        ClassNode changed = read(otherSeed);
+        require(!after.sourceFile.equals(changed.sourceFile), "Different seeds reused the same source filename");
         require(after.sourceDebug.equals(before.sourceDebug), "Source debug metadata changed");
         require(before.visibleAnnotations.size() == after.visibleAnnotations.size()
             && before.visibleAnnotations.getFirst().desc.equals(after.visibleAnnotations.getFirst().desc),
@@ -74,7 +76,7 @@ public final class MetadataDecoysTest {
         require(Arrays.equals(opcodes(originalMethod), opcodes(decoyMethod)), "Method bytecode instructions changed");
         verifyPayload(attribute(after, MetadataDecoys.ATTRIBUTE));
         require(!Arrays.equals(payload(attribute(after, MetadataDecoys.ATTRIBUTE)),
-            payload(attribute(read(otherSeed), MetadataDecoys.ATTRIBUTE))), "Different seeds reused the same attribute payload");
+            payload(attribute(changed, MetadataDecoys.ATTRIBUTE))), "Different seeds reused the same attribute payload");
         executes(first);
     }
 
@@ -204,7 +206,7 @@ public final class MetadataDecoysTest {
 
     private static void verifyPayload(Attribute attribute) {
         byte[] bytes = payload(attribute);
-        require(bytes.length <= 128 && bytes.length >= 4, "Custom attribute payload is not bounded");
+        require(bytes.length >= 136 && bytes.length <= 256, "Custom attribute payload is not bounded");
         var input = ByteBuffer.wrap(bytes);
         require(Byte.toUnsignedInt(input.get()) == 1, "Unexpected custom attribute version");
         int length = Short.toUnsignedInt(input.getShort());
@@ -212,8 +214,8 @@ public final class MetadataDecoysTest {
         byte[] text = new byte[length];
         input.get(text);
         String value = new String(text, StandardCharsets.UTF_8);
-        require(value.matches("[A-Za-z]+[A-Z][a-zA-Z]+__[A-Z][a-zA-Z]+[A-Z][a-zA-Z]+_[0-9a-f]{16}"),
-            "Custom attribute content is not deterministic nonsense text");
+        require(value.matches("Synthetic metadata decoy(?: \\| [A-Z][a-z]+ [A-Z][a-z]+){8}"),
+            "Custom attribute filler is not in the expected form");
     }
 
     private static MethodNode method(ClassNode node, String name) {

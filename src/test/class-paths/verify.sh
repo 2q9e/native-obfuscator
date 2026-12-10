@@ -55,6 +55,97 @@ if "$tool" generate-class-map "${alias_args[@]}" --seed 42 --style unknown > "$w
 fi
 grep -q -- '--style must be absurd' "$work/rejected.log"
 
+mkdir "$work/relocation-classes"
+cat > "$work/PackagePeer.java" <<'JAVA'
+package sensitive.engine;
+
+public class PackagePeer {
+    static class Child {
+        static class Grandchild {}
+    }
+
+    public static void main(String[] args) {
+        if (!PackagePeer.class.getPackage().isAnnotationPresent(Deprecated.class)
+            || Child.Grandchild.class.getDeclaringClass() != Child.class)
+            throw new AssertionError("relocated package or nested metadata");
+    }
+}
+JAVA
+printf '@Deprecated\npackage sensitive.engine;\n' > "$work/package-info.java"
+"$jdk/javac" --release 21 -d "$work/relocation-classes" "$work/PackagePeer.java" "$work/package-info.java"
+cp "$work/input.jar" "$work/relocation-input.jar"
+"$jdk/jar" --update --file "$work/relocation-input.jar" -C "$work/relocation-classes" .
+relocate_args=(--relocate-packages --input "$work/relocation-input.jar" --seed 42)
+"$tool" generate-class-map "${relocate_args[@]}" --include sensitive/engine/HiddenLogic > "$work/relocation.map"
+"$tool" generate-class-map "${relocate_args[@]}" --include 'sensitive/engine/HiddenLogic$1Local' \
+    --include sensitive/engine/PackagePeer > "$work/repeated-relocation.map"
+cmp "$work/relocation.map" "$work/repeated-relocation.map"
+"$tool" strip-metadata --input "$work/relocation-input.jar" --output "$work/relocated.jar" \
+    --class-map "$work/relocation.map"
+python3 - "$work" > "$work/relocated-names" <<'PY'
+import re, sys
+from pathlib import Path
+from zipfile import ZipFile
+
+work = Path(sys.argv[1])
+prefix = 'sensitive/engine/'
+aliases = {old.removeprefix(prefix): new for old, new in
+           (line.split('=') for line in (work / 'relocation.map').read_text().splitlines())}
+assert set(aliases) == {'HiddenLogic', 'HiddenLogic$1', 'HiddenLogic$1Local', 'HiddenLogic$Member',
+                        'PackagePeer', 'PackagePeer$Child', 'PackagePeer$Child$Grandchild', 'package-info'}, aliases
+package, = {alias.rsplit('/', 1)[0] for alias in aliases.values()}
+assert re.fullmatch(r'p[0-9a-f]{16}', package), package
+assert aliases['package-info'] == f'{package}/package-info'
+hidden = aliases['HiddenLogic']
+identifier = r'(?:[BDFGHJKLMNPQRSTVWXYZ][2-9]){7}'
+assert re.fullmatch(re.escape(hidden) + r'\$[1-9][0-9]*', aliases['HiddenLogic$1'])
+member, = re.fullmatch(re.escape(hidden) + rf'\$({identifier})', aliases['HiddenLogic$Member']).groups()
+local, = re.fullmatch(re.escape(hidden) + rf'\$[1-9][0-9]*({identifier})', aliases['HiddenLogic$1Local']).groups()
+assert aliases['PackagePeer$Child$Grandchild'].startswith(aliases['PackagePeer$Child'] + '$')
+with ZipFile(work / 'relocated.jar') as jar:
+    names = set(jar.namelist())
+    assert {alias + '.class' for alias in aliases.values()} <= names, names
+    assert not any(name.startswith('sensitive/') for name in names), names
+    for name in names:
+        if name.endswith('.class'):
+            data = jar.read(name)
+            for original in (b'HiddenLogic', b'PackagePeer', b'Member', b'Local', b'Child', b'Grandchild'):
+                utf8_entry = b'\x01' + len(original).to_bytes(2, 'big') + original
+                assert utf8_entry not in data, (name, original)
+print(member, local, aliases['PackagePeer'].replace('/', '.'), package)
+PY
+read -r relocated_member relocated_local relocated_peer relocated_package < "$work/relocated-names"
+"$jdk/java" -Xverify:all -jar "$work/relocated.jar" "$relocated_member" "$relocated_local" > "$work/relocated-output"
+cmp "$work/expected" "$work/relocated-output"
+"$jdk/java" -Xverify:all -cp "$work/relocated.jar" "$relocated_peer"
+
+printf 'sensitive/engine/\n' > "$work/relocation.rules"
+if "$tool" audit-release --input "$work/relocation-input.jar" --rules "$work/relocation.rules" --scan-paths \
+    > "$work/original-audit.json"; then
+    echo 'Original class paths unexpectedly passed the release audit' >&2
+    exit 1
+fi
+grep -q '"status":"review-required"' "$work/original-audit.json"
+grep -q 'fixture/Launcher.class' "$work/original-audit.json"
+"$tool" audit-release --input "$work/relocated.jar" --rules "$work/relocation.rules" --scan-paths \
+    > "$work/relocated-audit.json"
+grep -q '"status":"clean"' "$work/relocated-audit.json"
+
+mkdir -p "$work/package-collision/${relocated_package^^}"
+printf 'occupied destination' > "$work/package-collision/${relocated_package^^}/resource.txt"
+"$jdk/jar" --update --file "$work/relocation-input.jar" -C "$work/package-collision" .
+"$tool" generate-class-map "${relocate_args[@]}" --include sensitive/engine/HiddenLogic > "$work/package-collision.map"
+if grep -q "=${relocated_package}/" "$work/package-collision.map"; then
+    echo 'Relocation reused a case-insensitive package path' >&2
+    exit 1
+fi
+if "$tool" generate-class-map "${relocate_args[@]}" --include fixture/Launcher > "$work/rejected.map" 2> "$work/rejected.log"; then
+    echo 'Relocation of an externally registered class unexpectedly succeeded' >&2
+    exit 1
+fi
+[[ ! -s "$work/rejected.map" ]]
+grep -q 'externally registered class: fixture/Launcher' "$work/rejected.log"
+
 for package in q7 sensitive/engine; do
     cat > "$work/class.map" <<MAP
 sensitive/engine/HiddenLogic=$package/A8

@@ -1,5 +1,7 @@
 package dev.nativeobfuscator;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -47,10 +49,10 @@ final class ReleaseAudit {
     }
 
     static Result scan(Path jar, Path rules) throws IOException {
-        return scan(jar, rules, false);
+        return scan(jar, rules, false, false);
     }
 
-    static Result scan(Path jar, Path rules, boolean scanNative) throws IOException {
+    static Result scan(Path jar, Path rules, boolean scanNative, boolean scanPaths) throws IOException {
         var literals = readRules(rules);
         var matcher = new LiteralMatcher(literals);
         var nativeMatcher = scanNative ? new LiteralMatcher(literals,
@@ -75,30 +77,25 @@ final class ReleaseAudit {
             entryNumber++;
             String name = entry.getKey();
             byte[] bytes = entry.getValue();
-            long matched;
+            long matched = scanPaths ? matcher.matches(name) : 0;
             if (name.endsWith(".class")) {
                 try {
-                    matched = classStrings(bytes, matcher);
-                } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+                    matched |= scanPaths ? classUtf8(bytes, matcher) : classStrings(bytes, matcher);
+                } catch (IOException | IllegalArgumentException | IndexOutOfBoundsException error) {
                     throw new IOException("Could not inspect JVM constants in " + entryLabel(name, entryNumber, matcher));
                 }
                 classFiles++;
             } else if (isText(name)) {
-                try {
-                    if (bytes.length > MAX_TEXT_BYTES) {
-                        unscannedText.add(entryLabel(name, entryNumber, matcher));
-                        checkReportLimit(findings.size() + unscannedText.size());
-                        continue;
-                    }
-                    matched = matcher.matches(utf8(bytes));
-                } catch (CharacterCodingException error) {
+                String text = bytes.length <= MAX_TEXT_BYTES ? readableText(bytes) : null;
+                if (text == null) {
                     unscannedText.add(entryLabel(name, entryNumber, matcher));
                     checkReportLimit(findings.size() + unscannedText.size());
-                    continue;
+                } else {
+                    matched |= matcher.matches(text);
+                    textResources++;
                 }
-                textResources++;
             } else if (nativeMatcher != null && isNative(name)) {
-                matched = nativeMatcher.matches(bytes);
+                matched |= nativeMatcher.matches(bytes);
                 nativeLibraries++;
             } else if (nativeMatcher != null && name.startsWith("META-INF/native-obfuscator/")
                     && name.endsWith("/" + NativeBundle.NAME)) {
@@ -109,13 +106,12 @@ final class ReleaseAudit {
                     throw new IOException("Could not inspect native bundle in " + entryLabel(name, entryNumber, matcher));
                 }
                 for (var library : libraries.entrySet()) {
-                    addFindings(findings, literals, nativeMatcher.matches(library.getValue()),
+                    long libraryMatches = nativeMatcher.matches(library.getValue());
+                    if (scanPaths) libraryMatches |= matcher.matches(library.getKey());
+                    addFindings(findings, literals, libraryMatches,
                         entryLabel(name + "!/" + library.getKey(), entryNumber, matcher), unscannedText.size());
                     nativeLibraries++;
                 }
-                continue;
-            } else {
-                continue;
             }
 
             if (matched != 0)
@@ -178,6 +174,20 @@ final class ReleaseAudit {
         return matched;
     }
 
+    private static long classUtf8(byte[] bytes, LiteralMatcher matcher) throws IOException {
+        var reader = new ClassReader(bytes);
+        long matched = 0;
+        for (int index = 1; index < reader.getItemCount(); index++) {
+            int offset = reader.getItem(index);
+            if (offset == 0 || reader.readByte(offset - 1) != CONSTANT_UTF8) continue;
+            int length = reader.readUnsignedShort(offset);
+            if (length > bytes.length - offset - 2) throw new IOException("Invalid UTF-8 constant length");
+            var input = new DataInputStream(new ByteArrayInputStream(bytes, offset, length + 2));
+            matched |= matcher.matches(input.readUTF());
+        }
+        return matched;
+    }
+
     private record Literal(int line, String value) {}
 
     private static List<Literal> readRules(Path path) throws IOException {
@@ -212,6 +222,14 @@ final class ReleaseAudit {
         }
         if (rules.isEmpty()) throw new IOException("Release audit requires at least one literal rule");
         return rules;
+    }
+
+    private static String readableText(byte[] bytes) {
+        try {
+            return utf8(bytes);
+        } catch (CharacterCodingException error) {
+            return null;
+        }
     }
 
     private static String utf8(byte[] bytes) throws CharacterCodingException {

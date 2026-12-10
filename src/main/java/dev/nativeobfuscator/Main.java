@@ -45,10 +45,10 @@ public final class Main {
                   native-obfuscator --version
                   native-obfuscator inspect-jar --input IN.jar
                   native-obfuscator read-watermark --input RELEASE.jar
-                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' --seed UINT64 [--style absurd]
+                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' [--include GLOB] --seed UINT64 [--style absurd] [--relocate-packages]
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
-                  native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt [--scan-native]
+                  native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt [--scan-native] [--scan-paths]
                   native-obfuscator manifest-release --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator verify-release-manifest --manifest RELEASE.json --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator attest --input ARTIFACT --output ATTESTATION.json --private-key PRIVATE.pem
@@ -147,9 +147,9 @@ public final class Main {
             if (arguments[0].equals("protect-jvm") || arguments[0].equals("verify-jvm"))
                 return runJvmArchive(arguments, gson);
             if (arguments[0].equals("audit-release")) {
-                var options = fileOptions(arguments, Set.of("--input", "--rules"), Set.of("--scan-native"));
+                var options = fileOptions(arguments, Set.of("--input", "--rules"), Set.of("--scan-native", "--scan-paths"));
                 var report = ReleaseAudit.scan(path(options, "--input"), path(options, "--rules"),
-                    options.containsKey("--scan-native"));
+                    options.containsKey("--scan-native"), options.containsKey("--scan-paths"));
                 System.out.println(gson.toJson(Map.of("status", report.clean() ? "clean" : "review-required",
                     "audit", report)));
                 return report.clean() ? 0 : 1;
@@ -212,10 +212,16 @@ public final class Main {
     private static int runClassMapPlan(String[] arguments) throws IOException {
         var options = new HashMap<String, String>();
         var includes = new ArrayList<Pattern>();
-        for (int index = 1; index < arguments.length; index += 2) {
+        boolean relocatePackages = false;
+        for (int index = 1; index < arguments.length; index++) {
             String option = arguments[index];
+            if (option.equals("--relocate-packages")) {
+                if (relocatePackages) throw new IllegalArgumentException("Repeated option " + option);
+                relocatePackages = true;
+                continue;
+            }
             if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
-            String value = arguments[index + 1];
+            String value = arguments[++index];
             switch (option) {
                 case "--include" -> includes.add(glob(value));
                 case "--input", "--seed", "--style" -> {
@@ -230,7 +236,10 @@ public final class Main {
         String style = options.get("--style");
         if (style != null && !style.equals("absurd"))
             throw new IllegalArgumentException("--style must be absurd");
-        var aliases = ClassAliasPlan.plan(Archive.read(path(options, "--input")), includes, seed, style != null);
+        var entries = Archive.read(path(options, "--input"));
+        var aliases = relocatePackages
+            ? ClassAliasPlan.planRelocation(entries, includes, seed, style != null)
+            : ClassAliasPlan.plan(entries, includes, seed, style != null);
         var mapping = new StringBuilder();
         aliases.forEach((owner, alias) -> mapping.append(owner).append('=').append(alias).append('\n'));
         System.out.write(mapping.toString().getBytes(StandardCharsets.UTF_8));

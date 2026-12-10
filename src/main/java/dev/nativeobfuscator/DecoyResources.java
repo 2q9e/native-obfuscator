@@ -16,6 +16,7 @@ final class DecoyResources {
     static final int MAX_COUNT = 1_000;
     static final int MAX_RESOURCE_BYTES = 512;
 
+    private static final int MAX_FILENAME_BYTES = 192;
     private static final long SEED_DOMAIN = 0x6d6574612d646563L;
     private static final String META_INF_FILE = "meta-inf";
     private static final String META_INF_PREFIX = META_INF_FILE + "/";
@@ -53,17 +54,23 @@ final class DecoyResources {
         var random = new SplittableRandom(seed ^ SEED_DOMAIN);
         var resources = new LinkedHashMap<String, byte[]>(count);
         for (int index = 0; index < count; index++) {
-            String adjective = ADJECTIVES[random.nextInt(ADJECTIVES.length)];
-            String noun = NOUNS[random.nextInt(NOUNS.length)];
-            String suffix = Long.toUnsignedString(random.nextLong(), 36);
-            String stem = "META-INF/" + adjective + "-" + noun + "-" + suffix + "-"
-                + Integer.toString(index, 36);
+            var name = new StringBuilder("META-INF/synthetic-decoy--");
+            for (int phrase = 0; phrase < 7; phrase++) {
+                name.append(ADJECTIVES[random.nextInt(ADJECTIVES.length)])
+                    .append('-').append(NOUNS[random.nextInt(NOUNS.length)])
+                    .append("--");
+            }
+            String stem = name.append(Long.toUnsignedString(random.nextLong(), 36))
+                .append('-').append(Integer.toString(index, 36)).toString();
             String path = stem + ".txt";
             for (int collision = 1; !reserved.add(path.toLowerCase(Locale.ROOT)); collision++) {
                 if (collision == Integer.MAX_VALUE)
                     throw new IOException("Unable to find an unused META-INF resource name");
                 path = stem + "-" + Integer.toString(collision, 36) + ".txt";
             }
+            // The ASCII filename includes the extension and any collision suffix.
+            if (path.length() - META_INF_PREFIX.length() > MAX_FILENAME_BYTES)
+                throw new IOException("Generated resource decoy filename exceeds the size limit");
 
             byte[] payload = payload(random);
             resources.put(path, payload);

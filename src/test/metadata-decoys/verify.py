@@ -96,6 +96,20 @@ def checks(tool, work):
     assert report["transformations"]["metadataDecoyResources"] == 128, report
     assert report["transformations"]["metadataDecoyClasses"] >= 1, report
     original_files, decorated_files = entries(original), entries(decorated)
+    rules = work / "path-rules.txt"
+    rules.write_text("Kernel.java\nfixture/Kernel\nprivate-build/\n", encoding="utf-8")
+    audit_input = work / "path-audit-input.jar"
+    write_jar(audit_input, original_files | {"private-build/unused.bin": b"binary", "private-build/empty/": b""})
+    assert json.loads(run(tool, "audit-release", "--input", audit_input, "--rules", rules))["status"] == "clean"
+    path_audit = json.loads(run(tool, "audit-release", "--input", audit_input, "--rules", rules,
+                                "--scan-paths", expected=1))
+    findings = path_audit["audit"]["findings"]
+    assert {finding["ruleLine"] for finding in findings} == {1, 2, 3}, findings
+    private_entries = [finding["entry"] for finding in findings if finding["ruleLine"] == 3]
+    assert len(private_entries) == 2 and all("name withheld" in entry for entry in private_entries), findings
+    assert "fixture/Kernel" not in json.dumps(path_audit), path_audit
+    assert json.loads(run(tool, "audit-release", "--input", decorated, "--rules", rules,
+                          "--scan-paths"))["status"] == "clean"
     alias_entry = alias + ".class"
     assert alias_entry in decorated_files and owner + ".class" not in decorated_files
     assert b"Kernel.java" not in decorated_files[alias_entry]
@@ -104,10 +118,16 @@ def checks(tool, work):
     assert b"SourceFile" not in decorated_files["Fixture.class"]
     assert decorated_files["fabric.mod.json"] == original_files["fabric.mod.json"]
     verbose = run(java_tool("javap"), "-v", "-classpath", decorated, alias.replace("/", "."))
-    source = re.search(r'^SourceFile: "([A-Za-z0-9_.-]+)"$', verbose, re.MULTILINE)
+    source = re.search(r'^SourceFile: "(SyntheticDecoy__(?:[A-Z][a-z]+[A-Z][a-z]+__){8}[0-9a-f]{24}\.java)"$',
+                       verbose, re.MULTILINE)
     assert source, verbose
+    assert 140 <= len(source[1]) <= 224, source[1]
     resources = sorted(decorated_files.keys() - original_files.keys() - {alias_entry})
-    assert len(resources) == 128 and all(path.startswith("META-INF/") for path in resources), resources
+    assert len(resources) == 128, resources
+    for path in resources:
+        assert re.fullmatch(r"META-INF/synthetic-decoy--(?:[a-z]+-[a-z]+--){7}[0-9a-z]{1,13}-[0-9a-z]{1,2}\.txt",
+                            path), path
+        assert 100 <= len(path.removeprefix("META-INF/")) <= 192, path
     assert all(0 < len(decorated_files[path]) <= 512 for path in resources)
     assert run(*jvm, decorated) == baseline
     run(tool, "verify-jvm", *common, "--staged", decorated)
