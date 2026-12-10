@@ -1,0 +1,19 @@
+plugins {
+    id 'java-gradle-plugin'
+}
+
+group = 'dev.nativeobfuscator'
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+gradlePlugin {
+    plugins {
+        nativeObfuscator {
+            id = 'dev.nativeobfuscator'
+            implementationClass = 'dev.nativeobfuscator.gradle.NativeObfuscatorPlugin'
+        }
+    }
+}
