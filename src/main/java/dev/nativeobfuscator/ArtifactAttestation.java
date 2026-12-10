@@ -17,13 +17,16 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -88,15 +91,62 @@ final class ArtifactAttestation {
         return requireMatch(expected, digest(jar));
     }
 
-    static Result verifyAndCopy(Path jar, Path attestation, Path publicKey, String pinnedHash, Path snapshot)
-            throws IOException {
-        return verifyAndCopy(jar, attestation, publicKey, pinnedHash, snapshot, Archive.FILE_SIZE_LIMIT);
+    record Trust(List<Path> attestations, List<Path> publicKeys, int threshold) {
+        private static final int LIMIT = 16;
+
+        Trust {
+            attestations = List.copyOf(attestations);
+            publicKeys = List.copyOf(publicKeys);
+            if (threshold < 1 || threshold > publicKeys.size() || threshold > attestations.size()
+                    || publicKeys.size() > LIMIT || attestations.size() > LIMIT)
+                throw new IllegalArgumentException("The signature threshold must be met by 1 to 16 keys and attestations");
+        }
+
+        Result verify(Path artifact) throws IOException {
+            if (attestations.size() == 1 && publicKeys.size() == 1)
+                return verifyStatement(artifact, attestations.getFirst(), publicKeys.getFirst());
+            try {
+                var files = new HashSet<Path>();
+                var keys = new HashSet<PublicKey>();
+                for (Path path : publicKeys) {
+                    Path key = regularFile(path, "Public key");
+                    checkDistinct(artifact, key);
+                    files.add(key);
+                    if (!keys.add(readPublicKey(key))) throw new IOException("Duplicate trusted public key");
+                }
+                var approved = new HashSet<PublicKey>();
+                var signatures = new HashSet<String>();
+                Result expected = null;
+                for (Path path : attestations) {
+                    Path sidecar = regularFile(path, "Attestation");
+                    checkDistinct(artifact, sidecar);
+                    if (!files.add(sidecar)) throw new IOException("Duplicate public key or attestation path");
+                    var document = readDocument(sidecar);
+                    var identity = new Result(document.bytes(), document.sha256());
+                    if (expected != null && !expected.equals(identity))
+                        throw new IOException("Attestations describe different artifacts");
+                    expected = identity;
+                    if (!signatures.add(document.signature())) continue;
+                    for (PublicKey key : keys) {
+                        if (!approved.contains(key) && verifies(key, identity, document.signature())) {
+                            approved.add(key);
+                            break;
+                        }
+                    }
+                }
+                if (approved.size() < threshold)
+                    throw new IOException("Attestation signature threshold was not met by distinct trusted keys");
+                return expected;
+            } catch (GeneralSecurityException failure) {
+                throw new IOException("Could not verify the Ed25519 attestation signatures", failure);
+            }
+        }
     }
 
-    static Result verifyAndCopy(Path jar, Path attestation, Path publicKey, String pinnedHash, Path snapshot, long limit)
+    static Result verifyAndCopy(Path jar, Trust trust, String pinnedHash, Path snapshot, long limit)
             throws IOException {
         jar = regularFile(jar, "Artifact");
-        Result expected = verifyStatement(jar, attestation, publicKey);
+        Result expected = trust.verify(jar);
         requirePin(expected, pinnedHash);
         if (expected.bytes() > limit) throw new IOException("Attested artifact exceeds the snapshot size limit");
         return copyVerified(jar, expected, snapshot);
@@ -132,18 +182,29 @@ final class ArtifactAttestation {
 
         var document = readDocument(attestation);
         var expected = new Result(document.bytes(), document.sha256());
-        byte[] key = readPem(publicKey, "PUBLIC KEY");
         try {
-            var verifier = Signature.getInstance(ALGORITHM);
-            verifier.initVerify(KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(key)));
-            verifier.update(payload(expected));
-            if (!verifier.verify(decodeBase64(document.signature())))
+            if (!verifies(readPublicKey(publicKey), expected, document.signature()))
                 throw new IOException("Attestation signature does not match the trusted public key");
         } catch (GeneralSecurityException failure) {
             throw new IOException("Could not verify the Ed25519 attestation signature", failure);
         }
 
         return expected;
+    }
+
+    private static PublicKey readPublicKey(Path path) throws IOException, GeneralSecurityException {
+        return KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(readPem(path, "PUBLIC KEY")));
+    }
+
+    private static boolean verifies(PublicKey key, Result artifact, String signature) throws GeneralSecurityException {
+        var verifier = Signature.getInstance(ALGORITHM);
+        verifier.initVerify(key);
+        verifier.update(payload(artifact));
+        try {
+            return verifier.verify(decodeBase64(signature));
+        } catch (java.security.SignatureException invalid) {
+            return false;
+        }
     }
 
     private static Result requireMatch(Result expected, Result actual) throws IOException {

@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -10,11 +11,14 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -30,55 +34,119 @@ final class VerifiedLaunch {
 
     private VerifiedLaunch() {}
 
-    static int run(Path source, Path attestation, Path publicKey, Path inventory, String pin,
-            int integrityInterval, List<String> arguments) throws IOException, InterruptedException {
-        try (var workspace = new Workspace(privateWorkspace())) {
-            LaunchSet prepared = inventory == null
-                ? standalone(source, attestation, publicKey, pin, workspace.path())
-                : bundle(source, inventory, attestation, publicKey, pin, workspace.path());
-            return launch(prepared, workspace, integrityInterval, arguments);
+    record Policy(ArtifactAttestation.Trust trust, Path inventory, String pin, Long minimumSequence,
+            String jarPublisher, Path snapshotDirectory, Path kernelTool, int interval, boolean json) {}
+
+    static int run(Path source, Policy policy, List<String> arguments) throws IOException, InterruptedException {
+        try {
+            return runChecked(source, policy, arguments);
+        } catch (IOException failure) {
+            if (!policy.json()) throw failure;
+            var detail = failure instanceof IntegrityFailure report ? report
+                : new IntegrityFailure("launch", "workspace-or-process", source, failure);
+            System.err.println(new Gson().toJson(new Report("integrity-failure", detail.phase, detail.check,
+                String.valueOf(detail.subject.getFileName()), detail.getCause().getMessage())));
+            return 1;
         }
     }
 
-    private static LaunchSet standalone(Path source, Path attestation, Path publicKey, String pin, Path workspace)
-            throws IOException {
-        String name = "application.jar";
-        Path snapshot = workspace.resolve(name);
-        var verified = ArtifactAttestation.verifyAndCopy(source, attestation, publicKey, pin, snapshot);
-        protectSnapshot(snapshot);
-        VerifiedClasspath.verify(workspace, name, Set.of(name), false);
-        System.err.println("Verified launch SHA-256 " + verified.sha256());
-        return new LaunchSet(snapshot, List.of(new Snapshot(snapshot, verified)));
+    private static int runChecked(Path source, Policy policy, List<String> arguments)
+            throws IOException, InterruptedException {
+        KernelSnapshot kernel = policy.kernelTool() == null ? null : KernelSnapshot.open(policy.kernelTool());
+        try (var workspace = new Workspace(privateWorkspace(policy.snapshotDirectory()))) {
+            LaunchSet prepared;
+            try {
+                prepared = policy.inventory() == null ? standalone(source, policy, workspace.path(), kernel)
+                    : bundle(source, policy, workspace.path(), kernel);
+                prepared.verifyDirectory(workspace, "startup");
+            } catch (IntegrityFailure failure) {
+                throw failure;
+            } catch (IOException failure) {
+                throw new IntegrityFailure("startup", "release-authentication", source, failure);
+            }
+            System.err.println(prepared.confirmation());
+            return launch(prepared, workspace, kernel, policy.interval(), arguments);
+        }
     }
 
-    private static LaunchSet bundle(Path source, Path inventory, Path attestation, Path publicKey, String pin,
-            Path workspace) throws IOException {
+    private static LaunchSet standalone(Path source, Policy policy, Path workspace, KernelSnapshot kernel)
+            throws IOException, InterruptedException {
+        String name = "application.jar";
+        Path snapshot = workspace.resolve(name);
+        var verified = ArtifactAttestation.verifyAndCopy(source, policy.trust(), policy.pin(), snapshot, Archive.FILE_SIZE_LIMIT);
+        var staged = stage(snapshot, verified, policy.jarPublisher(), kernel);
+        VerifiedClasspath.verify(workspace, name, Set.of(name), false);
+        return new LaunchSet(snapshot, List.of(staged), "Verified launch SHA-256 " + verified.sha256());
+    }
+
+    private static LaunchSet bundle(Path source, Policy policy, Path workspace, KernelSnapshot kernel)
+            throws IOException, InterruptedException {
         Path manifestSnapshot = workspace.resolve("release.json");
-        var verified = ArtifactAttestation.verifyAndCopy(inventory, attestation, publicKey,
-            pin, manifestSnapshot, ReleaseManifest.MAX_MANIFEST_BYTES);
-        protectSnapshot(manifestSnapshot);
-        var artifacts = ReleaseManifest.read(manifestSnapshot);
-        source = source.toAbsolutePath().normalize();
+        var verified = ArtifactAttestation.verifyAndCopy(policy.inventory(), policy.trust(), policy.pin(), manifestSnapshot,
+            ReleaseManifest.MAX_MANIFEST_BYTES);
+        var inventorySnapshot = stage(manifestSnapshot, verified, null, kernel);
+        var inventory = ReleaseManifest.read(manifestSnapshot);
+        if (policy.minimumSequence() != null && (inventory.sequence() == null
+                || inventory.sequence() < policy.minimumSequence())) {
+            throw new IntegrityFailure("startup", "release-sequence", manifestSnapshot,
+                new IOException("Signed release sequence is missing or below the trusted minimum " + policy.minimumSequence()));
+        }
+        var artifacts = inventory.artifacts();
         String main = source.getFileName() == null ? "" : source.getFileName().toString();
         if (!artifacts.containsKey(main))
             throw new IOException("Main JAR is absent from the signed release inventory: " + main);
         for (String name : artifacts.keySet()) VerifiedClasspath.requireName(name);
         var snapshots = new ArrayList<Snapshot>();
-        snapshots.add(new Snapshot(manifestSnapshot, verified));
+        snapshots.add(inventorySnapshot);
         for (var artifact : artifacts.values()) {
             Path path = source.resolveSibling(artifact.name());
             Path snapshot = workspace.resolve(artifact.name());
+            ArtifactAttestation.Result identity;
             try {
-                var identity = ArtifactAttestation.copyVerified(path, artifact.identity(), snapshot);
-                protectSnapshot(snapshot);
-                snapshots.add(new Snapshot(snapshot, identity));
+                identity = ArtifactAttestation.copyVerified(path, artifact.identity(), snapshot);
             } catch (IOException failure) {
-                throw new IOException("Could not verify release member " + artifact.name() + ": " + failure.getMessage(), failure);
+                throw new IntegrityFailure("startup", "release-member", path, failure);
             }
+            snapshots.add(stage(snapshot, identity, policy.jarPublisher(), kernel));
         }
         VerifiedClasspath.verify(workspace, main, artifacts.keySet(), true);
-        System.err.println("Verified launch inventory SHA-256 " + verified.sha256());
-        return new LaunchSet(workspace.resolve(main), List.copyOf(snapshots));
+        return new LaunchSet(workspace.resolve(main), List.copyOf(snapshots),
+            "Verified launch inventory SHA-256 " + verified.sha256());
+    }
+
+    private static Snapshot stage(Path path, ArtifactAttestation.Result identity, String publisher, KernelSnapshot kernel)
+            throws IOException, InterruptedException {
+        String measurement = null;
+        try {
+            if (kernel != null) measurement = kernel.protect(path, identity);
+            protectSnapshot(path);
+        } catch (IOException failure) {
+            throw new IntegrityFailure("startup", "snapshot-protection", path, failure);
+        }
+        if (publisher != null) {
+            try {
+                JarPublisher.verify(path, publisher);
+            } catch (IOException failure) {
+                throw new IntegrityFailure("startup", "jar-publisher", path, failure);
+            }
+        }
+        return new Snapshot(path, identity, Metadata.read(path, false), measurement);
+    }
+
+    private record Report(String status, String phase, String check, String path, String reason) {}
+
+    private static final class IntegrityFailure extends IOException {
+        private final String phase;
+        private final String check;
+        private final Path subject;
+
+        private IntegrityFailure(String phase, String check, Path subject, Throwable failure) {
+            super((phase.equals("runtime") ? "Runtime integrity check failed for " : "Verified launch rejected ")
+                + subject.getFileName() + ": " + failure.getMessage(), failure);
+            this.phase = phase;
+            this.check = check;
+            this.subject = subject;
+        }
     }
 
     private static void protectSnapshot(Path snapshot) throws IOException {
@@ -88,43 +156,83 @@ final class VerifiedLaunch {
             requireOwnerOnlyAcl(Files.getFileAttributeView(snapshot, AclFileAttributeView.class));
     }
 
-    private static void requirePrivateAccess(Path path, Set<PosixFilePermission> permissions) throws IOException {
-        var posix = Files.getFileAttributeView(path, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (posix == null) {
-            requireOwnerOnlyAcl(Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS));
-        } else if (!posix.readAttributes().permissions().equals(permissions)) {
-            throw new IOException("Private snapshot permissions changed");
+    private record Metadata(UserPrincipal owner, GroupPrincipal group, Object fileKey, List<AclEntry> acl) {
+        static Metadata read(Path path, boolean directory) throws IOException {
+            var posix = Files.getFileAttributeView(path, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (posix != null) {
+                var attributes = posix.readAttributes();
+                requireType(attributes, directory);
+                var permissions = directory ? WORKSPACE_PERMISSIONS : SNAPSHOT_PERMISSIONS;
+                if (!attributes.permissions().equals(permissions))
+                    throw new IOException("Private snapshot permissions changed");
+                return new Metadata(attributes.owner(), attributes.group(), attributes.fileKey(), List.of());
+            }
+            var acl = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            requireOwnerOnlyAcl(acl);
+            var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            requireType(attributes, directory);
+            return new Metadata(acl.getOwner(), null, attributes.fileKey(), List.copyOf(acl.getAcl()));
+        }
+
+        private static void requireType(BasicFileAttributes attributes, boolean directory) throws IOException {
+            if (directory ? !attributes.isDirectory() : !attributes.isRegularFile())
+                throw new IOException("Invalid private snapshot filesystem entry type");
         }
     }
 
-    private record Snapshot(Path path, ArtifactAttestation.Result identity) {}
-
-    private record LaunchSet(Path executable, List<Snapshot> snapshots) {
-        void verify(Workspace workspace) throws IOException {
-            Path checking = workspace.path();
+    private record Snapshot(Path path, ArtifactAttestation.Result identity, Metadata metadata, String measurement) {
+        void verify(KernelSnapshot kernel) throws IOException, InterruptedException {
             try {
-                workspace.requireOriginalDirectory();
-                requirePrivateAccess(checking, WORKSPACE_PERMISSIONS);
-                for (Snapshot snapshot : snapshots) {
-                    checking = snapshot.path();
-                    requirePrivateAccess(checking, SNAPSHOT_PERMISSIONS);
-                    ArtifactAttestation.verifyContents(checking, snapshot.identity());
-                }
+                var before = Metadata.read(path, false);
+                if (!Objects.equals(before.owner(), metadata.owner()) || !Objects.equals(before.group(), metadata.group())
+                        || !before.acl().equals(metadata.acl()))
+                    throw new IOException("Private snapshot owner, group or ACL changed");
+                if (kernel == null) ArtifactAttestation.verifyContents(path, identity);
+                else kernel.requireMeasurement(path, measurement);
+                if (!before.equals(metadata) || !before.equals(Metadata.read(path, false)))
+                    throw new IOException("Private snapshot identity changed");
             } catch (IOException | SecurityException failure) {
-                throw new IOException("Runtime integrity check failed for " + checking.getFileName() + ": "
-                    + failure.getMessage(), failure);
+                throw new IntegrityFailure("runtime", "snapshot", path, failure);
             }
         }
     }
 
-    private record Workspace(Path path, Object fileKey) implements AutoCloseable {
+    private record LaunchSet(Path executable, List<Snapshot> snapshots, String confirmation) {
+        void verifyDirectory(Workspace workspace, String phase) throws IOException {
+            try {
+                workspace.requireOriginalDirectory();
+                if (!workspace.metadata().equals(Metadata.read(workspace.path(), true)))
+                    throw new IOException("Private snapshot directory owner, group or ACL changed");
+                var expected = new HashSet<Path>();
+                for (Snapshot snapshot : snapshots) expected.add(snapshot.path());
+                try (var entries = Files.newDirectoryStream(workspace.path())) {
+                    for (Path entry : entries) {
+                        if (!expected.remove(entry))
+                            throw new IOException("Unexpected private snapshot entry: " + entry.getFileName());
+                    }
+                }
+                if (!expected.isEmpty())
+                    throw new IOException("Missing private snapshot entry: " + expected.iterator().next().getFileName());
+            } catch (IOException | SecurityException failure) {
+                throw new IntegrityFailure(phase, "directory", workspace.path(), failure);
+            }
+        }
+
+        void verify(Workspace workspace, KernelSnapshot kernel) throws IOException, InterruptedException {
+            verifyDirectory(workspace, "runtime");
+            for (Snapshot snapshot : snapshots) snapshot.verify(kernel);
+            verifyDirectory(workspace, "runtime");
+        }
+    }
+
+    private record Workspace(Path path, Metadata metadata) implements AutoCloseable {
         Workspace(Path path) throws IOException {
-            this(path, Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey());
+            this(path, Metadata.read(path, true));
         }
 
         void requireOriginalDirectory() throws IOException {
             var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!attributes.isDirectory() || !Objects.equals(fileKey, attributes.fileKey()))
+            if (!attributes.isDirectory() || !Objects.equals(metadata.fileKey(), attributes.fileKey()))
                 throw new IOException("Private snapshot directory was replaced");
         }
 
@@ -139,8 +247,8 @@ final class VerifiedLaunch {
         }
     }
 
-    private static Path privateWorkspace() throws IOException {
-        Path temporary = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
+    private static Path privateWorkspace(Path parent) throws IOException {
+        Path temporary = (parent == null ? Path.of(System.getProperty("java.io.tmpdir")) : parent).toRealPath();
         if (Files.getFileStore(temporary).supportsFileAttributeView("posix"))
             return Files.createTempDirectory(temporary, "native-obfuscator-launch-",
                 PosixFilePermissions.asFileAttribute(WORKSPACE_PERMISSIONS));
@@ -168,12 +276,17 @@ final class VerifiedLaunch {
             throw new IOException("Verified launch requires an owner-only snapshot ACL");
     }
 
-    private static int launch(LaunchSet prepared, Workspace workspace, int integrityInterval, List<String> arguments)
+    private static int launch(LaunchSet prepared, Workspace workspace, KernelSnapshot kernel, int integrityInterval,
+            List<String> arguments)
             throws IOException, InterruptedException {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
         Path java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
-        var command = new ArrayList<>(List.of(java.toString(), "-Xverify:all",
-            "--enable-native-access=ALL-UNNAMED", "-jar", prepared.executable().toString()));
+        var command = new ArrayList<>(List.of(java.toString(), "-Xverify:all", "--enable-native-access=ALL-UNNAMED"));
+        if (kernel != null) {
+            command.add("-Dnativeobfuscator.integrity.tool=" + kernel.tool());
+            command.add("-Dnativeobfuscator.integrity.directory=" + workspace.path().getParent());
+        }
+        command.addAll(List.of("-jar", prepared.executable().toString()));
         command.addAll(arguments);
         var builder = new ProcessBuilder(command).inheritIO();
         builder.environment().keySet().removeIf(name -> {
@@ -195,7 +308,7 @@ final class VerifiedLaunch {
         try {
             while (true) {
                 boolean exited = child.waitFor(integrityInterval, TimeUnit.SECONDS);
-                prepared.verify(workspace);
+                prepared.verify(workspace, kernel);
                 if (exited) return child.exitValue();
             }
         } finally {

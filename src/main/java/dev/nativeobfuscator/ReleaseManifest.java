@@ -33,19 +33,23 @@ final class ReleaseManifest {
         ArtifactAttestation.Result identity() { return new ArtifactAttestation.Result(bytes, sha256); }
     }
     private record Document(int formatVersion, List<Artifact> artifacts) {}
+    private record VersionedDocument(int formatVersion, long sequence, List<Artifact> artifacts) {}
+    record Inventory(Map<String, Artifact> artifacts, Long sequence) {}
     private record Input(Path path, long bytes) {}
 
-    static String create(List<Path> jars) throws IOException {
+    static String create(List<Path> jars, Long sequence) throws IOException {
         var artifacts = new ArrayList<Artifact>();
         for (var entry : inputs(jars).entrySet()) {
             var digest = digest(entry.getValue());
             artifacts.add(new Artifact(entry.getKey(), digest.bytes(), digest.sha256()));
         }
-        return new Gson().toJson(new Document(FORMAT_VERSION, artifacts)) + "\n";
+        Object document = sequence == null ? new Document(FORMAT_VERSION, artifacts)
+            : new VersionedDocument(2, sequence, artifacts);
+        return new Gson().toJson(document) + "\n";
     }
 
     static void verify(Path manifest, List<Path> jars) throws IOException {
-        Map<String, Artifact> expected = read(manifest);
+        Map<String, Artifact> expected = read(manifest).artifacts();
         Map<String, Input> supplied = inputs(jars);
         if (!expected.keySet().equals(supplied.keySet())) {
             var missing = expected.keySet().stream().filter(name -> !supplied.containsKey(name)).toList();
@@ -111,7 +115,7 @@ final class ReleaseManifest {
         return total + bytes;
     }
 
-    static Map<String, Artifact> read(Path path) throws IOException {
+    static Inventory read(Path path) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Release manifest must be a regular, non-symlink file: " + path);
         String json;
@@ -125,25 +129,46 @@ final class ReleaseManifest {
             reader.beginObject();
             var fields = new HashSet<String>();
             Map<String, Artifact> artifacts = null;
+            String version = null;
+            Long sequence = null;
             while (reader.hasNext()) {
                 String field = reader.nextName();
                 if (!fields.add(field)) throw new IOException("Duplicate release manifest field: " + field);
                 switch (field) {
                     case "formatVersion" -> {
-                        if (reader.peek() != JsonToken.NUMBER || !Integer.toString(FORMAT_VERSION).equals(reader.nextString()))
+                        if (reader.peek() != JsonToken.NUMBER)
                             throw new IOException("Unsupported release manifest format version");
+                        version = reader.nextString();
+                    }
+                    case "sequence" -> {
+                        if (reader.peek() != JsonToken.NUMBER) throw new IOException("Invalid release sequence");
+                        sequence = sequence(reader.nextString());
                     }
                     case "artifacts" -> artifacts = readArtifacts(reader);
                     default -> throw new IOException("Unknown release manifest field");
                 }
             }
             reader.endObject();
-            if (artifacts == null || !fields.contains("formatVersion") || reader.peek() != JsonToken.END_DOCUMENT)
+            if (artifacts == null || reader.peek() != JsonToken.END_DOCUMENT)
                 throw new IOException("Incomplete release manifest or trailing data");
-            return artifacts;
-        } catch (IllegalStateException invalid) {
+            if (!(Integer.toString(FORMAT_VERSION).equals(version) && sequence == null
+                    || "2".equals(version) && sequence != null))
+                throw new IOException("Unsupported release manifest version or missing release sequence");
+            return new Inventory(artifacts, sequence);
+        } catch (IllegalStateException | IllegalArgumentException invalid) {
             throw new IOException("Invalid release manifest JSON", invalid);
         }
+    }
+
+    static long sequence(String value) {
+        if (value.matches("[1-9][0-9]{0,18}")) {
+            try {
+                return Long.parseLong(value);
+            } catch (NumberFormatException invalid) {
+                // Report the same range error for values above Long.MAX_VALUE.
+            }
+        }
+        throw new IllegalArgumentException("Release sequence must be a positive signed 64-bit integer");
     }
 
     private static Map<String, Artifact> readArtifacts(JsonReader reader) throws IOException {

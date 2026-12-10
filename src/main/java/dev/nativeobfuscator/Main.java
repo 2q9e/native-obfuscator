@@ -38,14 +38,17 @@ public final class Main {
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt [--scan-native] [--scan-paths]
-                  native-obfuscator manifest-release --artifact RELEASE.jar [--artifact OTHER.jar]
+                  native-obfuscator manifest-release --artifact RELEASE.jar [--artifact OTHER.jar] [--sequence N]
                   native-obfuscator verify-release-manifest --manifest RELEASE.json --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator attest --input ARTIFACT --output ATTESTATION.json --private-key PRIVATE.pem
                   native-obfuscator verify-attestation --input ARTIFACT --attestation ATTESTATION.json --public-key PUBLIC.pem
                                                        [--expected-sha256 SHA256]
                   native-obfuscator launch-verified --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
                                                     [--manifest RELEASE.json] [--expected-sha256 SHA256]
-                                                    [--integrity-interval-seconds N]
+                                                    [--signature-threshold N] [--minimum-sequence N]
+                                                    [--jar-publisher-sha256 SHA256] [--integrity-report text|json]
+                                                    [--integrity-interval-seconds N] [--kernel-integrity-tool PATH]
+                                                    [--snapshot-directory DIR]
                                                     [-- APPLICATION_ARGUMENTS...]
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
@@ -208,15 +211,50 @@ public final class Main {
     private static int runVerifiedLaunch(String[] arguments) throws IOException, InterruptedException {
         int separator = 1;
         while (separator < arguments.length && !arguments[separator].equals("--")) separator++;
-        var options = fileOptions(Arrays.copyOf(arguments, separator),
-            Set.of("--input", "--manifest", "--attestation", "--public-key", "--expected-sha256",
-                "--integrity-interval-seconds"));
+        var attestations = new ArrayList<Path>();
+        var publicKeys = new ArrayList<Path>();
+        var remaining = new ArrayList<>(List.of(arguments[0]));
+        for (int i = 1; i < separator; i += 2) {
+            String option = arguments[i];
+            if (i + 1 == separator) throw new IllegalArgumentException("Missing value for " + option);
+            String value = arguments[i + 1];
+            switch (option) {
+                case "--attestation" -> attestations.add(Path.of(value));
+                case "--public-key" -> publicKeys.add(Path.of(value));
+                default -> remaining.addAll(List.of(option, value));
+            }
+        }
+        var options = fileOptions(remaining.toArray(String[]::new),
+            Set.of("--input", "--manifest", "--expected-sha256", "--integrity-interval-seconds",
+                "--signature-threshold", "--minimum-sequence", "--jar-publisher-sha256", "--integrity-report",
+                "--kernel-integrity-tool", "--snapshot-directory"));
+        if (attestations.isEmpty() || publicKeys.isEmpty())
+            throw new IllegalArgumentException("Required options --attestation and --public-key");
+        int threshold = 1;
+        if (options.containsKey("--signature-threshold")) {
+            String value = options.get("--signature-threshold");
+            if (!value.matches("[1-9][0-9]?")) throw new IllegalArgumentException("Invalid --signature-threshold");
+            threshold = Integer.parseInt(value);
+        } else if (publicKeys.size() > 1) {
+            throw new IllegalArgumentException("Multiple trusted keys require an explicit --signature-threshold");
+        }
+        Path inventory = optionalPath(options, "--manifest");
+        String minimum = options.get("--minimum-sequence");
+        if (minimum != null && inventory == null) throw new IllegalArgumentException("--minimum-sequence requires --manifest");
+        String report = options.getOrDefault("--integrity-report", "text");
+        if (!report.equals("text") && !report.equals("json"))
+            throw new IllegalArgumentException("--integrity-report requires text or json");
+        var policy = new VerifiedLaunch.Policy(new ArtifactAttestation.Trust(attestations, publicKeys, threshold),
+            inventory, expectedHash(options), minimum == null ? null : ReleaseManifest.sequence(minimum),
+            sha256Option(options, "--jar-publisher-sha256"), optionalPath(options, "--snapshot-directory"),
+            optionalPath(options, "--kernel-integrity-tool"),
+            integrityInterval(options.getOrDefault("--integrity-interval-seconds", "30")), report.equals("json"));
         var appArguments = Arrays.asList(arguments).subList(Math.min(separator + 1, arguments.length), arguments.length);
-        return VerifiedLaunch.run(ConfigOptions.path(options, "--input"), ConfigOptions.path(options, "--attestation"),
-            ConfigOptions.path(options, "--public-key"),
-            options.containsKey("--manifest") ? ConfigOptions.path(options, "--manifest") : null,
-            expectedHash(options), integrityInterval(options.getOrDefault("--integrity-interval-seconds", "30")),
-            appArguments);
+        return VerifiedLaunch.run(ConfigOptions.path(options, "--input"), policy, appArguments);
+    }
+
+    private static Path optionalPath(Map<String, String> options, String option) {
+        return options.containsKey(option) ? ConfigOptions.path(options, option) : null;
     }
 
     private static int integrityInterval(String value) {
@@ -228,9 +266,13 @@ public final class Main {
     }
 
     private static String expectedHash(Map<String, String> options) {
-        String hash = options.get("--expected-sha256");
+        return sha256Option(options, "--expected-sha256");
+    }
+
+    private static String sha256Option(Map<String, String> options, String option) {
+        String hash = options.get(option);
         if (hash != null && !hash.matches("[0-9a-f]{64}"))
-            throw new IllegalArgumentException("--expected-sha256 requires 64 lowercase hexadecimal digits");
+            throw new IllegalArgumentException(option + " requires 64 lowercase hexadecimal digits");
         return hash;
     }
 
@@ -238,12 +280,15 @@ public final class Main {
         boolean verify = arguments[0].equals("verify-release-manifest");
         var artifacts = new ArrayList<Path>();
         Path manifest = null;
+        Long sequence = null;
         for (int index = 1; index < arguments.length; index += 2) {
             String option = arguments[index];
             if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
-            Path value = Path.of(arguments[index + 1]).toAbsolutePath().normalize();
-            if (option.equals("--artifact")) artifacts.add(value);
-            else if (verify && option.equals("--manifest") && manifest == null) manifest = value;
+            String value = arguments[index + 1];
+            if (option.equals("--artifact")) artifacts.add(Path.of(value).toAbsolutePath().normalize());
+            else if (verify && option.equals("--manifest") && manifest == null)
+                manifest = Path.of(value).toAbsolutePath().normalize();
+            else if (!verify && option.equals("--sequence") && sequence == null) sequence = ReleaseManifest.sequence(value);
             else throw new IllegalArgumentException("Unexpected option " + option);
         }
         if (verify) {
@@ -251,7 +296,7 @@ public final class Main {
             ReleaseManifest.verify(manifest, artifacts);
             System.out.println(gson.toJson(Map.of("status", "release-verified", "artifacts", artifacts.size())));
         } else {
-            System.out.write(ReleaseManifest.create(artifacts).getBytes(StandardCharsets.UTF_8));
+            System.out.write(ReleaseManifest.create(artifacts, sequence).getBytes(StandardCharsets.UTF_8));
         }
         return System.out.checkError() ? 1 : 0;
     }

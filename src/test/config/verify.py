@@ -107,7 +107,9 @@ class AttestationKeys {
         var pair = generator.generateKeyPair();
         pem(work.resolve("private.pem"), "PRIVATE KEY", pair.getPrivate().getEncoded());
         pem(work.resolve("public.pem"), "PUBLIC KEY", pair.getPublic().getEncoded());
-        pem(work.resolve("other.pem"), "PUBLIC KEY", generator.generateKeyPair().getPublic().getEncoded());
+        var other = generator.generateKeyPair();
+        pem(work.resolve("other.pem"), "PUBLIC KEY", other.getPublic().getEncoded());
+        pem(work.resolve("other-private.pem"), "PRIVATE KEY", other.getPrivate().getEncoded());
     }
 }
 """, encoding="utf-8")
@@ -172,9 +174,52 @@ class AttestationKeys {
     ambiguous = run(*launch_options(release, duplicate), expected=1)
     assert not ambiguous.stdout and "duplicate attestation field" in ambiguous.stderr
 
-    def attest(artifact, path):
+    def attest(artifact, path, key=work / "private.pem"):
         return records(run(tool, "attest", "--input", artifact, "--output", path,
-                           "--private-key", work / "private.pem"))[-1]["artifact"]["sha256"]
+                           "--private-key", key))[-1]["artifact"]["sha256"]
+
+    signed_jar = work / "signed-native.jar"
+    signing_store = work / "publisher.p12"
+    pin_certificate = work / "publisher.der"
+    run(java_tool("keytool"), "-genkeypair", "-alias", "publisher", "-dname", "CN=Release Fixture",
+        "-keyalg", "EC", "-ext", "EKU=codeSigning", "-validity", "2", "-keystore", signing_store,
+        "-storepass", "fixture-password")
+    run(java_tool("keytool"), "-exportcert", "-alias", "publisher", "-keystore", signing_store,
+        "-storepass", "fixture-password", "-file", pin_certificate)
+    certificate_hash = hashlib.sha256(pin_certificate.read_bytes()).hexdigest()
+    run(java_tool("jarsigner"), "-keystore", signing_store, "-storepass", "fixture-password",
+        "-signedjar", signed_jar, release, "publisher")
+    signed_sidecar = work / "signed-native.json"
+    attest(signed_jar, signed_sidecar)
+    publication = (*launch_options(signed_jar, signed_sidecar), "--jar-publisher-sha256", certificate_hash)
+    assert run(*publication).stdout.strip() == "43"
+    for jar, sidecar, fingerprint in ((release, signature, certificate_hash), (signed_jar, signed_sidecar, "0" * 64)):
+        failure = run(*launch_options(jar, sidecar), "--jar-publisher-sha256", fingerprint,
+                      "--integrity-report", "json", expected=1)
+        report = json.loads(failure.stderr)
+        assert not failure.stdout and report["phase"] == "startup" and report["check"] == "jar-publisher", report
+    for name, change in (("unsigned-resource", "META-INF/services/fixture"), ("modified-native", bundle)):
+        altered = work / f"{name}.jar"
+        with ZipFile(signed_jar) as signed_archive, ZipFile(altered, "w") as edited:
+            for entry in signed_archive.namelist():
+                data = signed_archive.read(entry)
+                edited.writestr(entry, data + b"modified" if entry == change else data)
+            if change not in signed_archive.namelist():
+                edited.writestr(change, b"unsigned service configuration")
+        altered_sidecar = work / f"{name}.json"
+        attest(altered, altered_sidecar)
+        assert not run(*launch_options(altered, altered_sidecar), "--jar-publisher-sha256", certificate_hash,
+                       expected=1).stdout
+
+    kernel_tool = os.environ.get("NATIVE_OBFUSCATOR_KERNEL_TEST_TOOL")
+    if kernel_tool:
+        kernel_directory = Path(os.environ["NATIVE_OBFUSCATOR_KERNEL_TEST_DIRECTORY"])
+        snapshots = set(kernel_directory.iterdir())
+        result = run(*publication, "--kernel-integrity-tool", kernel_tool, "--snapshot-directory", kernel_directory)
+        assert result.stdout.strip() == "43" and set(kernel_directory.iterdir()) == snapshots, result.stderr
+        failure = run(*publication, "--kernel-integrity-tool", sys.executable,
+                      "--snapshot-directory", kernel_directory, "--integrity-report", "json", expected=1)
+        assert not failure.stdout and json.loads(failure.stderr)["check"] == "snapshot-protection", failure.stderr
 
     external = work / "external-classpath.jar"
     with ZipFile(release) as source_zip, ZipFile(external, "w") as edited:
@@ -261,10 +306,27 @@ public class BundleApp {
         }));
         System.out.println(snapshot);
         System.out.println(ProcessHandle.current().pid());
-        if (!mode.equals("healthy")) {
+        if (mode.equals("kernel-write")) {
+            var permissions = Files.getPosixFilePermissions(snapshot);
+            Files.setPosixFilePermissions(snapshot, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+            try {
+                Files.writeString(snapshot, "write must be blocked by the kernel");
+                throw new AssertionError("Kernel permitted writing to a protected snapshot");
+            } catch (IOException denied) {
+                System.out.println("kernel blocked write");
+            } finally {
+                Files.setPosixFilePermissions(snapshot, permissions);
+            }
+        } else if (mode.equals("extra")) {
+            Files.writeString(snapshot.resolveSibling("unexpected.jar"), "not staged");
+        } else if (mode.equals("missing")) {
+            Files.delete(snapshot);
+        } else if (mode.equals("permissions")) {
+            Files.setPosixFilePermissions(snapshot, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        } else if (!mode.equals("healthy")) {
             byte[] bytes = Files.readAllBytes(replacement);
             if (bytes.length != Files.size(snapshot)) throw new AssertionError("Replacement changed the file size");
-            Path prepared = Files.createTempFile(snapshot.getParent(), "integrity-replacement-", ".tmp");
+            Path prepared = Files.createTempFile(snapshot.getParent().getParent(), "integrity-replacement-", ".tmp");
             Files.write(prepared, bytes);
             Files.setPosixFilePermissions(prepared, Files.getPosixFilePermissions(snapshot));
             Files.setLastModifiedTime(prepared, Files.getLastModifiedTime(snapshot));
@@ -304,9 +366,11 @@ public class BundleLeaf {
         run(java_tool("jar"), "--create", "--file", path, "--no-compress", "--manifest", jar_manifest,
             "-C", work, f"{class_name}.class")
 
-    def sign_inventory(name, *artifacts):
+    def sign_inventory(name, *artifacts, sequence=None):
         inventory, sidecar = work / f"{name}.json", work / f"{name}.attestation.json"
         options = [arg for artifact in artifacts for arg in ("--artifact", artifact)]
+        if sequence is not None:
+            options += ["--sequence", str(sequence)]
         inventory.write_bytes(run(tool, "manifest-release", *options).stdout.encode("utf-8"))
         return inventory, sidecar, attest(inventory, sidecar)
 
@@ -332,6 +396,32 @@ public class BundleLeaf {
         assert result.stderr.startswith(verified_inventory + inventory_pin + "\n"), result.stderr
         assert marker.read_text(encoding="utf-8") == "started"
         marker.unlink()
+
+    versioned, first_approval, _ = sign_inventory("sequence-17", app, bridge, leaf, sequence=17)
+    second_approval = work / "second-approval.json"
+    attest(versioned, second_approval, work / "other-private.pem")
+    threshold = ("--public-key", work / "other.pem", "--signature-threshold", "2", "--minimum-sequence", "17")
+    result = launch_bundle(versioned, first_approval, *threshold, "--attestation", second_approval)
+    assert result.stdout.strip() == "original with spaces"
+    marker.unlink()
+    copied_approval = work / "copied-approval.json"
+    copied_approval.write_bytes(first_approval.read_bytes())
+    reject_bundle("one key cannot satisfy a two key threshold", versioned, first_approval, *threshold,
+                  "--attestation", copied_approval)
+    duplicate_key = work / "duplicate-key.pem"
+    duplicate_key.write_bytes((work / "public.pem").read_bytes())
+    reject_bundle("duplicate key material", versioned, first_approval, "--public-key", duplicate_key,
+                  "--signature-threshold", "2", "--attestation", second_approval)
+    rotated = run(*launch_options(app, second_approval, work / "other.pem"), "--manifest", versioned,
+                  "--minimum-sequence", "17", "--", marker, "rotated")
+    assert rotated.stdout.strip() == "original rotated"
+    marker.unlink()
+    revoked = run(*launch_options(app, first_approval, work / "other.pem"), "--manifest", versioned, expected=1)
+    assert "does not match the trusted public key" in revoked.stderr and not marker.exists()
+    reject_bundle("old sequence despite valid signatures", versioned, first_approval, "--minimum-sequence", "18")
+    reject_bundle("unversioned release under a sequence policy", inventory, inventory_signature, "--minimum-sequence", "1")
+    rollback = launch_bundle(versioned, first_approval, "--minimum-sequence", "18", "--integrity-report", "json", expected=1)
+    assert json.loads(rollback.stderr)["check"] == "release-sequence"
 
     root_pin = hashlib.sha256(app.read_bytes()).hexdigest()
     reject_bundle("root JAR digest as inventory pin", inventory, inventory_signature, "--expected-sha256", root_pin)
@@ -392,6 +482,24 @@ public class BundleLeaf {
     check_runtime("periodic", 1, leaf, runtime_replacement, expected=1)
     check_runtime("healthy", 3600, leaf, runtime_replacement, expected=37)
     check_runtime("final", 3600, inventory, changed_inventory, expected=1)
+
+    if kernel_tool:
+        result = launch_bundle(inventory, inventory_signature, "--kernel-integrity-tool", kernel_tool,
+                               "--snapshot-directory", kernel_directory, "--integrity-interval-seconds", "3600",
+                               expected=37, app_args=("--runtime-probe", "kernel-write", shutdown, leaf, runtime_replacement))
+        snapshot, _, message = result.stdout.splitlines()
+        assert message == "kernel blocked write" and not Path(snapshot).parent.exists()
+        marker.unlink()
+        shutdown.unlink()
+
+    for mode, check in (("extra", "directory"), ("missing", "directory"), ("permissions", "snapshot")):
+        result = launch_bundle(inventory, inventory_signature, "--integrity-report", "json", expected=1,
+                               app_args=("--runtime-probe", mode, shutdown, leaf, runtime_replacement))
+        report = json.loads(result.stderr.splitlines()[-1])
+        assert report["phase"] == "runtime" and report["check"] == check, report
+        assert not Path(result.stdout.splitlines()[0]).parent.exists()
+        marker.unlink()
+        shutdown.unlink()
 
     unlisted, unlisted_signature, _ = sign_inventory("unlisted-leaf", app, bridge)
     reject_bundle("present transitive dependency omitted from inventory", unlisted, unlisted_signature)

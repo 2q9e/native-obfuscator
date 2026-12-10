@@ -306,14 +306,17 @@ application. The launcher drops Java option injection variables, checks
 classfiles in the child JVM, forwards application arguments and exit status,
 and removes its snapshot when the child exits.
 
-During execution, the parent launcher rechecks the private directory and
+During execution, the parent launcher checks the exact set of staged files,
+their filesystem identities, owners, and permissions or ACLs. It also
 rehashes the executable JAR, every staged dependency, and the signed inventory
 when present. It waits 30 seconds between passes by default. Use
 `--integrity-interval-seconds N` to set a delay from 1 to 3600 seconds. Each
 pass reads the full contents, so the total scan time depends on release size.
 An integrity failure stops the child JVM and makes the launcher exit with
 status 1. A final pass runs after the child exits before the launcher returns
-the child's status.
+the child's status. Add `--integrity-report json` for a JSON failure record
+on stderr with `status`, `phase`, `check`, `path`, and `reason`. Application
+output and ordinary Java errors keep their original format.
 
 The optional SHA-256 pin authorizes one exact release. Keep it in the same
 trusted deployment configuration as the public key, and update it only when
@@ -343,11 +346,71 @@ carries a valid signature. The optional release pin covers the inventory.
 
 Both modes reject launcher agents and JAR indexes. The checks cover the staged
 files on disk, and polling detects changes present when the files are read.
-The host, JDK, verifier, and deployment configuration remain trusted. Loaded
-class and native code in memory, extracted native libraries, and files or
-plugins opened by the application are outside the supervisor's scope. A
-library or mod loaded by an external launcher needs that launcher to enforce
-publisher trust before loading it.
+The host, JDK, verifier, and deployment configuration are trust anchors.
+Loaded class and native code in memory and files or plugins opened separately
+by the application are outside the supervisor's scope. A library or mod loaded
+by an external launcher needs that launcher to enforce publisher trust.
+
+#### Enforce release sequence and signing policy
+
+Use `manifest-release --sequence 17` when generating the inventory. The
+attestations then cover the sequence and the complete artifact set together.
+Set `--minimum-sequence 17` in trusted launch configuration to refuse lower
+sequences and inventories without a sequence. Assign one sequence per release
+and raise the minimum as you approve new versions. The minimum is managed by
+the deployment. You can also pin the inventory digest to require one exact
+release with that sequence.
+
+Each signer runs `attest` over the same inventory using a distinct key. Pass
+their sidecars with repeated `--attestation` options and configure the trusted
+public keys independently with repeated `--public-key` options. For example:
+
+```sh
+native-obfuscator launch-verified --input app.jar --manifest release.json \
+  --attestation release-a.json --attestation release-b.json \
+  --public-key /trusted/publisher-a.pem --public-key /trusted/publisher-b.pem \
+  --signature-threshold 2 --minimum-sequence 17
+```
+
+Only distinct trusted keys count toward the threshold. To rotate or revoke
+a key, update the deployment's trusted key list and replace that signer's
+sidecar as needed. Store the list, threshold, minimum sequence, and any
+digest pin outside the release directory. A launcher verifies against the
+configuration supplied for that invocation.
+
+#### Verify a standard JAR publisher signature
+
+Sign each finished JAR in the standard JAR signature format before computing
+its detached attestation or inventory. Then set `--jar-publisher-sha256` to the
+64 lowercase hexadecimal digits of the SHA-256 fingerprint of the publisher's
+DER encoded leaf certificate. Each payload entry in every JAR must verify under
+that certificate. This includes bundled native libraries and their checksum
+resources. The launcher checks the certificate's current validity and signing
+usage. Certificate trust comes from the supplied fingerprint. The detached
+attestation still binds the exact archives, including the manifest used to
+configure launch. Rotate the certificate by updating the trusted fingerprint.
+
+The injected native runtime rereads the extracted library and checks its
+digest immediately before loading it. On its own, the bundled digest checks
+consistency with the archive. Verified launch supplies publisher authenticity
+by checking the archive that carries the library and its expected digest.
+
+#### Enable kernel integrity on Linux
+
+Point `--snapshot-directory` at an existing directory on a filesystem with
+kernel file integrity support. Supply a trusted executable with
+`--kernel-integrity-tool`. The executable must accept `enable --hash-alg=sha256 FILE`
+and `measure FILE`. Measurement output starts with `sha256:` and the 64 digit
+lowercase kernel digest. The launcher refuses to start if it cannot enable or
+measure protection on a staged file.
+
+The launcher binds each kernel measurement to the authenticated bytes at
+startup. The kernel verifies file data when it is read or mapped. The
+supervisor continues to check directory entries and metadata, but reads the
+kernel measurements instead of rehashing each file during every pass. The
+native runtime in JARs built with this version also enables kernel integrity
+on newly extracted libraries before loading them. Earlier JARs need to be
+rebuilt to gain that extraction behavior.
 
 ### Verify a release with multiple JARs
 

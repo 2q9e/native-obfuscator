@@ -90,7 +90,7 @@ final class Archive {
         return new ReadJar(files, Set.copyOf(storedNestedJars));
     }
 
-    private static void checkName(String name) throws IOException {
+    static void checkName(String name) throws IOException {
         if (name == null || name.length() > ZIP_NAME_LIMIT) throw new IOException("Unsafe JAR entry name");
         String path = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
         for (String component : path.split("/", -1)) {
@@ -101,7 +101,7 @@ final class Archive {
         }
     }
 
-    private static void checkEntryCount(int existing, int additional) throws IOException {
+    static void checkEntryCount(int existing, int additional) throws IOException {
         if (additional > ENTRY_COUNT_LIMIT - existing) throw new IOException("JAR contains too many entries");
     }
 
