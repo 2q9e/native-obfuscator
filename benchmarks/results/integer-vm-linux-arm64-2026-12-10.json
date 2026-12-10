@@ -1,0 +1,5668 @@
+{
+  "schema": 1,
+  "argv": [
+    "taskset",
+    "-c",
+    "4-7",
+    "python3",
+    "-B",
+    "benchmarks/vm-benchmark.py",
+    "--baseline",
+    "<baseline-install>",
+    "--baseline-revision",
+    "5ba60fcd608a669fa30ef1093b12895c65f2abc4",
+    "--candidate",
+    "build/install/native-obfuscator",
+    "--candidate-revision",
+    "95ea8fed90dd50e8e05f917fc8a8cdc00ece6a58",
+    "--cc",
+    "/usr/bin/gcc",
+    "--fixture",
+    "branch-loop",
+    "--fixture",
+    "switch",
+    "--fixture",
+    "mixed-long",
+    "--output",
+    "build/vm-benchmark-95ea8fe-pinned"
+  ],
+  "host": {
+    "platform": "Linux-7.2.12-402.asahi.fc45.aarch64+16k-aarch64-with-glibc2.44",
+    "machine": "aarch64",
+    "cpuAffinity": [
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "settings": {
+    "samplingMode": "full",
+    "sampling": {
+      "forks": 12,
+      "warmups": 5,
+      "trials": 7,
+      "iterations": 262144
+    },
+    "probeIterations": 4096,
+    "inputSeedHex": "6a09e667f3bcc909",
+    "vmSeed": 42,
+    "javaFlags": [
+      "-Xms128m",
+      "-Xmx128m",
+      "--enable-native-access=ALL-UNNAMED"
+    ],
+    "buildFlags": [
+      "--profile",
+      "compatibility",
+      "--analysis-resistance",
+      "off",
+      "--padding-count",
+      "0",
+      "--max-jvm-bridge-instructions",
+      "0",
+      "--unsupported",
+      "fail",
+      "--native-optimization",
+      "speed",
+      "--native-jobs",
+      "1"
+    ],
+    "timeoutSeconds": 300,
+    "java": {
+      "path": "<JAVA_HOME>/bin/java",
+      "version": "openjdk version \"21.0.13.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)"
+    },
+    "compiler": {
+      "path": "/usr/bin/gcc",
+      "version": "gcc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+      "sha256": "4ece064f113e162ca7c96577ed08c071e7d7d4cee8495c69d78ee50cfbb61f92",
+      "zig": false
+    }
+  },
+  "runnerSha256": "b30f8e764cf6af8dc49fd33119ffcef5900703d69be420e24b7aa61d94987f0e",
+  "tools": {
+    "baseline": {
+      "path": "<baseline-install>",
+      "snapshot": "<output>/tools/baseline",
+      "revision": "5ba60fcd608a669fa30ef1093b12895c65f2abc4",
+      "version": "native-obfuscator 0.0.0-dev",
+      "jarSha256": {
+        "asm-9.9.jar": "03d99a74ad1ee5c71334ef67437f4ef4fe3488caa7c96d8645abc73c8e2017d4",
+        "asm-analysis-9.9.jar": "6a15d28e8bd29ba4fd5bca4baf9b50e8fba2d7b51fbf78cfa0c875a7214c678b",
+        "asm-commons-9.9.jar": "db2f6f26150bbe7c126606b4a1151836bcc22a1e05a423b3585698bece995ff8",
+        "asm-tree-9.9.jar": "42178f3775c9c63f9e5e1446747d29b4eca4d91bd6e75e5c43cfa372a47d38c6",
+        "error_prone_annotations-2.41.0.jar": "a56e782b5b50811ac204073a355a21d915a2107fce13ec711331ad036f660fcc",
+        "gson-2.13.2.jar": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0",
+        "native-obfuscator.jar": "dc3d2e99daa751e7ef7fc89daa8413f3d3565debc91f1e78deebac3c8dbbddba",
+        "tomlj-2.2.0.jar": "e1fc98734f3b4285b4f87d1f1f473300c83791f2fb406feb86bca67e371896e7"
+      }
+    },
+    "candidate": {
+      "path": "build/install/native-obfuscator",
+      "snapshot": "<output>/tools/candidate",
+      "revision": "95ea8fed90dd50e8e05f917fc8a8cdc00ece6a58",
+      "version": "native-obfuscator 0.0.0-dev",
+      "jarSha256": {
+        "asm-9.9.jar": "03d99a74ad1ee5c71334ef67437f4ef4fe3488caa7c96d8645abc73c8e2017d4",
+        "asm-analysis-9.9.jar": "6a15d28e8bd29ba4fd5bca4baf9b50e8fba2d7b51fbf78cfa0c875a7214c678b",
+        "asm-commons-9.9.jar": "db2f6f26150bbe7c126606b4a1151836bcc22a1e05a423b3585698bece995ff8",
+        "asm-tree-9.9.jar": "42178f3775c9c63f9e5e1446747d29b4eca4d91bd6e75e5c43cfa372a47d38c6",
+        "error_prone_annotations-2.41.0.jar": "a56e782b5b50811ac204073a355a21d915a2107fce13ec711331ad036f660fcc",
+        "gson-2.13.2.jar": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0",
+        "native-obfuscator.jar": "d9f5fcc9eea45c4bfbd9a0cbeefcded6714497295b42795428db584f205169aa",
+        "tomlj-2.2.0.jar": "e1fc98734f3b4285b4f87d1f1f473300c83791f2fb406feb86bca67e371896e7"
+      }
+    }
+  },
+  "fixtures": {
+    "branch-loop": {
+      "selector": "VmIntFixture#branchLoop(II)I",
+      "builds": {
+        "direct-jni": {
+          "jarSha256": "0ec50855db94c5a7a13280f49732c1edb0c9d1d768fc3e8766ec41edeccf65dc",
+          "jarBytes": 11367,
+          "hardenMs": 1151.635052,
+          "virtualized": []
+        },
+        "old-vm": {
+          "jarSha256": "bd0344cb92df277dbe02e845e5ce812a64d7aaf06b75c9bee226acaddf6cff82",
+          "jarBytes": 12520,
+          "hardenMs": 1446.146726,
+          "virtualized": [
+            "VmIntFixture#branchLoop(II)I"
+          ]
+        },
+        "new-vm": {
+          "jarSha256": "6170da25afac5a34692362ffa45dcb6d07a4dfb27441715d3f828951156f1d87",
+          "jarBytes": 12583,
+          "hardenMs": 1551.868308,
+          "virtualized": [
+            "VmIntFixture#branchLoop(II)I"
+          ]
+        }
+      },
+      "probeChecksums": {
+        "jvm": "6ef3cff03ef40d01",
+        "direct-jni": "6ef3cff03ef40d01",
+        "old-vm": "6ef3cff03ef40d01",
+        "new-vm": "6ef3cff03ef40d01"
+      },
+      "forks": [
+        {
+          "number": 1,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "old-vm",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 268.56284,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 8191217,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 8267428,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 8114589,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 8558858,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 9606776,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 7643527,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 8681195,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 31.537734985351562
+            },
+            "direct-jni": {
+              "processMs": 487.638864,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14976209,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 13632528,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 14094422,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 16847579,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 13126340,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 11129298,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 10422102,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 52.00396728515625
+            },
+            "old-vm": {
+              "processMs": 1940.264485,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 165744880,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 146942345,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 147190147,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 131608538,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 132227314,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 133161769,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 136112809,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 519.2291603088379
+            },
+            "new-vm": {
+              "processMs": 2047.000194,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 155740420,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 148118352,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 128709334,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 139920843,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 128031597,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 121390403,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 118664872,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 490.98714447021484
+            }
+          }
+        },
+        {
+          "number": 2,
+          "order": [
+            "direct-jni",
+            "old-vm",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 524.416192,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 15036753,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 13149049,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 16911582,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 19470230,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 10953915,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 12871038,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 15830203,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 57.360660552978516
+            },
+            "old-vm": {
+              "processMs": 1911.812506,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 140959262,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 152717044,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 126426364,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 132070890,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 135694626,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 135537826,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 124036597,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 517.035774230957
+            },
+            "new-vm": {
+              "processMs": 2162.108208,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 137428323,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 201475830,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 146295526,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 145382571,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 159242067,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 138436864,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 150647375,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 558.0731430053711
+            },
+            "jvm": {
+              "processMs": 380.874655,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 21603069,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 12473980,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 9651653,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 10802409,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 12151340,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 12045461,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 8098963,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 45.94978713989258
+            }
+          }
+        },
+        {
+          "number": 3,
+          "order": [
+            "old-vm",
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "old-vm": {
+              "processMs": 2433.282908,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 146800797,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 250724054,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 162583831,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 156933720,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 138042098,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 198145233,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 152821549,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 598.6546325683594
+            },
+            "new-vm": {
+              "processMs": 2034.062612,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 147712127,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 197957308,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 153305693,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 138646832,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 146926761,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 145014848,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 129326442,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 560.4811134338379
+            },
+            "jvm": {
+              "processMs": 731.817562,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 16996543,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 20020086,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 28726366,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 9030919,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 11084713,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 12139924,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 15798201,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 60.26535415649414
+            },
+            "direct-jni": {
+              "processMs": 810.248336,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 15546899,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 16618277,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 16072463,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 10699780,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 11430769,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 12250970,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 11351349,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 46.733741760253906
+            }
+          }
+        },
+        {
+          "number": 4,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni",
+            "old-vm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 2344.027181,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 138365570,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 151548870,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 160702169,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 166192107,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 148120310,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 149163479,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 150785755,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 575.2020072937012
+            },
+            "jvm": {
+              "processMs": 321.185746,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 12522023,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 13974917,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 10412601,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 8752907,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 9884246,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 11423435,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 9454270,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 39.72092056274414
+            },
+            "direct-jni": {
+              "processMs": 516.808041,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14493439,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 16932874,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 13757325,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 16466771,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 19108715,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 18099881,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 18997418,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 64.59378814697266
+            },
+            "old-vm": {
+              "processMs": 2296.164682,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 141089809,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 242411999,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 163719004,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 181889512,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 156418615,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 153857425,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 137522743,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 596.6896629333496
+            }
+          }
+        },
+        {
+          "number": 5,
+          "order": [
+            "new-vm",
+            "old-vm",
+            "direct-jni",
+            "jvm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 1957.523498,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 121734834,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 144661666,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 160436950,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 147662209,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 126317692,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 121903674,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 123385028,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 481.86375427246094
+            },
+            "old-vm": {
+              "processMs": 2164.699817,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 131890591,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 132690333,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 131340610,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 139958595,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 136565078,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 147709252,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 182088896,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 520.9544296264648
+            },
+            "direct-jni": {
+              "processMs": 670.476875,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 10798659,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 13674488,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 13201885,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 14350975,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 13515689,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 21202386,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 11784825,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 51.55826187133789
+            },
+            "jvm": {
+              "processMs": 333.685601,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14081588,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 6916414,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 13461563,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 6934665,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 11872871,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 7808784,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 11733532,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 44.75987243652344
+            }
+          }
+        },
+        {
+          "number": 6,
+          "order": [
+            "old-vm",
+            "direct-jni",
+            "jvm",
+            "new-vm"
+          ],
+          "modes": {
+            "old-vm": {
+              "processMs": 2768.77271,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 146826007,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 177324447,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 153292235,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 162240983,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 200740049,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 208948851,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 209731259,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 676.4390830993652
+            },
+            "direct-jni": {
+              "processMs": 544.784167,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 13078921,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 15000960,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 14742365,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 12545066,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 10756282,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 11965125,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 13476646,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 49.89212417602539
+            },
+            "jvm": {
+              "processMs": 268.228535,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 8027169,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 7816493,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 7940206,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 8900872,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 9820285,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 13617944,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 9504022,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 33.954132080078125
+            },
+            "new-vm": {
+              "processMs": 1981.090483,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 124436030,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 148290902,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 161371573,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 142390405,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 138731793,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 148341195,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 158925595,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 565.6848983764648
+            }
+          }
+        },
+        {
+          "number": 7,
+          "order": [
+            "direct-jni",
+            "jvm",
+            "new-vm",
+            "old-vm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 495.488109,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14939165,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 11363850,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 19565609,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 12244094,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 18099130,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 13120173,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 17031336,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 56.9883918762207
+            },
+            "jvm": {
+              "processMs": 307.83773,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 12241803,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 15079921,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 16766659,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 7776449,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 12848536,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 16973168,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 13157674,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 50.192543029785156
+            },
+            "new-vm": {
+              "processMs": 1891.191853,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 157874843,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 137462949,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 131953010,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 145500910,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 153731712,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 174097062,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 178902429,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 586.43994140625
+            },
+            "old-vm": {
+              "processMs": 2993.72773,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 197777093,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 161144271,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 163801965,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 222707467,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 279057737,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 157369197,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 166131229,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 633.7403450012207
+            }
+          }
+        },
+        {
+          "number": 8,
+          "order": [
+            "jvm",
+            "new-vm",
+            "old-vm",
+            "direct-jni"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 350.319297,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 8420352,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 10025294,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 7099755,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 11891122,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 14382768,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 10900039,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 11927873,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 41.58034896850586
+            },
+            "new-vm": {
+              "processMs": 2415.353534,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 299754476,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 159956597,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 167110395,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 126792087,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 152700711,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 163236609,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 157170772,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 610.1859931945801
+            },
+            "old-vm": {
+              "processMs": 2290.950006,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 150700751,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 156436158,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 152086435,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 147047891,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 152498869,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 177692463,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 167729004,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 581.7370185852051
+            },
+            "direct-jni": {
+              "processMs": 631.924431,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14625777,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 14556233,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 12800368,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 20631111,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 16896414,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 10763075,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 12036336,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 55.52762222290039
+            }
+          }
+        },
+        {
+          "number": 9,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "old-vm",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 268.718764,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 11382183,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 10421852,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 10385975,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 10383767,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 8689154,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 7775533,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 10388392,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 39.61935043334961
+            },
+            "direct-jni": {
+              "processMs": 592.229774,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 25314557,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 30372476,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 19285722,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 15963709,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 65642866,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 27562067,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 16118423,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 96.5673713684082
+            },
+            "old-vm": {
+              "processMs": 2145.305757,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 146955637,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 165589874,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 149490285,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 133115601,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 131794920,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 133745585,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 120059264,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 510.198917388916
+            },
+            "new-vm": {
+              "processMs": 2662.69878,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 114780710,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 113873673,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 131113642,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 127131518,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 184684962,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 226712635,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 251397665,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 500.15885162353516
+            }
+          }
+        },
+        {
+          "number": 10,
+          "order": [
+            "direct-jni",
+            "old-vm",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 734.421503,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 22902582,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 24462355,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 18403560,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 12742824,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 17261763,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 17359100,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 17393643,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 66.35148239135742
+            },
+            "old-vm": {
+              "processMs": 2765.892632,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 183378825,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 155386739,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 173858344,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 187074354,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 236592422,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 173070186,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 209357077,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 699.5347023010254
+            },
+            "new-vm": {
+              "processMs": 3120.087298,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 173358657,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 188553375,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 139787713,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 154589497,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 157154021,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 213523750,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 147518036,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 599.4950141906738
+            },
+            "jvm": {
+              "processMs": 499.66345,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 9982042,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 12645195,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 13272805,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 35866331,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 41923959,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 17879955,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 11540940,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 50.63173294067383
+            }
+          }
+        },
+        {
+          "number": 11,
+          "order": [
+            "old-vm",
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "old-vm": {
+              "processMs": 2665.433312,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 180626460,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 172513663,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 160895844,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 212317158,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 156295152,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 239964313,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 220822513,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 689.0352630615234
+            },
+            "new-vm": {
+              "processMs": 2497.664888,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 171809550,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 141231107,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 141093184,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 131057181,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 123297566,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 147547287,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 140903134,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 538.227783203125
+            },
+            "jvm": {
+              "processMs": 437.609859,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14904998,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 12946207,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 14662654,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 13058296,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 11637694,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 14166966,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 12257054,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 49.813446044921875
+            },
+            "direct-jni": {
+              "processMs": 599.640583,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 14092714,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 12326098,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 9607943,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 19996544,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 12653986,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 10324348,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 12502730,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 47.694129943847656
+            }
+          }
+        },
+        {
+          "number": 12,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni",
+            "old-vm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 2226.947458,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 174748381,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 187199443,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 160244733,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 189172775,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 138785170,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 153872551,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 162645084,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 620.4417572021484
+            },
+            "jvm": {
+              "processMs": 354.03116,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 12280012,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 12641403,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 12118089,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 11022377,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 14614777,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 14307931,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 13217635,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 48.22312545776367
+            },
+            "direct-jni": {
+              "processMs": 533.048576,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 16390935,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 19302431,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 19855621,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 18435961,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 18899114,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 18657481,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 20409875,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 72.09439849853516
+            },
+            "old-vm": {
+              "processMs": 2361.033902,
+              "warmupChecksums": [
+                "ebf2fe538fad0d1b",
+                "5c9e8a285f7f5a66",
+                "6c2444b2f4265043",
+                "966871ed421651de",
+                "75187dd5224f678c"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 161615689,
+                  "checksum": "296830834c674529"
+                },
+                {
+                  "elapsedNs": 152952723,
+                  "checksum": "9eedcef35358dfe5"
+                },
+                {
+                  "elapsedNs": 152089609,
+                  "checksum": "16055044976ae095"
+                },
+                {
+                  "elapsedNs": 170786216,
+                  "checksum": "f5319913cac794ef"
+                },
+                {
+                  "elapsedNs": 128414121,
+                  "checksum": "282f8c87564734f2"
+                },
+                {
+                  "elapsedNs": 164574042,
+                  "checksum": "189b09c5b1fe3cff"
+                },
+                {
+                  "elapsedNs": 204047286,
+                  "checksum": "0c351edf32cec74a"
+                }
+              ],
+              "medianNsPerCall": 616.5149269104004
+            }
+          }
+        }
+      ],
+      "pairedRatios": {
+        "direct-jni/jvm": {
+          "median": 1.322950859877581,
+          "byFork": [
+            1.6489442665844807,
+            1.2483335424024038,
+            0.7754661432652996,
+            1.6261906127008996,
+            1.1518858089789161,
+            1.469397717437123,
+            1.1353955873963741,
+            1.3354294420414459,
+            2.437378965383606,
+            1.310472277713716,
+            0.9574549389905084,
+            1.4950171274501731
+          ]
+        },
+        "new-vm/direct-jni": {
+          "median": 9.585268371337778,
+          "byFork": [
+            9.441340153491707,
+            9.729196589183848,
+            11.993071650652968,
+            8.90491212537222,
+            9.346004632098298,
+            11.338160235083613,
+            10.290515701513439,
+            10.988873082754308,
+            5.179377304528773,
+            9.03514122947102,
+            11.284990078166928,
+            8.605963432994795
+          ]
+        },
+        "old-vm/direct-jni": {
+          "median": 10.290361537337963,
+          "byFork": [
+            9.984414409418415,
+            9.013769528567769,
+            12.8099015833032,
+            9.237570361652724,
+            10.104189139007268,
+            13.558033342352935,
+            11.1205163742418,
+            10.476533935668659,
+            5.2833468505887735,
+            10.542864712124999,
+            14.446961583590143,
+            8.551495535716647
+          ]
+        },
+        "new-vm/old-vm": {
+          "median": 0.9409211444950907,
+          "byFork": [
+            0.9456078009528112,
+            1.0793704629731924,
+            0.9362344880373702,
+            0.9639885572442897,
+            0.9249633497078953,
+            0.8362687971613976,
+            0.9253631176110784,
+            1.048903497113805,
+            0.9803212719133869,
+            0.8569911002538052,
+            0.7811324210196003,
+            1.0063694001886165
+          ]
+        }
+      },
+      "medianNsPerCall": {
+        "jvm": 45.35482978820801,
+        "direct-jni": 56.25800704956055,
+        "old-vm": 597.6721477508545,
+        "new-vm": 563.0830059051514
+      }
+    },
+    "switch": {
+      "selector": "VmSwitchFixture#switches(II)I",
+      "builds": {
+        "direct-jni": {
+          "jarSha256": "50d6297913b7d61b52f1ceb792baa8ea0a422221a6acf0354a11445dd7c31681",
+          "jarBytes": 11373,
+          "hardenMs": 1483.155741,
+          "virtualized": []
+        },
+        "new-vm": {
+          "jarSha256": "971794cceed1833a7fb9a816eb5658cafe7a14215cfc4d503ae59e31f6bba3ff",
+          "jarBytes": 12730,
+          "hardenMs": 1972.657596,
+          "virtualized": [
+            "VmSwitchFixture#switches(II)I"
+          ]
+        }
+      },
+      "probeChecksums": {
+        "jvm": "646414b1bb09d30e",
+        "direct-jni": "646414b1bb09d30e",
+        "new-vm": "646414b1bb09d30e"
+      },
+      "forks": [
+        {
+          "number": 1,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 212.319615,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2270412,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 2256536,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 3134067,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 2243703,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 2439168,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4029098,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 2239536,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 8.660934448242188
+            },
+            "direct-jni": {
+              "processMs": 219.061724,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5827952,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 8810472,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 5806702,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 6517142,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 6694899,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5811744,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 5541234,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 22.23187255859375
+            },
+            "new-vm": {
+              "processMs": 529.887798,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31617930,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 30917989,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 28202270,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 32809722,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 29265807,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 26583714,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 30943115,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 117.94276809692383
+            }
+          }
+        },
+        {
+          "number": 2,
+          "order": [
+            "direct-jni",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 227.334303,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5865953,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4082808,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4985590,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4986298,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4935213,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5104427,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4942296,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 19.018516540527344
+            },
+            "new-vm": {
+              "processMs": 537.968245,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31119330,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 29084009,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 26410666,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 28918920,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 27316114,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 28107600,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 30700731,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 110.31692504882812
+            },
+            "jvm": {
+              "processMs": 162.375341,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4026557,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 3126483,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 3151651,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4015139,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 3124691,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 3132817,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4013305,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 12.022594451904297
+            }
+          }
+        },
+        {
+          "number": 3,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 532.018331,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31490676,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 31375422,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 24373179,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 26217618,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 25600763,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 35152094,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 30601312,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 116.7347412109375
+            },
+            "jvm": {
+              "processMs": 166.021051,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3450036,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4329484,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 2550505,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 3424452,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 3414035,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 3428452,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4274940,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 13.078506469726562
+            },
+            "direct-jni": {
+              "processMs": 283.883265,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 6694483,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4912712,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4924462,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4919129,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 5796701,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 6688732,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4908462,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 18.78533172607422
+            }
+          }
+        },
+        {
+          "number": 4,
+          "order": [
+            "new-vm",
+            "direct-jni",
+            "jvm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 597.947076,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31403089,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 29248473,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 37060993,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 32899849,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 34039973,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 28925420,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 32810471,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 125.16201400756836
+            },
+            "direct-jni": {
+              "processMs": 264.407256,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4911045,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5798993,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4916296,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5798618,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 6682857,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4021806,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4915379,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 18.754180908203125
+            },
+            "jvm": {
+              "processMs": 169.571008,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3156693,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 3139775,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 2246745,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 3145735,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 2247245,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 2249036,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 3127150,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 11.929130554199219
+            }
+          }
+        },
+        {
+          "number": 5,
+          "order": [
+            "direct-jni",
+            "jvm",
+            "new-vm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 245.235465,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5798368,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5791576,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 6684440,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4914337,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 5840703,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5806660,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 5549484,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 22.1190185546875
+            },
+            "jvm": {
+              "processMs": 208.419647,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5084635,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4023181,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4037765,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 3138317,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4034723,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4105726,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 3612917,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 15.391246795654297
+            },
+            "new-vm": {
+              "processMs": 579.018002,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 33369533,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 22111808,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 23924246,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 27193652,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 24546102,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 22999881,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 25953025,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 93.63594818115234
+            }
+          }
+        },
+        {
+          "number": 6,
+          "order": [
+            "jvm",
+            "new-vm",
+            "direct-jni"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 136.211558,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2236619,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 3123859,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 3163026,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4018848,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 3134775,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4020431,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4014222,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 12.065986633300781
+            },
+            "new-vm": {
+              "processMs": 461.886064,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 26267870,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 23605069,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 25394839,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 24495350,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 24500766,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 23645945,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 23694405,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 93.44234466552734
+            },
+            "direct-jni": {
+              "processMs": 194.226571,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5179055,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 6992618,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 5035091,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4995174,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 5281641,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5900705,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 5040050,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 19.756526947021484
+            }
+          }
+        },
+        {
+          "number": 7,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 123.832129,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2260662,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 2262036,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 2250828,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 3135608,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 3128442,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 2249744,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 2239369,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 8.623741149902344
+            },
+            "direct-jni": {
+              "processMs": 197.624522,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4911795,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4017931,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4917046,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5801827,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4914420,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4055849,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 3163026,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 18.737010955810547
+            },
+            "new-vm": {
+              "processMs": 398.991841,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 23611569,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 21833382,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 19219042,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 20926434,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 28027014,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 26254786,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 26268202,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 90.07098770141602
+            }
+          }
+        },
+        {
+          "number": 8,
+          "order": [
+            "direct-jni",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 209.212007,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4489864,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4448821,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4919504,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4029931,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4925296,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5803910,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 6684857,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 18.76641845703125
+            },
+            "new-vm": {
+              "processMs": 490.460055,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 28080016,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 28950670,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 26231368,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 26275078,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 26325830,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 26152282,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 29192429,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 100.4250717163086
+            },
+            "jvm": {
+              "processMs": 174.143375,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4900837,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4896170,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4041724,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5788659,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4015723,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4902837,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4048473,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 18.677406311035156
+            }
+          }
+        },
+        {
+          "number": 9,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 503.940357,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31928191,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 28942254,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 28964546,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 29978540,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 29238098,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 24538893,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 28918461,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 110.49097442626953
+            },
+            "jvm": {
+              "processMs": 157.658302,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4181645,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4129810,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4166519,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4146810,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4079850,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 2244995,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 3133526,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 15.753974914550781
+            },
+            "direct-jni": {
+              "processMs": 254.256154,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5800326,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5806410,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 6696024,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5527150,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 5192471,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5803118,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 5804910,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 22.13713836669922
+            }
+          }
+        },
+        {
+          "number": 10,
+          "order": [
+            "new-vm",
+            "direct-jni",
+            "jvm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 494.262896,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 28899127,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 29957039,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 27254695,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 27144817,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 28031806,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 27138192,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 28098141,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 106.93285369873047
+            },
+            "direct-jni": {
+              "processMs": 246.873397,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5362603,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5339060,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 5801993,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5798618,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 6676440,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 5237140,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 6349887,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 22.119972229003906
+            },
+            "jvm": {
+              "processMs": 171.978549,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4015139,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4470572,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4135435,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4320025,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4008681,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4012889,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4894461,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 15.775432586669922
+            }
+          }
+        },
+        {
+          "number": 11,
+          "order": [
+            "direct-jni",
+            "jvm",
+            "new-vm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 236.937261,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 6782152,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5798243,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 7842980,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 6413056,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 6689190,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 6679773,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4929296,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 25.481311798095703
+            },
+            "jvm": {
+              "processMs": 165.94084,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3143568,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4013347,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 3132942,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 5725949,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4080433,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4250689,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 5545067,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 15.565616607666016
+            },
+            "new-vm": {
+              "processMs": 608.363312,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 32429959,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 34334732,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 32296620,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 32430166,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 35077508,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 35128677,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 34224979,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 130.55793380737305
+            }
+          }
+        },
+        {
+          "number": 12,
+          "order": [
+            "jvm",
+            "new-vm",
+            "direct-jni"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 192.488552,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4909837,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 4902962,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 4017973,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4897044,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 4543158,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 4110559,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 4094934,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 17.330772399902344
+            },
+            "new-vm": {
+              "processMs": 557.009864,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 29550984,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 30679689,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 28910045,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 29795284,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 25365630,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 37635263,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 43818228,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 113.65998840332031
+            },
+            "direct-jni": {
+              "processMs": 298.271181,
+              "warmupChecksums": [
+                "1985199b32999cc9",
+                "e61f3dffd08576dd",
+                "c302ab8a66da2296",
+                "9f57d40ed1361013",
+                "ab4ec66126972833"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 5794117,
+                  "checksum": "8d1fe4f57577d7fa"
+                },
+                {
+                  "elapsedNs": 5794826,
+                  "checksum": "3cdea272b2f3de96"
+                },
+                {
+                  "elapsedNs": 7573471,
+                  "checksum": "b19b1f926cb0c01e"
+                },
+                {
+                  "elapsedNs": 4915921,
+                  "checksum": "b508c09240efc8ab"
+                },
+                {
+                  "elapsedNs": 5796868,
+                  "checksum": "767b5ef6d834b02d"
+                },
+                {
+                  "elapsedNs": 6686482,
+                  "checksum": "8496c4c6a4fb3033"
+                },
+                {
+                  "elapsedNs": 6692940,
+                  "checksum": "24b9199ad3413e9b"
+                }
+              ],
+              "medianNsPerCall": 22.113296508789062
+            }
+          }
+        }
+      ],
+      "pairedRatios": {
+        "direct-jni/jvm": {
+          "median": 1.504624920607704,
+          "byFork": [
+            2.5669138464736796,
+            1.58189786876783,
+            1.4363514495754937,
+            1.5721330924324064,
+            1.4371167487830019,
+            1.6373735151086333,
+            2.1727241843318463,
+            1.0047657658945666,
+            1.4051779621822795,
+            1.4021784890827689,
+            1.6370255313590494,
+            1.2759556238193785
+          ]
+        },
+        "new-vm/direct-jni": {
+          "median": 5.13178371834114,
+          "byFork": [
+            5.305120735380113,
+            5.800501044008834,
+            6.2141431896519865,
+            6.6738192736971085,
+            4.23327770848625,
+            4.729694896076601,
+            4.807116135750779,
+            5.3513179377433175,
+            4.991204038932174,
+            4.834221878385505,
+            5.123673963172102,
+            5.1398934735101784
+          ]
+        }
+      },
+      "medianNsPerCall": {
+        "jvm": 14.23487663269043,
+        "direct-jni": 20.934911727905273,
+        "new-vm": 110.40394973754883
+      }
+    },
+    "mixed-long": {
+      "selector": "VmLongFixture#mixedLong(JJI)J",
+      "builds": {
+        "direct-jni": {
+          "jarSha256": "2c75066404f1630fdcf23f208b2014279ac337fab085dcd206cb1b1bdca1fce7",
+          "jarBytes": 11385,
+          "hardenMs": 1109.170851,
+          "virtualized": []
+        },
+        "new-vm": {
+          "jarSha256": "dbe62ca0fb1f076be71cfa3cf0d96ecc54acd21601c520b57a8cfc5d6e1f2e13",
+          "jarBytes": 12994,
+          "hardenMs": 805.844912,
+          "virtualized": [
+            "VmLongFixture#mixedLong(JJI)J"
+          ]
+        }
+      },
+      "probeChecksums": {
+        "jvm": "ddc47693959c4cba",
+        "direct-jni": "ddc47693959c4cba",
+        "new-vm": "ddc47693959c4cba"
+      },
+      "forks": [
+        {
+          "number": 1,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 89.323598,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 1271044,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 1268460,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 1266210,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2155241,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 1268086,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3035897,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 1265919,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 4.8387908935546875
+            },
+            "direct-jni": {
+              "processMs": 148.470358,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3101274,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3994513,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 4440154,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 4008555,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 4010389,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3980221,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 4329400,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 15.291423797607422
+            },
+            "new-vm": {
+              "processMs": 467.482133,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 30800527,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 32233535,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 26592090,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 30386762,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 30384512,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 29733156,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 31911857,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 115.91629791259766
+            }
+          }
+        },
+        {
+          "number": 2,
+          "order": [
+            "direct-jni",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 177.268482,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3920595,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3923470,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3923844,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3921386,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3919094,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 5140220,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3583291,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.958900451660156
+            },
+            "new-vm": {
+              "processMs": 655.351817,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 39246278,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 38354164,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 40114183,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 37466049,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 36580852,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 35696738,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 36571894,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 142.92163467407227
+            },
+            "jvm": {
+              "processMs": 139.742431,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3645043,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2200201,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2188993,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 4225980,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2191701,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 4001931,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2809014,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 10.715538024902344
+            }
+          }
+        },
+        {
+          "number": 3,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 596.206473,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 38387582,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 37769227,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 35753907,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 37486926,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 43849021,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 40831875,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 34831125,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 144.07816696166992
+            },
+            "jvm": {
+              "processMs": 65.913454,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 1271210,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 1267878,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2156033,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 1265961,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 1269002,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 1528261,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 1891649,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 4.849281311035156
+            },
+            "direct-jni": {
+              "processMs": 138.071498,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4806625,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3896093,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2170575,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3921178,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3033355,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3035480,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3044897,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 11.615360260009766
+            }
+          }
+        },
+        {
+          "number": 4,
+          "order": [
+            "new-vm",
+            "direct-jni",
+            "jvm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 487.520495,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 29506274,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 33046146,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 31276085,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 30390929,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 25075495,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 31476716,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 31122663,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 118.72353744506836
+            },
+            "direct-jni": {
+              "processMs": 183.337735,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4274565,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3567874,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3043231,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3910802,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3922761,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3921677,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3925428,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.960010528564453
+            },
+            "jvm": {
+              "processMs": 105.553078,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2152283,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2153324,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2893850,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2298996,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2154200,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2149908,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2152283,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.214279174804688
+            }
+          }
+        },
+        {
+          "number": 5,
+          "order": [
+            "direct-jni",
+            "jvm",
+            "new-vm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 142.64349,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 4809834,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3034522,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3034897,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3925136,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2155825,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 5692364,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3038647,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 11.59151840209961
+            },
+            "jvm": {
+              "processMs": 99.261151,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 1269377,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2496003,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2694010,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2154908,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 1266669,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3036480,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 1288836,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.220321655273438
+            },
+            "new-vm": {
+              "processMs": 421.163735,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 23433438,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 22593742,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 25950608,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 25067286,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 27718629,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 25071287,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 27719712,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 95.63936996459961
+            }
+          }
+        },
+        {
+          "number": 6,
+          "order": [
+            "jvm",
+            "new-vm",
+            "direct-jni"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 110.311452,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2157408,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 1266044,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2151741,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2696927,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2490087,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2155991,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 1265669,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.22445297241211
+            },
+            "new-vm": {
+              "processMs": 537.864033,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 33057563,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 34824166,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 34815708,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 32168907,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 34820374,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 33939719,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 34811416,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 132.79501342773438
+            },
+            "direct-jni": {
+              "processMs": 164.25824,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3097899,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3085815,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 4286898,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3093774,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 4025390,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3094774,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 4196604,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 11.817546844482422
+            }
+          }
+        },
+        {
+          "number": 7,
+          "order": [
+            "jvm",
+            "direct-jni",
+            "new-vm"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 134.501916,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2157867,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2151283,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2152491,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2151658,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2153866,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2235953,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2953894,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.216346740722656
+            },
+            "direct-jni": {
+              "processMs": 178.194764,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3093649,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 4419612,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3050148,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3921053,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3457203,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 4377985,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 4806459,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.957630157470703
+            },
+            "new-vm": {
+              "processMs": 530.949543,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 32165907,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 32159282,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 31260751,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 31272168,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 32162282,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 33030688,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 30375554,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 122.67792510986328
+            }
+          }
+        },
+        {
+          "number": 8,
+          "order": [
+            "direct-jni",
+            "new-vm",
+            "jvm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 177.440031,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3923636,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3916678,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3919011,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 4807792,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3921095,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 4804417,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3922761,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.96414566040039
+            },
+            "new-vm": {
+              "processMs": 512.604824,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 32158574,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 29683196,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 33409409,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 31628305,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 33040854,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 33046813,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 31269876,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 122.67522430419922
+            },
+            "jvm": {
+              "processMs": 119.288847,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 1291670,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2662676,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2562839,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2167075,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2153116,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 1264627,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2151449,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.213485717773438
+            }
+          }
+        },
+        {
+          "number": 9,
+          "order": [
+            "new-vm",
+            "jvm",
+            "direct-jni"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 517.438866,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31263293,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 32154408,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 32149740,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 31258918,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 31267460,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 31279543,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 31264335,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 119.27589416503906
+            },
+            "jvm": {
+              "processMs": 124.483194,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2156908,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2691551,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3355617,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2189242,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2154325,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2149491,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2152491,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.227951049804688
+            },
+            "direct-jni": {
+              "processMs": 198.231251,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3925136,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3921427,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3918802,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 4806625,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3396618,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 4442654,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3921220,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.959056854248047
+            }
+          }
+        },
+        {
+          "number": 10,
+          "order": [
+            "new-vm",
+            "direct-jni",
+            "jvm"
+          ],
+          "modes": {
+            "new-vm": {
+              "processMs": 484.769108,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 31445049,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 32162032,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 29498898,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 33037896,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 30377179,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 28912086,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 31267752,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 119.27700805664062
+            },
+            "direct-jni": {
+              "processMs": 178.839621,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3885343,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3917928,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3918427,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 4807833,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3918552,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 4803708,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3923970,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.948089599609375
+            },
+            "jvm": {
+              "processMs": 126.768856,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2154533,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 1270002,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2151867,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2151992,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2152867,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2150033,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2153241,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.209197998046875
+            }
+          }
+        },
+        {
+          "number": 11,
+          "order": [
+            "direct-jni",
+            "jvm",
+            "new-vm"
+          ],
+          "modes": {
+            "direct-jni": {
+              "processMs": 180.152082,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3645544,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 4195104,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3918720,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3920011,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 4808208,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3919094,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3923386,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 14.953655242919922
+            },
+            "jvm": {
+              "processMs": 143.067338,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2156366,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2150783,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3037439,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3037189,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2154241,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 2149699,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3038439,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.225883483886719
+            },
+            "new-vm": {
+              "processMs": 550.133792,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 34812708,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 34774081,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 34850126,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 33948094,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 33066522,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 35732448,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 34823374,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 132.79994201660156
+            }
+          }
+        },
+        {
+          "number": 12,
+          "order": [
+            "jvm",
+            "new-vm",
+            "direct-jni"
+          ],
+          "modes": {
+            "jvm": {
+              "processMs": 109.153245,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 2158450,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 2152658,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 2155033,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 2152241,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 2153283,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3037563,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 2152449,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 8.214122772216797
+            },
+            "new-vm": {
+              "processMs": 466.123836,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 32185325,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 32199034,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 28669286,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 23337601,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 25109746,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 24190714,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 25959526,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 99.0277328491211
+            },
+            "direct-jni": {
+              "processMs": 129.399405,
+              "warmupChecksums": [
+                "5e5794e5a00d57b6",
+                "40bd7100bbf72e1d",
+                "3dcec895222cd786",
+                "8b6076c4711940b9",
+                "a37b704d0fe95f12"
+              ],
+              "trials": [
+                {
+                  "elapsedNs": 3924552,
+                  "checksum": "20870f3375db44ab"
+                },
+                {
+                  "elapsedNs": 3031938,
+                  "checksum": "999a2a43d9dcd2ca"
+                },
+                {
+                  "elapsedNs": 3037147,
+                  "checksum": "19fe1d7f9c7cb1f5"
+                },
+                {
+                  "elapsedNs": 3037272,
+                  "checksum": "0db166a082e45b12"
+                },
+                {
+                  "elapsedNs": 3033939,
+                  "checksum": "4a1f5fc9ffeb3672"
+                },
+                {
+                  "elapsedNs": 3034522,
+                  "checksum": "61ed380d699f2178"
+                },
+                {
+                  "elapsedNs": 3034980,
+                  "checksum": "76df4de506e5eac8"
+                }
+              ],
+              "medianNsPerCall": 11.577529907226562
+            }
+          }
+        }
+      ],
+      "pairedRatios": {
+        "direct-jni/jvm": {
+          "median": 1.8192750632350796,
+          "byFork": [
+            3.16017454235845,
+            1.3960008743281451,
+            2.3952745809111002,
+            1.8212201229355174,
+            1.4101052109881258,
+            1.4368793747283732,
+            1.820472118506908,
+            1.8218995167933358,
+            1.818078007963251,
+            1.820895244963736,
+            1.81787831935766,
+            1.409466382263734
+          ]
+        },
+        "new-vm/direct-jni": {
+          "median": 8.226250671493839,
+          "byFork": [
+            7.580477753205332,
+            9.554287438165995,
+            12.404106608532242,
+            7.936059751988754,
+            8.250806033079854,
+            11.237104889475093,
+            8.201695309907823,
+            8.197943744214852,
+            7.9734902626008335,
+            7.979414845075426,
+            8.880767936620586,
+            8.553442197312668
+          ]
+        }
+      },
+      "medianNsPerCall": {
+        "jvm": 8.215312957763672,
+        "direct-jni": 14.955642700195312,
+        "new-vm": 120.97611618041992
+      }
+    }
+  },
+  "input": {
+    "jarSha256": "233951a00c3e659dc22dfb158cd7669f244f284897272e894fabef8b3046332a",
+    "jarBytes": 3979,
+    "sourcesSha256": {
+      "VmBenchmark.java": "90c73d33070069e48b3041a614b0aab049cc9bf91c38a5b0233c4c6058b432aa",
+      "VmIntFixture.java": "c7e62f8c0c25babc7c7b41da1b70c68dfc27a2139bb4fb25dd8efe7f1e91f70d",
+      "VmLongFixture.java": "73e204c20ce7b141ddf4a6b16b6890942f20764453d6a198d20c117a62acda9c",
+      "VmSwitchFixture.java": "f4a2b90b4598f746a8f7aa5e1d3d32ca90ef5199cdb1e89d1531051d107e0e73"
+    }
+  },
+  "status": "passed"
+}

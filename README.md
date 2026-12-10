@@ -12,11 +12,41 @@ The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64
 
 ## Benchmarks
 
+### Integer VM
+
+The optional VM runs static `int` and `long` kernels with branches, loops, and
+switches. The benchmark uses separate fixtures for a branch-heavy loop, switch
+dispatch, and mixed-width arithmetic. The branch loop is the common workload
+for the previous and expanded VM. The two newer fixtures show the additional
+coverage and its cost compared with Java and ordinary JNI.
+
+The December 10 run compared `5ba60fcd6` with `95ea8fed` on Linux ARM64
+using Temurin 21.0.13.1 and GCC 16.2.1, pinned to CPUs 4–7. Each mode used
+12 fresh JVM forks, five warmups, and seven measured trials of 262,144
+calls per fork. Every probe, warmup, and measured checksum matched Java.
+
+| Workload | JVM ns/call | Direct JNI ns/call | Previous VM ns/call | Expanded VM ns/call |
+| --- | ---: | ---: | ---: | ---: |
+| Integer branch and loop | 45.35 | 56.26 | 597.67 | 563.08 |
+| Dense and sparse switches | 14.23 | 20.93 | — | 110.40 |
+| Mixed `int` and `long` | 8.22 | 14.96 | — | 120.98 |
+
+The table reports medians of per-fork medians. On the shared branch loop,
+the median paired ratio was **0.94×** the previous VM's time. The expanded
+VM took **5.1–9.6×** as long as direct JNI in the three fixtures by the
+same paired measure. These timings describe the benchmark kernels and
+their harness. They do not measure Minecraft performance or the difficulty
+of reconstructing virtualized code.
+[Raw samples, checksums, and build hashes](benchmarks/results/integer-vm-linux-arm64-2026-12-10.json) ·
+[Reproduce the comparison](benchmarks/README.md#integer-vm-comparison)
+
+### December 9 tool comparison
+
 The December 9 Linux ARM64 comparison used Native Obfuscator at commit `8c6f8055`, Temurin 25.0.5, GCC 16.2.1, and Clang/LLVM 22.1.8. Each case used five builds, 31 startup samples, seven steady-state forks, five warmups, and nine trials of 524,288 updates. Processes were pinned to performance cores 4–7. The [recorded samples and hashes](benchmarks/results/current-competitive-linux-arm64-2026-12-09.json) include the fixture settings and artifact digests.
 
-### Java-to-native comparison
+#### Java-to-native comparison
 
-The current Native Obfuscator build converted all seven selected methods, matched every probe checksum, and reproduced its JAR across five builds. Radioegor146 also built reproducibly and converted seven methods, but failed the updated fixture's private-field probe, so the runner withheld its timings.
+Native Obfuscator converted all seven selected methods, matched every probe checksum, and reproduced its JAR across five builds. Radioegor146 also built reproducibly and converted seven methods, but failed the updated fixture's private-field probe, so the runner withheld its timings.
 
 | Case | Build ms | Startup ms | Peak build RSS KiB | Peak runtime RSS KiB | JAR bytes | Native payload bytes | Native methods | Per-call ns/update | Batch-32 ns/update |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -25,7 +55,7 @@ The current Native Obfuscator build converted all seven selected methods, matche
 
 Radioegor146's artifact failed the updated private-field probe with `IllegalAccessError` when `AnalysisWorkload` accessed `AnalysisWorkload$Kernel.state`. [Radioegor compatibility run](benchmarks/results/radioegor-compatibility-linux-arm64-2026-12-09.json)
 
-### LLVM pass comparison
+#### LLVM pass comparison
 
 Clang 22 compiled the matched C workload to LLVM IR at `-O2` and lowered it at `-O0`. Hikari used its substitution pass. Native Obfuscator used `native-mix` with seed 42, an eight-site cap, and the `workload_` function prefix. All three cases matched checksums and produced identical bytes across five builds.
 

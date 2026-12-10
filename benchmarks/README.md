@@ -203,3 +203,29 @@ to collect instruction counts and encoding hashes for the three named C kernels.
 For each workload, `workloadKernelEncodingStatus` reports whether its kernel's linked encoding
 is `changed`, `unchanged`, or `unavailable` relative to the chosen reference. The hashes can
 also reflect layout and relocation differences.
+
+## Integer VM comparison
+
+Build installed distributions from the two revisions to compare. The recorded
+run used the VM in `5ba60fcd6` as the baseline and the VM in `95ea8fed` as
+the candidate. Run the comparison from the repository root.
+
+```sh
+taskset -c 4-7 python3 -B benchmarks/vm-benchmark.py \
+  --baseline /path/to/baseline/build/install/native-obfuscator \
+  --baseline-revision 5ba60fcd6 \
+  --candidate build/install/native-obfuscator \
+  --candidate-revision 95ea8fed \
+  --cc /usr/bin/gcc \
+  --fixture branch-loop --fixture switch --fixture mixed-long \
+  --output build/vm-comparison
+```
+
+Choose a CPU set appropriate for your host or omit `taskset` if it is
+unavailable. Set `JAVA_HOME` to the JDK under test. Add `--smoke` to validate
+the setup with shorter runs. The runner snapshots both distributions, builds
+one input JAR, and uses the candidate for the direct JNI reference. Each
+fixture compares its verified Java probe and all timed checksums before
+reporting medians. The switch and mixed-width fixtures omit the baseline VM
+because that release cannot virtualize them. Measurements include the
+fixture's timing harness and do not measure startup in isolation.
