@@ -146,21 +146,23 @@ public final class PaddingPipelineTest {
         Files.writeString(config, new GsonBuilder().create().toJson(Map.of("input", input.toString(),
             "output", work.resolve("config.jar").toString(), "include", List.of("Arithmetic#calcInt"),
             "paddingCount", 12, "paddingSeed", SEED)));
-        Method parser = Main.class.getDeclaredMethod("parse", String[].class);
-        parser.setAccessible(true);
-        var parsed = (Protector.Config) parser.invoke(null, (Object) new String[] {"protect", "--config", config.toString()});
+        var parsed = resolve("protect", "--config", config.toString());
         require(parsed.paddingCount() == 12 && parsed.paddingSeed() == SEED, "JSON count/seed equivalence");
         Files.writeString(config, new GsonBuilder().create().toJson(Map.of("input", input.toString(),
             "output", work.resolve("config.jar").toString(), "include", List.of("Arithmetic#calcOverload*"),
             "padding-count", 1, "padding-seed", SEED)));
-        parsed = (Protector.Config) parser.invoke(null, (Object) new String[] {"protect", "--config", config.toString()});
+        parsed = resolve("protect", "--config", config.toString());
         require(parsed.paddingCount() == 1 && parsed.paddingSeed() == SEED, "JSON kebab-case aliases");
         for (String invalid : List.of("-1", "1001", "1.5", "\"bad\"")) {
             Files.writeString(config, "{\"input\":" + new com.google.gson.Gson().toJson(input.toString())
                 + ",\"output\":" + new com.google.gson.Gson().toJson(work.resolve("config.jar").toString())
                 + ",\"include\":[\"Arithmetic#calcOverload*\"],\"paddingCount\":" + invalid + "}");
-            try { parser.invoke(null, (Object) new String[] {"protect", "--config", config.toString()}); throw new AssertionError("Accepted JSON invalid count"); }
-            catch (InvocationTargetException expected) { require(expected.getCause() instanceof IllegalArgumentException || expected.getCause() instanceof java.io.IOException, "JSON invalid diagnostic"); }
+            try {
+                resolve("protect", "--config", config.toString());
+                throw new AssertionError("Accepted JSON invalid count");
+            } catch (IllegalArgumentException | java.io.IOException expected) {
+                require(expected.getMessage() != null, "JSON invalid diagnostic");
+            }
         }
     }
 
@@ -168,10 +170,11 @@ public final class PaddingPipelineTest {
         var args = new ArrayList<>(List.of("protect", "--input", input.toString(), "--output",
             work.resolve("parse.jar").toString(), "--include", "Arithmetic#calcInt*"));
         args.addAll(List.of(extra));
-        Method parser = Main.class.getDeclaredMethod("parse", String[].class);
-        parser.setAccessible(true);
-        try { return (Protector.Config) parser.invoke(null, (Object) args.toArray(String[]::new)); }
-        catch (InvocationTargetException e) { if (e.getCause() instanceof Exception x) throw x; throw e; }
+        return resolve(args.toArray(String[]::new));
+    }
+
+    private static Protector.Config resolve(String... arguments) throws java.io.IOException {
+        return ProtectionOptions.resolve(ConfigOptions.parse(arguments));
     }
 
     private static void invalidParse(Path input, Path work, String... extra) throws Exception {

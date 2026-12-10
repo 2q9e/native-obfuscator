@@ -55,7 +55,7 @@ public final class AnalysisConfigTest {
 
     private static String extendedPipeline(String profile, String budget) {
         var analysis = AnalysisConfig.resolve(profile, "42", null, null, null, null, null, budget);
-        return Main.extendedAnalysisPasses("legacy", analysis);
+        return ProtectionOptions.extendedAnalysisPasses("legacy", analysis);
     }
 
     private static void invalid(String message, String profile, String seed, String bytes, String entries) {

@@ -52,7 +52,50 @@ javap -p -s -classpath input.jar my.mod.Math
 - Use `--min-instructions 8` to skip compatible methods below eight JVM instructions. Analysis and build reports include bytecode instruction and branch counts for compatible methods.
 - Use `--report-native-sizes` on a build with at least one Linux target to add exact pre-strip function sizes to the JSON report. This measures what the compiler emitted. It adds a diagnostic link for each Linux target.
 - Protect an unsigned input JAR, then sign the output if your release process requires signing. Use `--emit-c` to inspect the generated C.
-- For repeatable builds, save the options in a [JSON configuration](../examples/protect.json) and run `"$tool" protect --config protect.json`. Relative paths resolve from the working directory.
+- For repeatable builds, keep your [options in a JSON file](#reuse-one-configuration) and use `--config`.
+
+## Reuse one configuration
+
+Keep the input and protection settings in a shared JSON file. Group settings
+under `files`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`, or
+`metadata`. Add only the groups you use. Run `native-obfuscator --help-config`
+for all field names and types, or `native-obfuscator --help-config verify` to
+see the options accepted by that command.
+
+```json
+{
+  "files": {
+    "input": "input.jar"
+  },
+  "selection": {
+    "include": ["my/mod/Math#mix(II)I"],
+    "unsupported": "retain"
+  },
+  "native": {
+    "layout": "bundle"
+  },
+  "padding": {
+    "count": 0
+  }
+}
+```
+
+Save this as `protection.json` and pass each command its own destination:
+
+```sh
+"$tool" harden --config protection.json --output staged.jar
+"$tool" verify --config protection.json --staged staged.jar
+"$tool" apply --config protection.json --staged staged.jar --output release.jar
+```
+
+A command-line option overrides the same setting in the file. If you supply a
+repeatable option on the CLI, its values replace the corresponding JSON array.
+Verification accepts build settings in a shared file and uses the settings it
+needs to check the staged artifact. Existing flat keys such as `nativeLayout` and `padding-count` still work. Each setting
+can appear only once in the file, including across flat and grouped keys.
+Relative paths resolve from the working directory. The [standalone protect
+example](../examples/protect.json) also shows how to put the output path in
+the file when you only use it with one command.
 
 ## Method selection and native build options
 

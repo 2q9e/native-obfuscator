@@ -1,0 +1,283 @@
+package dev.nativeobfuscator;
+
+import java.io.Console;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Validates option combinations and resolves the settings used by a protection build. */
+final class ProtectionOptions {
+    private ProtectionOptions() {}
+
+    static Protector.Config resolve(ConfigOptions.Parsed parsed) throws IOException {
+        if (!parsed.command().build()) throw new IllegalArgumentException("Expected analyze or protect");
+        boolean analyze = parsed.command() == ConfigOptions.Command.ANALYZE;
+        var options = parsed.scalars();
+        boolean dryRun = parsed.command() == ConfigOptions.Command.HARDEN && options.containsKey("--dry-run");
+        boolean emitC = options.containsKey("--emit-c");
+        boolean reportNativeSizes = options.containsKey("--report-native-sizes");
+        var includes = new ArrayList<Pattern>();
+        var excludes = new ArrayList<Pattern>();
+        var llvmIncludes = new ArrayList<Pattern>();
+        var llvmExcludes = new ArrayList<Pattern>();
+        var hierarchyJars = new ArrayList<Path>();
+        var targets = new LinkedHashSet<NativeTarget>();
+        for (var option : parsed.values()) {
+            String value = option.value();
+            switch (option.flag()) {
+                case "--include" -> includes.add(ConfigOptions.glob(value));
+                case "--exclude" -> excludes.add(ConfigOptions.glob(value));
+                case "--include-regex" -> includes.add(Pattern.compile(value));
+                case "--exclude-regex" -> excludes.add(Pattern.compile(value));
+                case "--llvm-include" -> llvmIncludes.add(ConfigOptions.glob(value));
+                case "--llvm-exclude" -> llvmExcludes.add(ConfigOptions.glob(value));
+                case "--hierarchy-jar" -> hierarchyJars.add(Path.of(value));
+                case "--target" -> {
+                    if (value.equals("all")) targets.addAll(List.of(NativeTarget.values()));
+                    else targets.add(NativeTarget.parse(value));
+                }
+                default -> {}
+            }
+        }
+        var selection = new MethodSelection(MethodSelection.descriptor(options.get("--include-annotation")),
+            MethodSelection.descriptor(options.get("--exclude-annotation")));
+        if (includes.isEmpty() && selection.includeAnnotation() == null)
+            throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
+        Path input = ConfigOptions.path(options, "--input");
+        Path output = analyze || dryRun && !options.containsKey("--output") ? null : ConfigOptions.path(options, "--output");
+        if (analyze && (options.containsKey("--output") || emitC))
+            throw new IllegalArgumentException("Output options require protect");
+        if (output != null && (input.equals(output) || (Files.exists(output) && Files.isSameFile(input, output))))
+            throw new IllegalArgumentException("Input and output must be distinct files");
+        boolean skip = switch (options.getOrDefault("--unsupported", "fail")) {
+            case "fail" -> false;
+            case "retain" -> true;
+            default -> throw new IllegalArgumentException("Expected --unsupported fail or retain");
+        };
+        AnalysisConfig analysis = AnalysisConfig.resolve(options.get("--analysis-resistance"),
+            options.get("--analysis-seed"), options.get("--analysis-resource-budget"), options.get("--analysis-entry-budget"),
+            options.get("--analysis-helper-methods"), options.get("--analysis-helpers-per-method"),
+            options.get("--analysis-decoy-methods"), options.get("--analysis-llvm-sites"));
+        var llvmScope = new LlvmScope(llvmIncludes, llvmExcludes);
+        var llvm = resolveLlvm(options, llvmScope, analysis, analyze, emitC);
+        if (targets.isEmpty() && !analyze && !emitC) targets.add(NativeTarget.host());
+        int markers = Integer.parseInt(options.getOrDefault("--markers", "0"));
+        long markerSeed = Long.parseUnsignedLong(options.getOrDefault("--marker-seed", "0"));
+        if (markers < 0 || markers > 1000)
+            throw new IllegalArgumentException("--markers must be between 0 and 1000");
+        if ((markers > 0 && emitC) || (markers == 0 && options.containsKey("--marker-seed")))
+            throw new IllegalArgumentException("Markers require JAR output or analyze and a positive --markers count");
+        int minInstructions = Integer.parseInt(options.getOrDefault("--min-instructions", "0"));
+        if (minInstructions < 0) throw new IllegalArgumentException("--min-instructions must be non-negative");
+        if (reportNativeSizes && (analyze || emitC || targets.stream().noneMatch(t -> t.key.endsWith("-linux"))))
+            throw new IllegalArgumentException("--report-native-sizes requires at least one Linux JAR target");
+        var limits = nativeLimits(options, analyze || emitC);
+        int paddingCount = parsePadding(options, !emitC, !analyze && !dryRun);
+        long paddingSeed;
+        try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
+        catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
+        var classPaths = options.containsKey("--class-map") ? ClassPaths.read(ConfigOptions.path(options, "--class-map"))
+            : Map.<String, String>of();
+        var jvmTransforms = jvmTransforms(options, classPaths);
+        if (emitC && (jvmTransforms.enabled() || jvmTransforms.watermark() != null))
+            throw new IllegalArgumentException("JVM transformations and watermarks require JAR output");
+        List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
+        int jobs = positiveInteger(options.getOrDefault("--native-jobs", "1"), "--native-jobs");
+        if (jobs > NativeTarget.values().length)
+            throw new IllegalArgumentException("--native-jobs cannot exceed the number of supported targets");
+        String optimization = switch (options.getOrDefault("--native-optimization", "speed")) {
+            case "speed" -> "-O2";
+            case "size" -> "-Os";
+            default -> throw new IllegalArgumentException("Expected --native-optimization speed or size");
+        };
+        boolean bundle = switch (options.getOrDefault("--native-layout", "separate")) {
+            case "separate" -> false;
+            case "bundle" -> true;
+            default -> throw new IllegalArgumentException("Expected --native-layout separate or bundle");
+        };
+        String zig = options.get("--zig");
+        if (zig == null && !analyze && !dryRun && !emitC)
+            zig = NativeTarget.discoverZig(targets);
+        if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")))
+            throw new IllegalArgumentException("Native build options require JAR output");
+        return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
+            zig, skip, analyze || dryRun, emitC, llvm.clang, llvm.opt,
+            llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
+            minInstructions, reportNativeSizes, analysis, hierarchyJars,
+            classPaths,
+            limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
+            ConfigOptions.unsignedOption(options, "--native-flow-seed"), ConfigOptions.unsignedOption(options, "--native-string-seed"));
+    }
+
+    private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
+
+    private static LlvmSettings resolveLlvm(Map<String, String> options, LlvmScope llvmScope, AnalysisConfig analysis,
+                                            boolean analyze, boolean emitC) {
+        boolean llvm = options.containsKey("--clang") || options.containsKey("--llvm-opt")
+            || options.containsKey("--llvm-plugin") || options.containsKey("--llvm-passes");
+        String profile = options.getOrDefault("--profile", llvm ? "balanced" : "compatibility");
+        int sites = switch (profile) {
+            case "compatibility" -> 0;
+            case "balanced" -> 4;
+            case "aggressive" -> 12;
+            case "maximum" -> 32;
+            default -> throw new IllegalArgumentException("Unknown profile " + profile);
+        };
+        if (llvm && (analyze || emitC))
+            throw new IllegalArgumentException("LLVM options require a protect build");
+        if ((sites > 0 || llvm) && (!options.containsKey("--clang") || !options.containsKey("--llvm-opt")
+            || !options.containsKey("--llvm-plugin")))
+            throw new IllegalArgumentException("Specify --clang, --llvm-opt and --llvm-plugin together");
+        if (llvm && sites == 0 && options.containsKey("--llvm-passes"))
+            throw new IllegalArgumentException("Use a protection profile for an explicit LLVM pipeline");
+        String seed = Long.toUnsignedString(Long.parseUnsignedLong(options.getOrDefault("--seed", "0")));
+        int growth = options.containsKey("--max-growth") ? Integer.parseInt(options.get("--max-growth")) : -1;
+        if (options.containsKey("--max-growth") && (growth < 0 || !llvm || sites == 0))
+            throw new IllegalArgumentException("--max-growth needs a non-negative percentage and an LLVM protection profile");
+        if (options.containsKey("--seed") && (!llvm || sites == 0 || options.containsKey("--llvm-passes")))
+            throw new IllegalArgumentException("--seed applies to preset LLVM passes; configure explicit passes directly");
+        String arithmetic = "native-encode<seed=" + seed + ";max=" + sites + ";prefix=method_>";
+        int branches = switch (profile) {
+            case "aggressive" -> 1;
+            case "maximum" -> 3;
+            default -> 0;
+        };
+        String preset = arithmetic;
+        if (branches > 0) {
+            int mixSites = profile.equals("maximum") ? 8 : 4;
+            preset = "native-diversify<seed=" + seed + ";max=" + branches + ";prefix=method_>,"
+                + "native-mix<seed=" + seed + ";max=" + mixSites + ";prefix=method_>," + arithmetic;
+        }
+        boolean customPasses = options.containsKey("--llvm-passes");
+        if (llvmScope.enabled() && (!llvm || sites == 0 || customPasses))
+            throw new IllegalArgumentException("--llvm-include and --llvm-exclude require a preset LLVM pipeline");
+        if (!analyze && options.containsKey("--analysis-llvm-sites") && analysis.llvmSites() > 0
+            && (!llvm || sites == 0 || customPasses))
+            throw new IllegalArgumentException("--analysis-llvm-sites needs the preset LLVM pipeline and its toolchain");
+        if (llvm && sites > 0 && !customPasses && analysis.llvmSites() > 0)
+            preset = extendedAnalysisPasses(preset, analysis);
+        if (profile.equals("maximum") && !customPasses)
+            preset += ",native-dispatch<seed=" + seed + ";max=16;prefix=method_>";
+        String passes = options.getOrDefault("--llvm-passes", llvmScope.preset(preset));
+        Path plugin = llvm && sites > 0 ? ConfigOptions.path(options, "--llvm-plugin") : null;
+        if (plugin != null && !Files.isRegularFile(plugin))
+            throw new IllegalArgumentException("--llvm-plugin must name an existing file: " + plugin);
+        return new LlvmSettings(options.get("--clang"), options.get("--llvm-opt"), plugin,
+            plugin == null ? null : passes, growth);
+    }
+
+    static JvmTransforms jvmTransforms(Map<String, String> options, Map<String, String> aliases)
+            throws IOException {
+        Long layout = ConfigOptions.unsignedOption(options, "--jvm-layout-seed");
+        Long integers = ConfigOptions.unsignedOption(options, "--jvm-integer-seed");
+        Long strings = ConfigOptions.unsignedOption(options, "--jvm-string-seed");
+        Long privateMethods = ConfigOptions.unsignedOption(options, "--jvm-private-method-seed");
+        Long privateFields = ConfigOptions.unsignedOption(options, "--jvm-private-field-seed");
+        Long branches = ConfigOptions.unsignedOption(options, "--jvm-branch-seed");
+        Long noiseSeed = ConfigOptions.unsignedOption(options, "--jvm-noise-seed");
+        Long allSeed = ConfigOptions.unsignedOption(options, "--jvm-all-seed");
+        if (allSeed != null && (noiseSeed != null || layout != null || integers != null || strings != null
+                || privateMethods != null || privateFields != null || branches != null))
+            throw new IllegalArgumentException("Choose --jvm-all-seed or other JVM seed options");
+        if (noiseSeed != null && (layout != null || integers != null || strings != null))
+            throw new IllegalArgumentException("Choose --jvm-noise-seed or individual JVM seeds");
+        var keep = options.containsKey("--jvm-keep")
+            ? JvmTransforms.mapKeep(JvmTransforms.readKeep(ConfigOptions.path(options, "--jvm-keep")), aliases)
+            : Set.<String>of();
+        String watermark = options.get("--watermark");
+        Long metadataSeed = ConfigOptions.unsignedOption(options, "--metadata-decoy-seed");
+        String resourceCount = options.get("--metadata-decoy-count");
+        if (metadataSeed == null && resourceCount != null)
+            throw new IllegalArgumentException("--metadata-decoy-count requires --metadata-decoy-seed");
+        int decoyCount = metadataSeed == null ? 0 : resourceCount == null ? JvmTransforms.DEFAULT_METADATA_DECOYS
+            : Integer.parseInt(resourceCount);
+        if (allSeed != null)
+            return new JvmTransforms(allSeed, allSeed, allSeed, allSeed, allSeed, allSeed, keep, watermark,
+                metadataSeed, decoyCount);
+        return noiseSeed == null
+            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, keep, watermark,
+                metadataSeed, decoyCount)
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, keep, watermark,
+                metadataSeed, decoyCount);
+    }
+
+    private static NativeTarget.Limits nativeLimits(Map<String, String> options, boolean noNativeBuild) {
+        String size = options.get("--max-native-bytes");
+        String timeout = options.get("--native-timeout-seconds");
+        if (noNativeBuild && (size != null || timeout != null))
+            throw new IllegalArgumentException("Native build limits require JAR output");
+        return new NativeTarget.Limits(size == null ? 0 : positiveInteger(size, "--max-native-bytes"),
+            timeout == null ? NativeTarget.Limits.DEFAULT.timeoutSeconds()
+                : positiveInteger(timeout, "--native-timeout-seconds"));
+    }
+
+    private static int positiveInteger(String value, String option) {
+        try {
+            int parsed = Integer.parseInt(value);
+            if (parsed > 0) return parsed;
+        } catch (NumberFormatException invalid) {
+            // Report the option with invalid input.
+        }
+        throw new IllegalArgumentException(option + " must be a positive integer");
+    }
+
+    static String extendedAnalysisPasses(String legacy, AnalysisConfig analysis) {
+        String seed = Long.toUnsignedString(analysis.seed());
+        int budget = analysis.llvmSites();
+        boolean route = budget > 0 && analysis.profile() == AnalysisConfig.Profile.MAXIMUM;
+        boolean compare = route && budget >= 3;
+        int mixSites = budget - (route ? 1 : 0) - (compare ? 1 : 0);
+        StringBuilder pipeline = new StringBuilder();
+        if (route) pipeline.append("native-route<seed=").append(seed).append(";max=1;prefix=method_>,");
+        if (compare) pipeline.append("native-compare<seed=").append(seed).append(";max=1;prefix=method_>,");
+        if (mixSites > 0)
+            pipeline.append("native-mix<seed=").append(seed).append(";max=").append(mixSites).append(";prefix=method_>,");
+        return pipeline.append(legacy).toString();
+    }
+
+    private static int parsePadding(Map<String, String> options, boolean supported, boolean prompt) {
+        String mode = options.get("--padding");
+        String countText = options.get("--padding-count");
+        if (!supported && (mode != null || countText != null || options.containsKey("--padding-seed")))
+            throw new IllegalArgumentException("Padding requires JAR output or analyze");
+        if (mode != null && !mode.equals("on") && !mode.equals("off"))
+            throw new IllegalArgumentException("--padding must be on or off");
+        Integer count = null;
+        if (countText != null) {
+            try { count = Integer.valueOf(countText); }
+            catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException("--padding-count must be an integer between 0 and 1000");
+            }
+            if (count < 0 || count > 1000)
+                throw new IllegalArgumentException("--padding-count must be between 0 and 1000");
+            if (mode != null && (mode.equals("on") != (count > 0)))
+                throw new IllegalArgumentException("Conflicting --padding " + mode + " and --padding-count " + count);
+        }
+        if (count != null) return count;
+        if (mode != null) return mode.equals("on") ? 12 : 0;
+        Console console = System.console();
+        if (!prompt || System.getenv("CI") != null || !isTerminal(console)) return 0;
+        System.err.print("Add 12 utility classes as file padding? [y/N] ");
+        System.err.flush();
+        String answer = console.readLine();
+        return answer != null && (answer.strip().equalsIgnoreCase("y") || answer.strip().equalsIgnoreCase("yes")) ? 12 : 0;
+    }
+
+    private static boolean isTerminal(Console console) {
+        if (console == null) return false;
+        try {
+            // Newer JDKs can return a Console for redirected input as well.
+            return Boolean.TRUE.equals(Console.class.getMethod("isTerminal").invoke(console));
+        } catch (NoSuchMethodException java21) {
+            return true;
+        } catch (ReflectiveOperationException failure) {
+            return false;
+        }
+    }
+}

@@ -1,0 +1,328 @@
+package dev.nativeobfuscator;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Defines configuration spelling, shape, and command scope for both inputs. */
+final class ConfigOptions {
+    private static final int MAX_CONFIG_BYTES = 1024 * 1024;
+
+    enum Command {
+        PROTECT, ANALYZE, HARDEN, VERIFY, APPLY, RESTORE, PROTECT_JVM, VERIFY_JVM, STRIP_METADATA;
+
+        static Command parse(String name) {
+            for (Command command : values())
+                if (command.name().toLowerCase(Locale.ROOT).replace('_', '-').equals(name)) return command;
+            throw new IllegalArgumentException("Unknown command " + name);
+        }
+
+        boolean build() {
+            return this == PROTECT || this == ANALYZE || this == HARDEN;
+        }
+
+    }
+
+    private enum Kind {
+        VALUE("string or number"), LIST("array"), SWITCH("boolean");
+
+        final String description;
+
+        Kind(String description) {
+            this.description = description;
+        }
+    }
+
+    private enum Scope {
+        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, STAGED, STATE, CLANG, DRY_RUN, CONFIRM, CLEANUP;
+
+        boolean accepts(Command command) {
+            return switch (this) {
+                case COVERAGE, BUILD -> command.build() || command == Command.VERIFY
+                    || command == Command.APPLY || command == Command.RESTORE;
+                case JVM -> command != Command.STRIP_METADATA;
+                case CLASS_MAP, INPUT -> true;
+                case OUTPUT -> command != Command.VERIFY && command != Command.VERIFY_JVM;
+                case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
+                case STATE -> command == Command.APPLY || command == Command.RESTORE;
+                case CLANG -> command.build() || command == Command.VERIFY || command == Command.APPLY;
+                case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY
+                    || command == Command.APPLY || command == Command.RESTORE;
+                case CONFIRM -> command == Command.HARDEN || command == Command.APPLY;
+                case CLEANUP -> command == Command.STRIP_METADATA;
+            };
+        }
+
+        boolean coverage() {
+            return this == COVERAGE || this == JVM || this == CLASS_MAP || this == INPUT;
+        }
+    }
+
+    private record Option(String name, String section, String key, Kind kind, Scope scope) {
+        String flag() {
+            return "--" + name;
+        }
+
+        String configKey() {
+            return section + "." + key;
+        }
+    }
+
+    record Value(String flag, String value) {}
+
+    record Parsed(Command command, List<Value> values) {
+        Map<String, String> scalars() {
+            var scalars = new HashMap<String, String>();
+            for (Value value : values)
+                if (FLAGS.get(value.flag).kind != Kind.LIST)
+                    scalars.put(value.flag, value.value);
+            return scalars;
+        }
+
+        Parsed coverage() {
+            return new Parsed(Command.ANALYZE, values.stream()
+                .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList());
+        }
+    }
+
+    private static final Map<String, Option> FLAGS = new LinkedHashMap<>();
+    private static final Map<String, Option> FLAT_KEYS = new HashMap<>();
+    private static final Map<String, Map<String, Option>> SECTIONS = new LinkedHashMap<>();
+
+    static {
+        value("files", Scope.INPUT, "input");
+        value("files", Scope.OUTPUT, "output");
+        value("files", Scope.STAGED, "staged");
+        value("files", Scope.STATE, "state-dir");
+
+        options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
+        value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions");
+        value("selection", Scope.CLASS_MAP, "class-map");
+
+        options("native", Kind.LIST, Scope.COVERAGE, "target");
+        value("native", Scope.COVERAGE, "native-layout", "native-string-seed");
+        value("native", Scope.BUILD, "zig", "native-jobs", "native-optimization", "native-flow-seed",
+            "max-native-bytes", "native-timeout-seconds");
+        options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");
+
+        value("llvm", Scope.CLANG, "clang");
+        value("llvm", Scope.BUILD, "profile", "seed", "max-growth", "llvm-opt", "llvm-plugin", "llvm-passes");
+        options("llvm", Kind.LIST, Scope.BUILD, "llvm-include", "llvm-exclude");
+
+        value("jvm", Scope.JVM, "jvm-layout-seed", "jvm-integer-seed", "jvm-string-seed", "jvm-noise-seed", "jvm-keep",
+            "jvm-private-method-seed", "jvm-private-field-seed", "jvm-branch-seed", "jvm-all-seed");
+
+        value("analysis", Scope.COVERAGE, "analysis-resistance", "analysis-seed", "analysis-resource-budget",
+            "analysis-entry-budget", "analysis-helper-methods", "analysis-helpers-per-method",
+            "analysis-decoy-methods", "analysis-llvm-sites");
+
+        option("padding", Kind.VALUE, Scope.COVERAGE, "padding", "mode");
+        value("padding", Scope.COVERAGE, "padding-count", "padding-seed", "markers", "marker-seed");
+        value("metadata", Scope.JVM, "metadata-decoy-seed", "metadata-decoy-count", "watermark");
+
+        options("workflow", Kind.SWITCH, Scope.DRY_RUN, "dry-run");
+        options("workflow", Kind.SWITCH, Scope.CONFIRM, "confirm-overwrite");
+        options("cleanup", Kind.SWITCH, Scope.CLEANUP, "strict-paths");
+        value("cleanup", Scope.CLEANUP, "path-rules");
+    }
+
+    private ConfigOptions() {}
+
+    private static void value(String section, Scope scope, String... names) {
+        options(section, Kind.VALUE, scope, names);
+    }
+
+    private static void options(String section, Kind kind, Scope scope, String... names) {
+        String prefix = section + "-";
+        for (String name : names)
+            option(section, kind, scope, name, camelCase(name.startsWith(prefix) ? name.substring(prefix.length()) : name));
+    }
+
+    private static void option(String section, Kind kind, Scope scope, String name, String key) {
+        var option = new Option(name, section, key, kind, scope);
+        FLAGS.put(option.flag(), option);
+        FLAT_KEYS.put(name, option);
+        FLAT_KEYS.put(camelCase(name), option);
+        SECTIONS.computeIfAbsent(section, ignored -> new LinkedHashMap<>()).put(key, option);
+    }
+
+    private static String camelCase(String name) {
+        var key = new StringBuilder();
+        boolean upper = false;
+        for (int i = 0; i < name.length(); i++) {
+            char letter = name.charAt(i);
+            if (letter == '-') {
+                upper = true;
+            } else {
+                key.append(upper ? Character.toUpperCase(letter) : letter);
+                upper = false;
+            }
+        }
+        return key.toString();
+    }
+
+    static Parsed parse(String[] arguments) throws IOException {
+        Command command = Command.parse(arguments[0]);
+        var cli = new ArrayList<Value>();
+        var seen = new HashSet<Option>();
+        Path config = null;
+        for (int i = 1; i < arguments.length; i++) {
+            String flag = arguments[i];
+            if (flag.equals("--config")) {
+                if (config != null) throw new IllegalArgumentException("Repeated option --config");
+                if (++i == arguments.length) throw new IllegalArgumentException("Missing value for --config");
+                config = Path.of(arguments[i]);
+                continue;
+            }
+            Option option = FLAGS.get(flag);
+            if (option == null || !option.scope.accepts(command))
+                throw new IllegalArgumentException("Unknown option " + flag);
+            if (!seen.add(option) && option.kind != Kind.LIST)
+                throw new IllegalArgumentException("Repeated option " + flag);
+            if (option.kind == Kind.SWITCH) {
+                cli.add(new Value(flag, "true"));
+            } else {
+                if (++i == arguments.length) throw new IllegalArgumentException("Missing value for " + flag);
+                cli.add(new Value(flag, arguments[i]));
+            }
+        }
+
+        if (config == null) return new Parsed(command, List.copyOf(cli));
+        var merged = new ArrayList<Value>();
+        for (Value value : load(config))
+            if (!seen.contains(FLAGS.get(value.flag))) merged.add(value);
+        for (Value value : merged)
+            if (!FLAGS.get(value.flag).scope.accepts(command))
+                throw new IllegalArgumentException("Unknown option " + value.flag + " for "
+                    + arguments[0] + " (from --config)");
+        merged.addAll(cli);
+        return new Parsed(command, List.copyOf(merged));
+    }
+
+    private static List<Value> load(Path path) throws IOException {
+        try {
+            byte[] bytes;
+            try (var input = Files.newInputStream(path)) {
+                bytes = input.readNBytes(MAX_CONFIG_BYTES + 1);
+            }
+            if (bytes.length > MAX_CONFIG_BYTES)
+                throw new IOException("Config file exceeds size limit");
+            String content = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            try (var reader = new JsonReader(new StringReader(content))) {
+                reader.setStrictness(Strictness.STRICT);
+                var values = new ArrayList<Value>();
+                var seen = new HashSet<Option>();
+                var topLevel = new HashSet<String>();
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String name = reader.nextName();
+                    if (!topLevel.add(name)) throw new IllegalArgumentException("Duplicate config field " + name);
+                    var section = SECTIONS.get(name);
+                    if (section != null && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                        reader.beginObject();
+                        while (reader.hasNext()) {
+                            String key = reader.nextName();
+                            readValue(reader, section.get(key), name + "." + key, seen, values);
+                        }
+                        reader.endObject();
+                    } else {
+                        readValue(reader, FLAT_KEYS.get(name), name, seen, values);
+                    }
+                }
+                reader.endObject();
+                if (reader.peek() != JsonToken.END_DOCUMENT)
+                    throw new IllegalArgumentException("Trailing config data");
+                return values;
+            }
+        } catch (IOException | RuntimeException failure) {
+            throw new IOException("Invalid config " + path + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    private static void readValue(JsonReader reader, Option option, String name, Set<Option> seen, List<Value> values) {
+        if (option == null) throw new IllegalArgumentException("Unknown config field " + name);
+        if (!seen.add(option)) throw new IllegalArgumentException("Duplicate config option " + option.flag());
+        JsonElement value = JsonParser.parseReader(reader);
+        switch (option.kind) {
+            case LIST -> {
+                if (!value.isJsonArray()) throw new IllegalArgumentException(name + " must be an array");
+                for (JsonElement item : value.getAsJsonArray())
+                    values.add(new Value(option.flag(), stringValue(item, name)));
+            }
+            case SWITCH -> {
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
+                    throw new IllegalArgumentException(name + " must be a boolean");
+                if (value.getAsBoolean()) values.add(new Value(option.flag(), "true"));
+            }
+            case VALUE -> values.add(new Value(option.flag(), stringValue(value, name)));
+        }
+    }
+
+    private static String stringValue(JsonElement value, String name) {
+        if (!value.isJsonPrimitive() || value.getAsJsonPrimitive().isBoolean())
+            throw new IllegalArgumentException(name + " must be a string or a number");
+        return value.getAsString();
+    }
+
+    static String help(Command command) {
+        var help = new StringBuilder("""
+            Use COMMAND --config PATH [CLI options].
+            CLI values override the same option from the file. Repeatable CLI options replace its array.
+            Legacy flat JSON keys still work. Relative paths resolve from the working directory.
+
+            Grouped JSON fields
+            """);
+        for (var section : SECTIONS.entrySet()) {
+            var options = section.getValue().values().stream()
+                .filter(option -> command == null || option.scope.accepts(command)).toList();
+            if (options.isEmpty()) continue;
+            help.append('\n').append(section.getKey()).append('\n');
+            for (Option option : options)
+                help.append("  %-34s %-34s %s%n".formatted(option.configKey(), option.flag(), option.kind.description));
+        }
+        return help.toString();
+    }
+
+    static Long unsignedOption(Map<String, String> options, String option) {
+        String value = options.get(option);
+        if (value == null) return null;
+        try {
+            return Long.parseUnsignedLong(value);
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException(option + " requires an unsigned 64-bit integer");
+        }
+    }
+
+    static Path path(Map<String, String> options, String key) {
+        if (!options.containsKey(key)) throw new IllegalArgumentException("Required option " + key);
+        return Path.of(options.get(key)).toAbsolutePath().normalize();
+    }
+
+    static Pattern glob(String input) {
+        var regex = new StringBuilder();
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '*') regex.append(".*");
+            else if (c == '?') regex.append('.');
+            else regex.append(Pattern.quote(String.valueOf(c)));
+        }
+        return Pattern.compile(regex.toString());
+    }
+}
