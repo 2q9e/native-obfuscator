@@ -44,7 +44,8 @@ public final class Main {
                   native-obfuscator verify-attestation --input ARTIFACT --attestation ATTESTATION.json --public-key PUBLIC.pem
                                                        [--expected-sha256 SHA256]
                   native-obfuscator launch-verified --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
-                                                    [--expected-sha256 SHA256] [-- APPLICATION_ARGUMENTS...]
+                                                    [--manifest RELEASE.json] [--expected-sha256 SHA256]
+                                                    [-- APPLICATION_ARGUMENTS...]
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
@@ -206,10 +207,12 @@ public final class Main {
         int separator = 1;
         while (separator < arguments.length && !arguments[separator].equals("--")) separator++;
         var options = fileOptions(Arrays.copyOf(arguments, separator),
-            Set.of("--input", "--attestation", "--public-key", "--expected-sha256"));
+            Set.of("--input", "--manifest", "--attestation", "--public-key", "--expected-sha256"));
         var appArguments = Arrays.asList(arguments).subList(Math.min(separator + 1, arguments.length), arguments.length);
         return VerifiedLaunch.run(ConfigOptions.path(options, "--input"), ConfigOptions.path(options, "--attestation"),
-            ConfigOptions.path(options, "--public-key"), expectedHash(options), appArguments);
+            ConfigOptions.path(options, "--public-key"),
+            options.containsKey("--manifest") ? ConfigOptions.path(options, "--manifest") : null,
+            expectedHash(options), appArguments);
     }
 
     private static String expectedHash(Map<String, String> options) {

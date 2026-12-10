@@ -172,8 +172,8 @@ class AttestationKeys {
     ambiguous = run(*launch_options(release, duplicate), expected=1)
     assert not ambiguous.stdout and "duplicate attestation field" in ambiguous.stderr
 
-    def attest(jar, path):
-        return records(run(tool, "attest", "--input", jar, "--output", path,
+    def attest(artifact, path):
+        return records(run(tool, "attest", "--input", artifact, "--output", path,
                            "--private-key", work / "private.pem"))[-1]["artifact"]["sha256"]
 
     external = work / "external-classpath.jar"
@@ -221,6 +221,114 @@ public class SnapshotProbe {
     assert result.stdout.strip() == "@verbatim with spaces", result.stdout
     assert probe_jar.read_text() == "source path changed after launch"
     assert not Path(result.stderr.splitlines()[-1]).exists(), result.stderr
+
+    bundle_dir = work / "launch-bundle"
+    bundle_dir.mkdir()
+    app, bridge, leaf = (bundle_dir / name for name in ("app.jar", "bridge.jar", "leaf.jar"))
+    app_source, bridge_source, leaf_source = (work / f"{name}.java" for name in (
+        "BundleApp", "BundleBridge", "BundleLeaf"))
+    app_source.write_text("""\
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+
+public class BundleApp {
+    public static void main(String[] args) throws Exception {
+        Files.writeString(Path.of(args[0]), "started");
+        if (args.length > 2) {
+            Files.move(Path.of(args[2]), Path.of(args[3]), StandardCopyOption.REPLACE_EXISTING);
+        }
+        Object message = Class.forName("BundleBridge").getMethod("message").invoke(null);
+        System.out.println(message + " " + args[1]);
+    }
+}
+""", encoding="utf-8")
+    bridge_source.write_text("""\
+public class BundleBridge {
+    public static String message() { return BundleLeaf.message(); }
+}
+""", encoding="utf-8")
+    leaf_code = """\
+public class BundleLeaf {
+    public static String message() { return "original"; }
+}
+"""
+    leaf_source.write_text(leaf_code, encoding="utf-8")
+    run(java_tool("javac"), "--release", "21", "-d", work, app_source, bridge_source, leaf_source)
+
+    def package_bundle_jar(path, class_name, *attributes):
+        jar_manifest = work / "bundle.mf"
+        jar_manifest.write_bytes("\n".join(("Manifest-Version: 1.0", *attributes, "", "")).encode("utf-8"))
+        run(java_tool("jar"), "--create", "--file", path, "--no-compress", "--manifest", jar_manifest,
+            "-C", work, f"{class_name}.class")
+
+    def sign_inventory(name, *artifacts):
+        inventory, sidecar = work / f"{name}.json", work / f"{name}.attestation.json"
+        options = [arg for artifact in artifacts for arg in ("--artifact", artifact)]
+        inventory.write_bytes(run(tool, "manifest-release", *options).stdout.encode("utf-8"))
+        return inventory, sidecar, attest(inventory, sidecar)
+
+    marker = work / "bundle-started"
+    verified_inventory = "Verified launch inventory SHA-256 "
+
+    def launch_bundle(inventory, sidecar, *options, expected=0, app_args=()):
+        return run(*launch_options(app, sidecar), "--manifest", inventory, *options,
+                   "--", marker, "with spaces", *app_args, expected=expected)
+
+    def reject_bundle(case, inventory, sidecar, *options):
+        failure = launch_bundle(inventory, sidecar, *options, expected=1)
+        assert not failure.stdout and not marker.exists() and verified_inventory not in failure.stderr, (
+            case, failure.stdout, failure.stderr)
+
+    package_bundle_jar(app, "BundleApp", "Main-Class: BundleApp", f"Class-Path: {bridge.name}")
+    package_bundle_jar(bridge, "BundleBridge", f"Class-Path: {leaf.name}")
+    package_bundle_jar(leaf, "BundleLeaf")
+    inventory, inventory_signature, inventory_pin = sign_inventory("bundle", app, bridge, leaf)
+    for options in ((), ("--expected-sha256", inventory_pin)):
+        result = launch_bundle(inventory, inventory_signature, *options)
+        assert result.stdout.strip() == "original with spaces", result.stdout
+        assert result.stderr.startswith(verified_inventory + inventory_pin + "\n"), result.stderr
+        assert marker.read_text(encoding="utf-8") == "started"
+        marker.unlink()
+
+    root_pin = hashlib.sha256(app.read_bytes()).hexdigest()
+    reject_bundle("root JAR digest as inventory pin", inventory, inventory_signature, "--expected-sha256", root_pin)
+
+    original_leaf = leaf.read_bytes()
+    leaf_source.write_text(leaf_code.replace('"original"', '"modified"'), encoding="utf-8")
+    run(java_tool("javac"), "--release", "21", "-d", work, leaf_source)
+    package_bundle_jar(leaf, "BundleLeaf")
+    rebuilt_leaf = leaf.read_bytes()
+    assert len(rebuilt_leaf) == len(original_leaf) and rebuilt_leaf != original_leaf
+    reject_bundle("same-size rebuilt transitive dependency", inventory, inventory_signature)
+    leaf.unlink()
+    reject_bundle("missing transitive dependency", inventory, inventory_signature)
+    leaf.write_bytes(original_leaf)
+
+    replacement = bundle_dir / "replacement.jar"
+    replacement.write_bytes(rebuilt_leaf)
+    result = launch_bundle(inventory, inventory_signature, app_args=(replacement, leaf))
+    assert result.stdout.strip() == "original with spaces", result.stdout
+    assert leaf.read_bytes() == rebuilt_leaf
+    marker.unlink()
+    leaf.write_bytes(original_leaf)
+
+    unlisted, unlisted_signature, _ = sign_inventory("unlisted-leaf", app, bridge)
+    reject_bundle("present transitive dependency omitted from inventory", unlisted, unlisted_signature)
+
+    extra = bundle_dir / "extra.jar"
+    extra.write_bytes(original_leaf)
+    unreachable, unreachable_signature, _ = sign_inventory("unreachable-extra", app, bridge, leaf, extra)
+    reject_bundle("unreachable signed artifact", unreachable, unreachable_signature)
+    extra.unlink()
+
+    outside_leaf = work / leaf.name
+    outside_leaf.write_bytes(original_leaf)
+    for name, reference in (("traversal", f"../{leaf.name}"), ("file-url", outside_leaf.as_uri())):
+        # Keep the signed local leaf reachable even if the unsafe entry is ignored.
+        package_bundle_jar(bridge, "BundleBridge", f"Class-Path: {reference} {leaf.name}")
+        outside, outside_signature, _ = sign_inventory(name, app, bridge, leaf)
+        reject_bundle(f"signed dependency Class-Path with {name}", outside, outside_signature)
 
     run(tool, "restore", "--output", release, "--state-dir", state)
     assert not release.exists()

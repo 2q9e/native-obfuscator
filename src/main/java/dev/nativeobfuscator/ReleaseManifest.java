@@ -24,12 +24,14 @@ final class ReleaseManifest {
     private static final int FORMAT_VERSION = 1;
     private static final int MAX_ARTIFACTS = 128;
     private static final int MAX_NAME_BYTES = 255;
-    private static final int MAX_MANIFEST_BYTES = 256 * 1024;
+    static final int MAX_MANIFEST_BYTES = 256 * 1024;
     private static final long MAX_RELEASE_BYTES = 16L * 1024 * 1024 * 1024;
 
     private ReleaseManifest() {}
 
-    private record Artifact(String name, long bytes, String sha256) {}
+    record Artifact(String name, long bytes, String sha256) {
+        ArtifactAttestation.Result identity() { return new ArtifactAttestation.Result(bytes, sha256); }
+    }
     private record Document(int formatVersion, List<Artifact> artifacts) {}
     private record Input(Path path, long bytes) {}
 
@@ -109,7 +111,7 @@ final class ReleaseManifest {
         return total + bytes;
     }
 
-    private static Map<String, Artifact> read(Path path) throws IOException {
+    static Map<String, Artifact> read(Path path) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Release manifest must be a regular, non-symlink file: " + path);
         String json;

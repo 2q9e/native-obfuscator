@@ -312,9 +312,28 @@ approving a new release. The same option is available on `verify-attestation`
 for artifacts loaded by another host. Without a pin, the verifier accepts
 any matching release signed by the selected key, including older releases.
 
-The launcher expects a `Main-Class` in the signed JAR and rejects manifest
-classpath dependencies, launcher agents, and JAR indexes. It authenticates
-the shipped bytes at launch. The host, JDK, verifier, private temporary
+The standalone mode expects a `Main-Class` in the signed JAR and rejects
+manifest classpath dependencies. Use a signed release inventory for a
+classpath made of multiple JARs.
+
+```sh
+native-obfuscator manifest-release --artifact app.jar --artifact api.jar > release.json
+native-obfuscator attest --input release.json --output release.attestation.json --private-key private.pem
+native-obfuscator launch-verified --input app.jar --manifest release.json \
+  --attestation release.attestation.json --public-key /trusted/publisher.pem \
+  --expected-sha256 "$APPROVED_INVENTORY_SHA256"
+```
+
+Place all listed JARs beside the main JAR. Use portable ASCII basenames,
+such as `api.jar`, in each manifest `Class-Path`. Every JAR reached from
+the main JAR must appear in the same signed inventory, and every listed JAR
+must be reachable. The verifier checks the exact size and digest of every
+JAR and launches the private copies together, preserving manifest classpath
+order. Each dependency must match the inventory even when another version
+carries a valid signature. The optional release pin covers the inventory.
+
+Both modes reject launcher agents and JAR indexes. They authenticate the
+shipped bytes at launch. The host, JDK, verifier, private temporary
 directory, and deployment configuration remain trusted. An application can
 still load its own files or plugins after startup. A library or mod loaded
 by an external launcher needs that launcher to enforce publisher trust

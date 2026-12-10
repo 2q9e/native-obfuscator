@@ -90,9 +90,21 @@ final class ArtifactAttestation {
 
     static Result verifyAndCopy(Path jar, Path attestation, Path publicKey, String pinnedHash, Path snapshot)
             throws IOException {
+        return verifyAndCopy(jar, attestation, publicKey, pinnedHash, snapshot, Archive.FILE_SIZE_LIMIT);
+    }
+
+    static Result verifyAndCopy(Path jar, Path attestation, Path publicKey, String pinnedHash, Path snapshot, long limit)
+            throws IOException {
         jar = regularFile(jar, "Artifact");
         Result expected = verifyStatement(jar, attestation, publicKey);
         requirePin(expected, pinnedHash);
+        if (expected.bytes() > limit) throw new IOException("Attested artifact exceeds the snapshot size limit");
+        return copyVerified(jar, expected, snapshot);
+    }
+
+    static Result copyVerified(Path jar, Result expected, Path snapshot) throws IOException {
+        jar = regularFile(jar, "Artifact");
+        Archive.checkFileSize(expected.bytes());
         if (Files.size(jar) != expected.bytes())
             throw new IOException("Artifact SHA-256 or length does not match its attestation");
         var digest = Archive.sha256();

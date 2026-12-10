@@ -3,7 +3,7 @@
 Native Obfuscator protects Java and Kotlin JARs with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output JAR and can apply LLVM passes for arithmetic and control flow. It reads Minecraft loader metadata to keep entry points and Mixin targets compatible.
 
 The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protection, Minecraft loader compatibility, release audits, and signed attestations.
-For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates and runs a private snapshot against a separately trusted publisher key.
+For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key. A signed release inventory can bind the complete manifest classpath.
 
 [Install from a release](docs/releases.md) · [Fabric example](examples/fabric/README.md) · [JNI coverage](docs/native-coverage.md) · [GitHub Actions](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml) · [MIT license](LICENSE)
 

@@ -1,6 +1,5 @@
 package dev.nativeobfuscator;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,35 +16,76 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.jar.Attributes;
-import java.util.jar.JarFile;
-import java.util.jar.Manifest;
-import java.util.zip.ZipFile;
 
 /** Launches the private snapshot actually covered by the publisher's signature. */
 final class VerifiedLaunch {
-    private static final int MAX_MANIFEST_BYTES = 65536;
     private static final Set<String> INJECTION_ENV = Set.of("CLASSPATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
         "JDK_JAVA_OPTIONS", "JAVA_OPTS", "NATIVE_OBFUSCATOR_OPTS", "LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH");
 
     private VerifiedLaunch() {}
 
-    static int run(Path source, Path attestation, Path publicKey, String pin, List<String> arguments)
+    static int run(Path source, Path attestation, Path publicKey, Path inventory, String pin, List<String> arguments)
             throws IOException, InterruptedException {
-        Path workspace = privateWorkspace();
-        Path snapshot = workspace.resolve("application.jar");
-        try {
-            var verified = ArtifactAttestation.verifyAndCopy(source, attestation, publicKey, pin, snapshot);
-            requireStandalone(snapshot);
-            if (Files.getFileAttributeView(snapshot, PosixFileAttributeView.class) != null)
-                Files.setPosixFilePermissions(snapshot, PosixFilePermissions.fromString("r--------"));
-            else
-                requireOwnerOnlyAcl(Files.getFileAttributeView(snapshot, AclFileAttributeView.class));
-            System.err.println("Verified launch SHA-256 " + verified.sha256());
+        try (var workspace = new Workspace(privateWorkspace())) {
+            Path snapshot = inventory == null
+                ? standalone(source, attestation, publicKey, pin, workspace.path())
+                : bundle(source, inventory, attestation, publicKey, pin, workspace.path());
             return launch(snapshot, workspace, arguments);
-        } finally {
-            Files.deleteIfExists(snapshot);
-            Files.deleteIfExists(workspace);
+        }
+    }
+
+    private static Path standalone(Path source, Path attestation, Path publicKey, String pin, Path workspace)
+            throws IOException {
+        String name = "application.jar";
+        Path snapshot = workspace.resolve(name);
+        var verified = ArtifactAttestation.verifyAndCopy(source, attestation, publicKey, pin, snapshot);
+        protectSnapshot(snapshot);
+        VerifiedClasspath.verify(workspace, name, Set.of(name), false);
+        System.err.println("Verified launch SHA-256 " + verified.sha256());
+        return snapshot;
+    }
+
+    private static Path bundle(Path source, Path inventory, Path attestation, Path publicKey, String pin, Path workspace)
+            throws IOException {
+        Path manifestSnapshot = workspace.resolve("release.json");
+        var verified = ArtifactAttestation.verifyAndCopy(inventory, attestation, publicKey,
+            pin, manifestSnapshot, ReleaseManifest.MAX_MANIFEST_BYTES);
+        var artifacts = ReleaseManifest.read(manifestSnapshot);
+        source = source.toAbsolutePath().normalize();
+        String main = source.getFileName() == null ? "" : source.getFileName().toString();
+        if (!artifacts.containsKey(main))
+            throw new IOException("Main JAR is absent from the signed release inventory: " + main);
+        for (String name : artifacts.keySet()) VerifiedClasspath.requireName(name);
+        for (var artifact : artifacts.values()) {
+            Path path = source.resolveSibling(artifact.name());
+            Path snapshot = workspace.resolve(artifact.name());
+            try {
+                ArtifactAttestation.copyVerified(path, artifact.identity(), snapshot);
+                protectSnapshot(snapshot);
+            } catch (IOException failure) {
+                throw new IOException("Could not verify release member " + artifact.name() + ": " + failure.getMessage(), failure);
+            }
+        }
+        VerifiedClasspath.verify(workspace, main, artifacts.keySet(), true);
+        System.err.println("Verified launch inventory SHA-256 " + verified.sha256());
+        return workspace.resolve(main);
+    }
+
+    private static void protectSnapshot(Path snapshot) throws IOException {
+        if (Files.getFileAttributeView(snapshot, PosixFileAttributeView.class) != null)
+            Files.setPosixFilePermissions(snapshot, PosixFilePermissions.fromString("r--------"));
+        else
+            requireOwnerOnlyAcl(Files.getFileAttributeView(snapshot, AclFileAttributeView.class));
+    }
+
+    private record Workspace(Path path) implements AutoCloseable {
+        @Override
+        public synchronized void close() throws IOException {
+            if (Files.notExists(path)) return;
+            try (var entries = Files.newDirectoryStream(path)) {
+                for (Path entry : entries) Files.deleteIfExists(entry);
+            }
+            Files.deleteIfExists(path);
         }
     }
 
@@ -78,35 +118,7 @@ final class VerifiedLaunch {
             throw new IOException("Verified launch requires an owner-only snapshot ACL");
     }
 
-    private static void requireStandalone(Path snapshot) throws IOException {
-        try (var jar = new JarFile(snapshot.toFile(), false, ZipFile.OPEN_READ, JarFile.runtimeVersion())) {
-            var manifestEntry = jar.getJarEntry(JarFile.MANIFEST_NAME);
-            if (manifestEntry == null || manifestEntry.getSize() < 0 || manifestEntry.getSize() > MAX_MANIFEST_BYTES)
-                throw new IOException("Verified launch requires a bounded JAR manifest");
-            if (jar.stream().filter(entry -> JarFile.MANIFEST_NAME.equalsIgnoreCase(entry.getName())).count() != 1)
-                throw new IOException("Verified launch rejects duplicate JAR manifests");
-            Manifest manifest;
-            try (var input = jar.getInputStream(manifestEntry)) {
-                byte[] bytes = input.readNBytes(MAX_MANIFEST_BYTES + 1);
-                if (bytes.length != manifestEntry.getSize())
-                    throw new IOException("Verified launch found an invalid JAR manifest size");
-                manifest = new Manifest(new ByteArrayInputStream(bytes));
-            }
-            var attributes = manifest.getMainAttributes();
-            for (String attribute : List.of("Class-Path", "Launcher-Agent-Class", "Boot-Class-Path")) {
-                if (attributes.getValue(attribute) != null)
-                    throw new IOException("Verified launch rejects manifest attribute " + attribute);
-            }
-            if (jar.getJarEntry("META-INF/INDEX.LIST") != null)
-                throw new IOException("Verified launch rejects JAR indexes with external resolution");
-            String main = attributes.getValue(Attributes.Name.MAIN_CLASS);
-            if (main == null || main.isBlank() || main.indexOf('/') >= 0
-                    || jar.getJarEntry(main.strip().replace('.', '/') + ".class") == null)
-                throw new IOException("Verified launch requires a Main-Class packaged in the signed JAR");
-        }
-    }
-
-    private static int launch(Path snapshot, Path workspace, List<String> arguments)
+    private static int launch(Path snapshot, Workspace workspace, List<String> arguments)
             throws IOException, InterruptedException {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
         Path java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
@@ -122,10 +134,7 @@ final class VerifiedLaunch {
         Thread cleanup = new Thread(() -> {
             child.destroyForcibly();
             try {
-                if (child.waitFor(5, TimeUnit.SECONDS)) {
-                    Files.deleteIfExists(snapshot);
-                    Files.deleteIfExists(workspace);
-                }
+                if (child.waitFor(5, TimeUnit.SECONDS)) workspace.close();
             } catch (IOException failure) {
                 System.err.println("Could not remove verified launch snapshot: " + failure.getMessage());
             } catch (InterruptedException interrupted) {
