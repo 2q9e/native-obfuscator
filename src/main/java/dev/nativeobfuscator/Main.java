@@ -81,6 +81,7 @@ public final class Main {
                 LLVM
                 --profile PROFILE     compatibility, balanced, aggressive or maximum.
                 --seed UNSIGNED        Reproducible LLVM build seed (default 0).
+                --require-llvm-change  Reject targets with unchanged linked executable sections.
                 --max-growth PERCENT  Cap executable code growth relative to the LLVM baseline.
                 --clang PATH          Clang executable for optional LLVM processing.
                 --llvm-opt PATH       Matching opt executable.

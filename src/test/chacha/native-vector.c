@@ -14,16 +14,29 @@ static char method_handle;
 static char transient_handle;
 static int pinned_deletions;
 static int transient_deletions;
+static int permit_allocation;
+static int plaintext_observed;
+static int plaintext_cleared;
+static jchar test_buffer[130];
 
-static void *fail_allocation(size_t size) {
-    (void)size;
+static void *test_allocation(size_t size) {
+    if (permit_allocation && size == sizeof test_buffer) return test_buffer;
     allocation_failed++;
     return NULL;
 }
 
-#define malloc fail_allocation
+static void test_free(void *buffer) {
+    if (buffer != test_buffer) return;
+    for (size_t i = 0; i < sizeof test_buffer / sizeof *test_buffer; i++)
+        if (test_buffer[i] != 0) return;
+    plaintext_cleared++;
+}
+
+#define malloc test_allocation
+#define free test_free
 #include "native-strings.inc"
 #undef malloc
+#undef free
 
 static jint JNICALL push_frame(JNIEnv *env, jint capacity) {
     (void)env;
@@ -53,7 +66,9 @@ static jint JNICALL throw_new(JNIEnv *env, jclass type, const char *message) {
 
 static jstring JNICALL new_string(JNIEnv *env, const jchar *units, jsize length) {
     (void)env;
-    (void)units;
+    if (units == test_buffer)
+        for (jsize i = 0; i < length; i++)
+            if (units[i] != 0) plaintext_observed = 1;
     return length == 0 ? (jstring)(void *)&string_handle : NULL;
 }
 
@@ -126,6 +141,9 @@ int main(void) {
     if (masked_string(&env, sample, sizeof sample, parameters, &intern) != NULL
         || allocation_failed != 1 || pending_exception != 1 || local_frames != 0 || intern != NULL) return 2;
     pending_exception = 0;
+    permit_allocation = 1;
+    if (masked_string(&env, sample, sizeof sample, parameters, &intern) != NULL
+        || !plaintext_observed || plaintext_cleared != 1 || local_frames != 0 || intern != NULL) return 5;
     jobject first = masked_string(&env, sample, 0, parameters, &intern);
     jobject second = masked_string(&env, sample, 0, parameters, &intern);
     if (first == NULL || first != second || method_lookups != 1 || local_frames != 0) return 3;
@@ -134,6 +152,6 @@ int main(void) {
     jint owner_count = 2;
     reclaim_locals(&env, owned, &owner_count, NULL, NULL, NULL, 0, pinned, 1);
     if (owner_count != 0 || pinned_deletions != 0 || transient_deletions != 1) return 4;
-    puts("Native RFC 8439 block, allocation failure, intern lookup reuse, and pinned handle cleanup passed");
+    puts("Native RFC 8439 block, allocation failure, plaintext wipe, intern lookup reuse, and pinned handle cleanup passed");
     return 0;
 }

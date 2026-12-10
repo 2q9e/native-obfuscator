@@ -79,3 +79,26 @@ done
   done
 )
 echo 'Per-function LLVM reports, exact selectors, empty scopes, and rejection reasons passed.'
+
+cat > "$work/capped.ll" <<'IR'
+define i32 @method_capped(i32 %x, i32 %y) {
+  %first = add i32 %x, %y
+  %second = add i32 %first, %y
+  %third = add i32 %second, %y
+  %fourth = add i32 %third, %y
+  ret i32 %fourth
+}
+IR
+for seed in {0..15}; do
+  "$llvm_bin/opt" -load-pass-plugin="$plugin" -verify-each -S \
+    "-passes=native-encode<seed=$seed;max=1;prefix=method_>" \
+    "$work/capped.ll" -o "$work/capped-$seed.ll" 2> "$work/capped.log"
+  grep -q 'function=method_capped candidates=4 eligible=4 transformed=1 ' "$work/capped.log"
+done
+"$llvm_bin/opt" -load-pass-plugin="$plugin" -verify-each -S \
+  '-passes=native-encode<seed=0;max=1;prefix=method_>' \
+  "$work/capped.ll" -o "$work/capped-repeat.ll" 2> "$work/capped.log"
+cmp "$work/capped-0.ll" "$work/capped-repeat.ll"
+# A later instruction must be selected for at least one seed, leaving the first add intact.
+grep -qF '%first = add i32 %x, %y' "$work"/capped-*.ll
+echo 'Capped LLVM selection reaches later sites and reproduces with a fixed seed.'

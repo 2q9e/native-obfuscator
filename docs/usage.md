@@ -128,6 +128,8 @@ the file when you only use it with one command.
   chain of `ConstantBootstraps.explicitCast` dynamic constants that cast a
   literal String to String at every step. The decoder preserves UTF-16 code
   units, including embedded nulls and unpaired surrogates, and interns the result.
+  It clears the temporary native UTF-16 buffer after passing it to JNI. The
+  interned Java string remains visible to application code.
   The same option encrypts per-class JNI registration resources with distinct
   key and nonce derivation for each class. The loader checks the stored bytes
   against the native registration digest before decoding them for JNI.
@@ -530,6 +532,11 @@ Repeat `--llvm-include` and `--llvm-exclude` with `owner#name(descriptor)` globs
 The Clang frontend optimizes IR before running the selected passes. The backend
 uses optimized machine code generation and skips a second IR optimization
 pipeline. The comparison link uses the same backend settings as the protected link.
+
+`--require-llvm-change` fails the build if any target's final executable
+sections match the linked baseline byte for byte. In grouped configuration use
+`llvm.requireLlvmChange`. This gate measures aggregate executable changes.
+Use per-function LLVM reports to inspect which methods the passes selected.
 
 `--max-growth` caps executable code growth relative to the LLVM baseline. `--max-native-bytes` caps each packaged native library, including its headers and non-executable sections. `--native-timeout-seconds` sets the timeout for each compiler, linker, or LLVM process. The default is 180 seconds. A violated limit fails the build before it replaces the output. For repeatable comparisons of build time, runtime, memory, and conversion coverage, see the [benchmark runner](../benchmarks/README.md).
 

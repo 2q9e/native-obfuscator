@@ -48,6 +48,8 @@ def limits(tool, common, work, original, java):
     with zipfile.ZipFile(output) as archive:
         library, = (item for item in archive.infolist() if item.filename.endswith((".so", ".dylib")))
     run([*command, "--max-native-bytes", str(library.file_size)])
+    result = run([*command, "--require-llvm-change"], expected=2)
+    assert "--require-llvm-change needs an LLVM protection profile and toolchain" in result.stderr
     assert execute(java, output) == original
     reject_mismatched_library(tool, common, output, library.filename, work)
     first = output.read_bytes()
@@ -133,6 +135,14 @@ def scoped(tool, original_jar, original, java, work, options):
     assert not target["llvmComparison"]["executableChanged"], target
     assert target["llvmPasses"] and all(entry["transformed"] == 0 for entry in target["llvmPasses"]), target
     assert execute(java, output) == original
+
+    previous = output.read_bytes()
+    values["requireLlvmChange"] = True
+    config.write_text(json.dumps(values), encoding="utf-8")
+    result = run(command, expected=1)
+    assert "LLVM pipeline left final executable sections unchanged" in result.stderr
+    assert output.read_bytes() == previous
+    del values["requireLlvmChange"]
 
     values.update({"analysisResistance": "balanced", "analysisHelperMethods": 0, "analysisDecoyMethods": 0})
     config.write_text(json.dumps(values), encoding="utf-8")

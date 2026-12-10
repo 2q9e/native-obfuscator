@@ -236,8 +236,11 @@ enum NativeTarget {
             String before = baseline.executableSha256();
             String after = protectedImage.sha256();
             comparison = new LinkedComparison(baselineCode, baseline.libraryBytes(), before, after, !before.equals(after));
-            if (!comparison.executableChanged())
-                System.err.println(key + " LLVM pipeline left final executable sections unchanged");
+            if (!comparison.executableChanged()) {
+                String message = key + " LLVM pipeline left final executable sections unchanged";
+                if (config.requireLlvmChange()) throw new IOException(message);
+                System.err.println(message);
+            }
         }
         return new Build(binary, protectedCode, comparison, llvmPasses);
     }

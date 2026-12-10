@@ -4,6 +4,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/InstIterator.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace nativeobfuscator {
@@ -267,11 +268,14 @@ bool rewriteIntegerOperations(llvm::Function &Function,
   struct Site {
     llvm::BinaryOperator *Operation;
     std::optional<unsigned> GuardOperand;
+    unsigned Order;
   };
   // Splitting the entry block must leave static allocas and entry-only
   // intrinsics in that block. Sites among the entry setup stay unchanged.
   auto *LastSetup = UseBranches ? lastEntrySetup(Function) : nullptr;
   llvm::SmallVector<Site, 8> Sites;
+  uint64_t Selection = functionState(Function, Config.Seed) ^ UINT64_C(0x665ae8d24da39b7f);
+  unsigned Eligible = 0;
   for (llvm::Instruction &Instruction : llvm::instructions(Function)) {
     auto *Operation = llvm::dyn_cast<llvm::BinaryOperator>(&Instruction);
     if (!Operation)
@@ -310,17 +314,27 @@ bool rewriteIntegerOperations(llvm::Function &Function,
       continue;
     }
     ++Statistics.EligibleSites;
-    if (Sites.size() == Config.MaxSites) {
-      ++Statistics.CapSkippedSites;
+    Site Candidate{Operation, GuardOperand, Eligible++};
+    if (Sites.size() < Config.MaxSites) {
+      Sites.push_back(Candidate);
       continue;
     }
-    Sites.push_back({Operation, GuardOperand});
+    ++Statistics.CapSkippedSites;
+    if (Config.MaxSites != 0) {
+      // Sample the bounded set across the entire function.
+      uint64_t Slot = nextRandom(Selection) % Eligible;
+      if (Slot < Config.MaxSites)
+        Sites[Slot] = Candidate;
+    }
   }
 
+  // Rewrites of earlier definitions update operands used by later sites.
+  std::sort(Sites.begin(), Sites.end(),
+            [](const Site &A, const Site &B) { return A.Order < B.Order; });
   uint64_t State = functionState(Function, Config.Seed);
   llvm::SmallPtrSet<llvm::Value *, 8> ProductCorrections;
 
-  for (const auto &[Operation, GuardOperand] : Sites) {
+  for (const auto &[Operation, GuardOperand, Order] : Sites) {
     llvm::IRBuilder<> Builder(Operation);
     Builder.SetCurrentDebugLocation(Operation->getDebugLoc());
     llvm::Value *Result;

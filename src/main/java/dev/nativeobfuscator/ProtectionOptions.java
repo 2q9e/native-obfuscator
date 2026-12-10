@@ -116,13 +116,16 @@ final class ProtectionOptions {
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         if (vmSeed != null && (analysis.enabled() || flowSeed != null || stringSeed != null))
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance, native flow, or native string masking");
+        boolean requireLlvmChange = options.containsKey("--require-llvm-change");
+        if (requireLlvmChange && llvm.plugin == null)
+            throw new IllegalArgumentException("--require-llvm-change needs an LLVM protection profile and toolchain");
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             zig, skip, analyze || dryRun, emitC, llvm.clang, llvm.opt,
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed);
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

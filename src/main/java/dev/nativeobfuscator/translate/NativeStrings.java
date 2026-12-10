@@ -175,6 +175,10 @@ public final class NativeStrings {
                 }
                 if (length != 0) decode_string(cipher, length, params, units);
                 jstring string = (*env)->NewString(env, units, length);
+                // JNI no longer needs the input buffer once NewString returns.
+                // Volatile stores keep the wipe from being optimized away before free or return.
+                volatile jchar *clear = units;
+                for (jsize i = 0; i < length; i++) clear[i] = 0;
                 if (units != small) free(units);
                 if (string == NULL || (*env)->ExceptionCheck(env))
                     return (*env)->PopLocalFrame(env, NULL);

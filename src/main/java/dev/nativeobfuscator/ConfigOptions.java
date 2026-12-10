@@ -126,6 +126,7 @@ final class ConfigOptions {
 
         value("llvm", Scope.CLANG, "clang");
         value("llvm", Scope.BUILD, "profile", "seed", "max-growth", "llvm-opt", "llvm-plugin", "llvm-passes");
+        options("llvm", Kind.SWITCH, Scope.BUILD, "require-llvm-change");
         options("llvm", Kind.LIST, Scope.BUILD, "llvm-include", "llvm-exclude");
 
         value("jvm", Scope.JVM, "jvm-layout-seed", "jvm-integer-seed", "jvm-string-seed", "jvm-noise-seed", "jvm-keep",

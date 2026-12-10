@@ -42,7 +42,8 @@ llc -O=2 -filetype=obj -relocation-model=pic encoded.bc -o encoded.o
 
 `seed` is an unsigned 64-bit decimal number and defaults to zero. `max` limits
 how many eligible instructions each function can transform and defaults to
-eight. A value of zero disables the pass. `prefix` limits the pass to named
+eight. When more sites qualify, the seed selects a bounded sample across the
+function. A value of zero disables the pass. `prefix` limits the pass to named
 functions with that prefix. Generated JNI implementations use `method_`. Omit
 `prefix` to allow every function. Use `functions=NAME+NAME` to select exact
 symbols or `functions-file=BASENAME` to read exact symbols, one per line, from
