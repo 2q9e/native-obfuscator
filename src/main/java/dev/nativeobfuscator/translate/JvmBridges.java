@@ -387,6 +387,7 @@ final class JvmBridges {
         Type type = expression.keepsResult() ? Type.getObjectType(allocation.desc) : Type.VOID_TYPE;
         MethodNode bridge = newMethod(Integer.toString(instructionIndex),
             Type.getMethodDescriptor(type, expression.parameterTypes()));
+        bridge.instructions.add(expression.allocationSite());
         bridge.instructions.add(allocation.clone(null));
         if (expression.keepsResult()) bridge.instructions.add(new InsnNode(DUP));
         expression.arguments().forEach(bridge.instructions::add);

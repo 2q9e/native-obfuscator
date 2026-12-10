@@ -2,12 +2,15 @@ package dev.nativeobfuscator.translate;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
@@ -29,7 +32,8 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** Moves a closed constructor expression, with its original evaluation order, into a JVM bridge. */
 record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> arguments,
-                             List<Integer> sourceLocals, Type[] parameterTypes, int localSlots, boolean keepsResult) {
+                             List<Integer> sourceLocals, Type[] parameterTypes, int localSlots,
+                             boolean keepsResult, LabelNode allocationSite) {
     private static final int ARGUMENT_INSTRUCTION_LIMIT = 128;
 
     private record Capture(Type type, int slot) {}
@@ -43,107 +47,194 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             boundaries.add(range.end);
             boundaries.add(range.handler);
         }
+        var incoming = new HashMap<LabelNode, List<Integer>>();
         for (var instruction : method.instructions) {
-            if (instruction instanceof JumpInsnNode jump) boundaries.add(jump.label);
-            if (instruction instanceof TableSwitchInsnNode table) {
-                boundaries.add(table.dflt);
-                boundaries.addAll(table.labels);
-            }
-            if (instruction instanceof LookupSwitchInsnNode lookup) {
-                boundaries.add(lookup.dflt);
-                boundaries.addAll(lookup.labels);
+            int index = method.instructions.indexOf(instruction);
+            for (LabelNode target : branchTargets(instruction)) {
+                incoming.computeIfAbsent(target, ignored -> new ArrayList<>()).add(index);
             }
         }
+        var branchLabels = new HashMap<LabelNode, LabelNode>();
+        var stackMaps = new ArrayList<FrameNode>();
+        var allocationSite = new LabelNode();
+        int first = method.instructions.indexOf(allocation);
         AbstractInsnNode duplicate = nextExecutable(allocation, boundaries);
         boolean keepsResult = duplicate != null && duplicate.getOpcode() == DUP;
-        int base = frames[method.instructions.indexOf(allocation)].getStackSize() + (keepsResult ? 2 : 1);
+        int allocationValues = keepsResult ? 2 : 1;
+        int base = frames[first].getStackSize() + allocationValues;
         var allocations = new ArrayDeque<Allocation>();
         allocations.push(new Allocation(allocation, base));
         var captures = new LinkedHashMap<Integer, Capture>();
         var arguments = new ArrayList<AbstractInsnNode>();
         int slots = 0;
-        for (AbstractInsnNode instruction = (keepsResult ? nextExecutable(duplicate, boundaries) : duplicate);
-             instruction != null;
-             instruction = nextExecutable(instruction, boundaries)) {
+        int argumentInstructions = 0;
+        if (keepsResult) requireNoTargets(allocation, duplicate, incoming);
+        AbstractInsnNode previous = keepsResult ? duplicate : allocation;
+        AbstractInsnNode instruction = keepsResult ? nextExecutable(duplicate, boundaries) : duplicate;
+        while (instruction != null) {
             int index = method.instructions.indexOf(instruction);
             Frame<BasicValue> frame = frames[index];
             if (frame == null) throw unsupported("unreachable instruction in argument region");
             Allocation active = allocations.peek();
+            boolean hasStackMap = false;
+            for (var marker = previous.getNext(); marker != instruction; marker = marker.getNext()) {
+                if (!(marker instanceof LabelNode label) || !incoming.containsKey(label)) continue;
+                if (allocations.size() != 1 || !branchLabels.containsKey(label))
+                    throw unsupported("argument region has an external or unproven branch target");
+                arguments.add(branchLabels.get(label));
+                if (!hasStackMap) {
+                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite);
+                    arguments.add(stackMap);
+                    stackMaps.add(stackMap);
+                    hasStackMap = true;
+                }
+            }
             int argumentDepth = frame.getStackSize() - active.argumentBase();
             if (matchingConstructor(active.instruction(), instruction)) {
                 var constructor = (MethodInsnNode) instruction;
                 if (argumentDepth != Type.getArgumentCount(constructor.desc))
                     throw unsupported("constructor stack includes values outside its arguments");
                 if (allocations.size() > 1) {
-                    append(arguments, instruction);
+                    argumentInstructions = countArguments(argumentInstructions, 1);
+                    arguments.add(instruction.clone(null));
                     allocations.pop();
+                    previous = instruction;
+                    instruction = nextExecutable(instruction, boundaries);
                     continue;
                 }
+                for (LabelNode target : branchLabels.keySet()) {
+                    if (method.instructions.indexOf(target) >= index
+                        || incoming.get(target).stream().anyMatch(source -> source <= first || source >= index))
+                        throw unsupported("branch crosses the constructor argument region");
+                }
                 var parameters = captures.values().stream().map(Capture::type).toArray(Type[]::new);
-                return new ConstructorExpression(constructor, arguments, List.copyOf(captures.keySet()), parameters, slots, keepsResult);
+                for (FrameNode stackMap : stackMaps)
+                    for (Type parameter : parameters) stackMap.local.add(frameType(parameter));
+                return new ConstructorExpression(constructor, arguments, List.copyOf(captures.keySet()), parameters,
+                    slots, keepsResult, allocationSite);
             }
             if (instruction instanceof TypeInsnNode nested && nested.getOpcode() == NEW) {
                 AbstractInsnNode nestedDuplicate = nextExecutable(nested, boundaries);
                 if (nestedDuplicate == null || nestedDuplicate.getOpcode() != DUP)
                     throw unsupported("expected DUP after nested NEW");
-                append(arguments, nested);
-                append(arguments, nestedDuplicate);
+                requireNoTargets(nested, nestedDuplicate, incoming);
+                argumentInstructions = countArguments(argumentInstructions, 2);
+                arguments.add(nested.clone(null));
+                arguments.add(nestedDuplicate.clone(null));
                 allocations.push(new Allocation(nested, frame.getStackSize() + 2));
-                instruction = nestedDuplicate;
+                previous = nestedDuplicate;
+                instruction = nextExecutable(nestedDuplicate, boundaries);
                 continue;
             }
-            checkLimit(arguments);
+            argumentInstructions = countArguments(argumentInstructions, 1);
             int operands = consumedOperands(instruction);
             if (operands < 0) throw unsupported("unsupported argument opcode " + instruction.getOpcode());
             if (operands > argumentDepth)
                 throw unsupported("argument consumes a value below the expression stack");
             if (!(instruction instanceof VarInsnNode load)) {
-                arguments.add(instruction.clone(null));
-                continue;
+                for (LabelNode target : branchTargets(instruction)) {
+                    if (allocations.size() != 1 || method.instructions.indexOf(target) <= index)
+                        throw unsupported("only forward branches outside nested allocations are supported");
+                    branchLabels.computeIfAbsent(target, ignored -> new LabelNode());
+                }
+                arguments.add(instruction.clone(branchLabels));
+            } else {
+                slots = capture(load, frame, captures, arguments, slots);
             }
-            Type type = switch (load.getOpcode()) {
-                case ILOAD -> Type.INT_TYPE;
-                case LLOAD -> Type.LONG_TYPE;
-                case FLOAD -> Type.FLOAT_TYPE;
-                case DLOAD -> Type.DOUBLE_TYPE;
-                case ALOAD -> frame.getLocal(load.var).getType();
-                default -> throw new AssertionError("Unexpected constructor argument load");
-            };
-            if (BasicInterpreter.NULL_TYPE.equals(type)) {
-                arguments.add(new InsnNode(ACONST_NULL));
-                continue;
-            }
-            if (type == null) throw unsupported("local argument type is unknown");
-            Capture capture = captures.get(load.var);
-            if (capture == null) {
-                capture = new Capture(type, slots);
-                slots += type.getSize();
-                if (slots > 255) throw unsupported("captured locals exceed the JVM method parameter limit");
-                captures.put(load.var, capture);
-            } else if (!capture.type.equals(type)) {
-                throw unsupported("local argument changed type inside the expression");
-            }
-            arguments.add(new VarInsnNode(load.getOpcode(), capture.slot));
+            previous = instruction;
+            instruction = nextExecutable(instruction, boundaries);
         }
         throw unsupported("missing matching constructor");
     }
 
-    private static void append(List<AbstractInsnNode> arguments, AbstractInsnNode instruction)
+    private static int capture(VarInsnNode load, Frame<BasicValue> frame,
+                               Map<Integer, Capture> captures, List<AbstractInsnNode> arguments, int slots)
             throws MethodCompiler.Unsupported {
-        checkLimit(arguments);
-        arguments.add(instruction.clone(null));
+        Type type = switch (load.getOpcode()) {
+            case ILOAD -> Type.INT_TYPE;
+            case LLOAD -> Type.LONG_TYPE;
+            case FLOAD -> Type.FLOAT_TYPE;
+            case DLOAD -> Type.DOUBLE_TYPE;
+            case ALOAD -> frame.getLocal(load.var).getType();
+            default -> throw new AssertionError("Unexpected constructor argument load");
+        };
+        if (BasicInterpreter.NULL_TYPE.equals(type)) {
+            arguments.add(new InsnNode(ACONST_NULL));
+            return slots;
+        }
+        if (type == null) throw unsupported("local argument type is unknown");
+        Capture capture = captures.get(load.var);
+        if (capture == null) {
+            capture = new Capture(type, slots);
+            slots += type.getSize();
+            if (slots > 255) throw unsupported("captured locals exceed the JVM method parameter limit");
+            captures.put(load.var, capture);
+        } else if (!capture.type.equals(type)) {
+            throw unsupported("local argument changed type inside the expression");
+        }
+        arguments.add(new VarInsnNode(load.getOpcode(), capture.slot));
+        return slots;
     }
 
-    private static void checkLimit(List<AbstractInsnNode> arguments) throws MethodCompiler.Unsupported {
-        if (arguments.size() >= ARGUMENT_INSTRUCTION_LIMIT)
+    private static List<LabelNode> branchTargets(AbstractInsnNode instruction) {
+        if (instruction instanceof JumpInsnNode jump) return List.of(jump.label);
+        if (instruction instanceof TableSwitchInsnNode table) {
+            var targets = new ArrayList<>(table.labels);
+            targets.add(table.dflt);
+            return targets;
+        }
+        if (instruction instanceof LookupSwitchInsnNode lookup) {
+            var targets = new ArrayList<>(lookup.labels);
+            targets.add(lookup.dflt);
+            return targets;
+        }
+        return List.of();
+    }
+
+    private static void requireNoTargets(AbstractInsnNode from, AbstractInsnNode to,
+                                         Map<LabelNode, List<Integer>> incoming) throws MethodCompiler.Unsupported {
+        for (var marker = from.getNext(); marker != to; marker = marker.getNext())
+            if (marker instanceof LabelNode label && incoming.containsKey(label))
+                throw unsupported("allocation and DUP must remain in the same basic block");
+    }
+
+    private static FrameNode stackMap(Frame<BasicValue> frame, int base, int allocationValues,
+                                      LabelNode allocationSite) throws MethodCompiler.Unsupported {
+        int depth = frame.getStackSize() - base;
+        if (depth < 0) throw unsupported("branch consumes a value below the expression stack");
+        Object[] stack = new Object[allocationValues + depth];
+        // The root NEW is copied into this method, so every root alias refers to its new offset.
+        for (int i = 0; i < allocationValues; i++) stack[i] = allocationSite;
+        for (int i = 0; i < depth; i++) {
+            Type type = frame.getStack(base + i).getType();
+            if (type == null || type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)
+                throw unsupported("branch target requires a primitive argument stack");
+            stack[allocationValues + i] = frameType(type);
+        }
+        return new FrameNode(F_NEW, 0, new Object[0], stack.length, stack);
+    }
+
+    private static Object frameType(Type type) {
+        return switch (type.getSort()) {
+            case Type.LONG -> LONG;
+            case Type.DOUBLE -> DOUBLE;
+            case Type.FLOAT -> FLOAT;
+            case Type.OBJECT, Type.ARRAY -> type.getInternalName();
+            default -> INTEGER;
+        };
+    }
+
+    private static int countArguments(int count, int added) throws MethodCompiler.Unsupported {
+        if (count + added > ARGUMENT_INSTRUCTION_LIMIT)
             throw unsupported("argument region exceeds " + ARGUMENT_INSTRUCTION_LIMIT + " instructions");
+        return count + added;
     }
 
     private static AbstractInsnNode nextExecutable(AbstractInsnNode current, Set<LabelNode> boundaries)
             throws MethodCompiler.Unsupported {
         var next = current.getNext();
         while (next != null && next.getOpcode() < 0) {
-            if (!(next instanceof LineNumberNode || next instanceof LabelNode label && !boundaries.contains(label)))
+            if (!(next instanceof FrameNode || next instanceof LineNumberNode || next instanceof LabelNode label && !boundaries.contains(label)))
                 throw unsupported("argument region crosses a control-flow or exception boundary");
             next = next.getNext();
         }
@@ -160,17 +251,20 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
         return switch (instruction.getOpcode()) {
             case ACONST_NULL, ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5,
                  LCONST_0, LCONST_1, FCONST_0, FCONST_1, FCONST_2, DCONST_0, DCONST_1, BIPUSH, SIPUSH,
-                 ILOAD, LLOAD, FLOAD, DLOAD, ALOAD, GETSTATIC -> 0;
+                 ILOAD, LLOAD, FLOAD, DLOAD, ALOAD, GETSTATIC, GOTO -> 0;
             case LDC -> {
                 var constant = (LdcInsnNode) instruction;
                 yield constant.cst instanceof Number || JvmBridges.linkedConstantType(constant) != null ? 0 : -1;
             }
-            case NEWARRAY, ANEWARRAY, GETFIELD, INEG, LNEG, FNEG, DNEG, CHECKCAST, INSTANCEOF, ARRAYLENGTH,
+            case IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE, IFNULL, IFNONNULL, TABLESWITCH, LOOKUPSWITCH,
+                 NEWARRAY, ANEWARRAY, DUP, POP, GETFIELD, PUTSTATIC, INEG, LNEG, FNEG, DNEG, CHECKCAST, INSTANCEOF, ARRAYLENGTH,
                  I2L, I2F, I2D, L2I, L2F, L2D, F2I, F2L, F2D, D2I, D2L, D2F, I2B, I2C, I2S -> 1;
-            case IADD, ISUB, IMUL, IDIV, IREM, LADD, LSUB, LMUL, LDIV, LREM,
+            case IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT, IF_ICMPLE, IF_ACMPEQ, IF_ACMPNE,
+                 IADD, ISUB, IMUL, IDIV, IREM, LADD, LSUB, LMUL, LDIV, LREM,
                  FADD, FSUB, FMUL, FDIV, FREM, DADD, DSUB, DMUL, DDIV, DREM,
                  LCMP, FCMPL, FCMPG, DCMPL, DCMPG, IAND, IOR, IXOR, LAND, LOR, LXOR, ISHL, ISHR, IUSHR, LSHL, LSHR, LUSHR,
-                 IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD -> 2;
+                 IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD, PUTFIELD -> 2;
+            case IASTORE, LASTORE, FASTORE, DASTORE, AASTORE, BASTORE, CASTORE, SASTORE -> 3;
             case MULTIANEWARRAY -> ((MultiANewArrayInsnNode) instruction).dims;
             case INVOKESTATIC, INVOKEVIRTUAL, INVOKEINTERFACE, INVOKESPECIAL -> {
                 var call = (MethodInsnNode) instruction;
@@ -186,6 +280,6 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
     }
 
     private static MethodCompiler.Unsupported unsupported(String reason) {
-        return new MethodCompiler.Unsupported("object allocation requires a straight-line constructor expression: " + reason);
+        return new MethodCompiler.Unsupported("object allocation requires a closed constructor expression: " + reason);
     }
 }

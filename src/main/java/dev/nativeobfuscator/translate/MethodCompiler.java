@@ -708,7 +708,10 @@ public final class MethodCompiler {
             return result;
         }
         @Override public BasicValue unaryOperation(AbstractInsnNode insn, BasicValue value) throws AnalyzerException {
-            if (insn.getOpcode() == PUTSTATIC) value = widenReference(value, Type.getType(((FieldInsnNode) insn).desc));
+            if (insn instanceof FieldInsnNode field) {
+                if (insn.getOpcode() == PUTSTATIC) value = widenReference(value, Type.getType(field.desc));
+                if (insn.getOpcode() == GETFIELD) value = widenReference(value, Type.getObjectType(field.owner));
+            }
             BasicValue result = super.unaryOperation(insn, value);
             return switch (insn.getOpcode()) {
                 case I2B -> newValue(Type.BYTE_TYPE);

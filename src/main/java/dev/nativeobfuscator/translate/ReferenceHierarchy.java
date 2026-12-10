@@ -15,12 +15,13 @@ import java.util.TreeMap;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
 
-/** Nominal relationships from selected archive headers, without loading application classes. */
+/** Nominal relationships from selected archive and trusted platform headers. */
 public final class ReferenceHierarchy {
     public static final ReferenceHierarchy EMPTY = new ReferenceHierarchy(Map.of());
     private static final Module JAVA_BASE = Object.class.getModule();
     private static final Set<String> JAVA_BASE_PACKAGES = JAVA_BASE.getPackages();
     private static final int SERIALIZATION_ANCESTOR_LIMIT = 4096;
+    private static final int CACHED_PLATFORM_LIMIT = 4096;
     private static final int CACHED_ASSIGNMENT_LIMIT = 4096;
 
     private record Assignment(String actual, String expected) {}
@@ -65,23 +66,29 @@ public final class ReferenceHierarchy {
                     && visited.add(ancestor)) pending.addLast(ancestor);
             }
             if (pending.isEmpty()) return false;
-            ancestors = serializationParents(pending.removeFirst());
+            String current = pending.removeFirst();
+            ancestors = parents.get(current);
+            if (ancestors == null) ancestors = platformParents(current, false);
         }
     }
 
-    private List<String> serializationParents(String name) {
-        List<String> known = parents.get(name);
-        if (known != null) return known;
+    private List<String> platformParents(String name, boolean referenceProof) {
         int slash = name.lastIndexOf('/');
-        if (slash < 0 || !JAVA_BASE_PACKAGES.contains(name.substring(0, slash).replace('/', '.'))) return List.of();
-        if (platformParents.size() < SERIALIZATION_ANCESTOR_LIMIT)
+        if (slash < 0) return List.of();
+        String packageName = name.substring(0, slash).replace('/', '.');
+        // The VM reserves java.* for platform classes. Names outside that namespace can
+        // resolve to an application definition, including when archive headers are ambiguous.
+        if (referenceProof ? !name.startsWith("java/") || !JAVA_BASE.isExported(packageName)
+                           : !JAVA_BASE_PACKAGES.contains(packageName)) return List.of();
+        if (platformParents.size() < CACHED_PLATFORM_LIMIT)
             return platformParents.computeIfAbsent(name, ReferenceHierarchy::readPlatformParents);
         List<String> cached = platformParents.get(name);
         return cached != null ? cached : readPlatformParents(name);
     }
 
     private static List<String> readPlatformParents(String name) {
-        // A resource lookup on java.base reads the JDK classfile without loading an application class.
+        // Read the tool JVM's java.base classfile without loading an application class.
+        // The platform hierarchy can change across JDK versions.
         try (var input = JAVA_BASE.getResourceAsStream(name + ".class")) {
             if (input == null) return List.of();
             var header = new ClassReader(input);
@@ -97,8 +104,7 @@ public final class ReferenceHierarchy {
     boolean proves(Type actual, Type expected) {
         if (actual.getSort() == Type.ARRAY && expected.getSort() == Type.ARRAY)
             return proves(Type.getType(actual.getDescriptor().substring(1)), Type.getType(expected.getDescriptor().substring(1)));
-        if (actual.getSort() != Type.OBJECT || expected.getSort() != Type.OBJECT
-            || !parents.containsKey(actual.getInternalName())) return false;
+        if (actual.getSort() != Type.OBJECT || expected.getSort() != Type.OBJECT) return false;
         var query = new Assignment(actual.getInternalName(), expected.getInternalName());
         if (answers.size() < CACHED_ASSIGNMENT_LIMIT) return answers.computeIfAbsent(query, this::search);
         Boolean cached = answers.get(query);
@@ -108,13 +114,19 @@ public final class ReferenceHierarchy {
     boolean provesSuperclass(String direct, String expected) {
         if (direct == null) return false;
         if (expected.equals("java/lang/Object")) return true;
-        // Header indexing records interfaces first and the superclass last.
         var visited = new HashSet<String>();
         for (String current = direct; visited.add(current); ) {
             if (current.equals(expected)) return true;
             var supers = parents.get(current);
-            if (supers == null || supers.isEmpty()) return false;
-            current = supers.getLast();
+            // Archive headers put the superclass last. Platform headers put it first.
+            if (supers != null) {
+                if (supers.isEmpty()) return false;
+                current = supers.getLast();
+            } else {
+                supers = platformParents(current, true);
+                if (supers.isEmpty()) return false;
+                current = supers.getFirst();
+            }
         }
         return false;
     }
@@ -126,7 +138,10 @@ public final class ReferenceHierarchy {
         while (!pending.isEmpty()) {
             String current = pending.removeFirst();
             if (current.equals(query.expected)) return true;
-            if (visited.add(current)) pending.addAll(parents.getOrDefault(current, List.of()));
+            if (visited.add(current)) {
+                var supers = parents.get(current);
+                pending.addAll(supers != null ? supers : platformParents(current, true));
+            }
         }
         return false;
     }

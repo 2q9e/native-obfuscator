@@ -5,6 +5,7 @@ import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
@@ -13,6 +14,8 @@ import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.function.LongSupplier;
 import java.util.function.LongUnaryOperator;
+import javax.management.Attribute;
+import javax.management.AttributeList;
 
 /** Differential fixture: helper targets remain Java unless explicitly selected. */
 public class Coverage {
@@ -195,7 +198,8 @@ public class Coverage {
     }
     private VirtualPeer subtype;
     private static VirtualPeer subtypeStatic;
-    private static List<Integer> unknownField;
+    private static List<Integer> platformField;
+    private static List<Object> unknownField;
 
     private static VirtualPeer covReturnSubtype(VirtualChild value) { return value; }
     private static VirtualPeer[] covReturnArraySubtype(VirtualChild[] value) { return value; }
@@ -204,8 +208,11 @@ public class Coverage {
         subtypeStatic = value;
     }
     private static void covStoreSubtypeBridge(FieldPeer receiver, VirtualChild value) { receiver.subtype = value; }
-    public static List<Integer> rejectUnknownReturn(ArrayList<Integer> value) { return value; }
-    public static void rejectUnknownField(ArrayList<Integer> value) { unknownField = value; }
+    public static List<Integer> covPlatformReturn(ArrayList<Integer> value) { return value; }
+    public static List<?>[] covPlatformArrayReturn(ArrayList<?>[] value) { return value; }
+    public static void covPlatformField(ArrayList<Integer> value) { platformField = value; }
+    public static List<Object> rejectUnknownReturn(AttributeList value) { return value; }
+    public static void rejectUnknownField(AttributeList value) { unknownField = value; }
 
     private static int inheritedInitializations;
 
@@ -275,7 +282,12 @@ public class Coverage {
     }
     private static int localAcceptsParent(VirtualPeer peer) { return peer.scale(5); }
     private static int rejectDirectHierarchy(VirtualChild peer) { return localAcceptsParent(peer); }
-    public static void rejectUnknownHierarchy(ArrayList<Integer> values) { Collections.reverse(values); }
+    public static void covPlatformArgument(ArrayList<Integer> values) { Collections.reverse(values); }
+    public static int covPlatformReceiver(ArrayList<Integer> values) {
+        Collection<Integer> receiver = values;
+        return receiver.size();
+    }
+    public static void rejectUnknownHierarchy(AttributeList values) { Collections.reverse(values); }
     private static class AllocationPeer {
         final long amount;
         final String label;
@@ -368,7 +380,39 @@ public class Coverage {
         catch (ArithmeticException failure) { return -1; }
     }
 
-    public static Object rejectAllocation(int size) { return new StringBuilder(size < 0 ? -size : size); }
+    public static Object covConditionalAllocation(int size) { return new StringBuilder(size < 0 ? -size : size); }
+
+    private record BranchAllocation(long first, double second) {
+        static { constructionTrace = constructionTrace * 10 + 5; }
+        private BranchAllocation { constructionTrace = constructionTrace * 10 + 6; }
+        long total() { return first + (long) second; }
+    }
+
+    private static long covBranchAllocation(boolean positive, int key, long value, RuntimeException failure) {
+        try {
+            return 41L + new BranchAllocation(
+                positive ? value + constructionArgument(4, failure) : value - 2,
+                switch (key) { case 0 -> 2.5; case 1 -> 4.5; default -> 6.5; }).total();
+        } catch (IllegalStateException caught) {
+            if (caught != failure) throw caught;
+            return -1;
+        }
+    }
+
+    private static String covArrayInitializer(char first, char second) {
+        return new String(new char[]{first, second});
+    }
+
+    static class FieldReceiver {
+        int value = 19;
+    }
+
+    static final class FieldReceiverChild extends FieldReceiver {}
+
+    private static int covFieldReceiver(FieldReceiverChild receiver) {
+        FieldReceiver parent = receiver;
+        return parent.value;
+    }
 
     private static boolean covReferenceMonitor(Object lock, Object[] values, Object token) {
         synchronized (lock) {
@@ -741,8 +785,14 @@ public class Coverage {
         show(() -> rejectDirectHierarchy(new VirtualChild()));
         show(() -> {
             var values = new ArrayList<>(List.of(1, 3, 7));
+            covPlatformArgument(values);
+            return "platform-call:" + covPlatformReceiver(values) + "/" + values;
+        });
+        show(() -> covPlatformReceiver(null));
+        show(() -> {
+            var values = new AttributeList(List.of(new Attribute("first", 1), new Attribute("last", 7)));
             rejectUnknownHierarchy(values);
-            return values;
+            return "unknown-call:" + values.asList().getFirst().getName();
         });
         var subtype = new VirtualChild();
         var subtypes = new VirtualChild[]{subtype};
@@ -762,6 +812,15 @@ public class Coverage {
         show(() -> { covStoreSubtypeBridge(null, subtype); return false; });
         show(() -> {
             var value = new ArrayList<Integer>();
+            var array = new ArrayList<?>[]{value};
+            covPlatformField(value);
+            boolean storesValue = platformField == value;
+            covPlatformField(null);
+            return "platform-assignments:" + (covPlatformReturn(value) == value && covPlatformArrayReturn(array) == array
+                && covPlatformReturn(null) == null && storesValue && platformField == null);
+        });
+        show(() -> {
+            var value = new AttributeList();
             rejectUnknownField(value);
             return "unknown-assignments:" + (rejectUnknownReturn(value) == value && unknownField == value);
         });
@@ -912,7 +971,17 @@ public class Coverage {
             }
             return "constructor-literal-resolution:" + failures + "/" + constructorLiteralInitializations;
         });
-        show(() -> rejectAllocation(-7).getClass().getSimpleName());
+        show(() -> "conditional-allocation:" + ((StringBuilder) covConditionalAllocation(-7)).capacity()
+            + "/" + ((StringBuilder) covConditionalAllocation(9)).capacity());
+        show(() -> {
+            constructionTrace = 0;
+            long failed = covBranchAllocation(true, 0, 7, new IllegalStateException());
+            long first = covBranchAllocation(true, 1, 7, null);
+            long second = covBranchAllocation(false, -1, 7, null);
+            return "branch-allocation:" + failed + "/" + first + "/" + second + "/" + constructionTrace;
+        });
+        show(() -> "array-initializer:" + covArrayInitializer('o', 'k'));
+        show(() -> "field-receiver:" + covFieldReceiver(new FieldReceiverChild()));
         show(() -> RawOps.rejectSplitAllocation(-7).capacity());
         show(() -> RawOps.rejectLongAllocation().capacity());
         show(() -> covConcat("score", Integer.MIN_VALUE, Long.MAX_VALUE));

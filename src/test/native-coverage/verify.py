@@ -74,7 +74,7 @@ assert synchronized_declarations == {"covStaticMonitor", "covInstanceMonitor", "
 retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisions if d.get("result") == "retained"}
 serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal",
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
-assert set(retained) == {"rejectAllocation", "rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
+assert set(retained) == {"rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
                          "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
@@ -90,7 +90,6 @@ assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownReturn"]
 assert "bytecode verification failed" in retained["rejectUnknownField"]
-assert "object allocation" in retained["rejectAllocation"]
 assert "exceeds 128 instructions" in retained["rejectLongAllocation"]
 assert "control-flow or exception boundary" in retained["rejectSplitAllocation"]
 assert "not proven to fit JNI descriptor B" in retained["rejectRawCall"]
@@ -172,7 +171,10 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-dynamic-skipped:true/0", "constructor-dynamic-failure:true/12",
                 "constructor-dynamic:dynamic:null/-9223372036854775798/1223",
                 "constructor-array:array", "reference-monitor:true/true", "nested-monitor:true", "nested-construction:nested",
-                "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true", "unknown-assignments:true",
+                "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true",
+                "platform-call:3/[7, 3, 1]", "platform-assignments:true", "unknown-call:last", "unknown-assignments:true",
+                "conditional-allocation:7/9", "branch-allocation:-1/64/52/52266",
+                "array-initializer:ok", "field-receiver:19",
                 "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",
                 "own-inherited-special:21", "own-linkage-errors:NoSuchMethodError/NoSuchFieldError/"
                 "IncompatibleClassChangeError/IncompatibleClassChangeError/IllegalAccessError"):

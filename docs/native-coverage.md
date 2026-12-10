@@ -1,6 +1,6 @@
 # JNI coverage and verification
 
-Native conversion checks operand types before emitting JNI calls. Frame analysis preserves exact array and object descriptors and checks assignments it can prove from bytecode and descriptors. Reference returns, field writes, and bridged calls can also use superclass and interface edges from unversioned class headers in the input JAR. When a bridge relies on this subtype proof, it keeps the operand's original type and executes the symbolic instruction in the JVM. For types outside the input JAR, repeat `--hierarchy-jar PATH` with the runtime dependency JARs in the bytecode's namespace. Use the same options for `protect`, `harden`, `verify`, and `apply`. JSON configurations accept a `hierarchyJar` array of paths. Input headers take precedence. Conflicting dependency definitions and multi-release variants supply no superclass or interface edges. The protected JAR uses the application's existing runtime classpath. A method stays in Java under `--unsupported retain` when the translator cannot prove a required assignment. The default policy fails the build. Diagnostics identify the instruction and reason.
+Native conversion checks operand types before emitting JNI calls. Frame analysis preserves exact array and object descriptors and checks assignments it can prove from bytecode and descriptors. Reference returns, field writes, and bridged calls can also use superclass and interface edges from unversioned class headers in the input JAR and exported `java.*` packages in the tool JDK's `java.base` module. Keep the tool JDK consistent across protection and staged verification so both use the same platform hierarchy. When a bridge relies on this subtype proof, it keeps the operand's original type and executes the symbolic instruction in the JVM. For types outside the input JAR, repeat `--hierarchy-jar PATH` with the runtime dependency JARs in the bytecode's namespace. Use the same options for `protect`, `harden`, `verify`, and `apply`. JSON configurations accept a `hierarchyJar` array of paths. Input headers take precedence. Conflicting dependency definitions and multi-release variants supply no superclass or interface edges. The protected JAR uses the application's existing runtime classpath. A method stays in Java under `--unsupported retain` when the translator cannot prove a required assignment. The default policy fails the build. Diagnostics identify the instruction and reason.
 
 The verified additions are:
 
@@ -8,7 +8,7 @@ The verified additions are:
 | --- | --- | --- |
 | Array length | Proven primitive/reference array descriptors | Null checks and length |
 | Array loads and stores | All eight primitive element types, reference elements, and arrays containing arrays, with an exact descriptor | Signed byte/short extension, unsigned char extension, boolean low-bit stores, null before bounds before reference-store compatibility, category-2 values |
-| Object allocation | Straight-line construction with a retained or discarded result. Arguments can include nested construction, array allocation and reads, field reads, casts, numeric operations, calls, and supported dynamic sites. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
+| Object allocation | Construction with a retained or discarded result. Arguments can include nested construction, array initializers, field accesses, casts, numeric operations, calls, supported dynamic sites, and forward branches with primitive stack values at the targets. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
 | Array allocation | Primitive, reference, and multi-dimensional allocations | Component type, zero initialization, negative and zero dimensions, class resolution failures, and repeated allocation in loops |
 | Fields | Static and instance fields of primitive or reference type declared by the translated method's class | Null receivers, narrow values, reference identity, final-write rejection, descriptors and staticness |
 | Direct calls | Static calls, virtual dispatch, and private calls within the translated method's class | Null receivers, virtual overrides, private dispatch on subclass receivers, primitive ABI categories, reference arguments and results used within the method, exception propagation |
@@ -60,11 +60,13 @@ a virtual thread's carrier while it waits or calls back into Java.
 
 The constructor bridge evaluates the original instructions in order under the
 original caller class. Its arguments are captured JVM locals. A constructor
-region must fit within one straight-line slice, contain at most 128 argument
-instructions, and never consume an unrelated operand below the allocation.
-Nested allocations must use the same straight-line form and leave a result for
-the surrounding expression. Conditional constructor arguments and expressions
-that cross exception boundaries can still require retention.
+region must contain at most 128 argument instructions and keep its branches
+and exception coverage within the expression. Forward conditional branches
+and switches can join while only primitive arguments and the root allocation
+are on the bridge stack. Nested allocations must run straight through and
+leave a result for the surrounding expression. A branch into the expression,
+a backward edge, an exception boundary inside it, or a reference argument on
+the stack at a branch target can require retention.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
