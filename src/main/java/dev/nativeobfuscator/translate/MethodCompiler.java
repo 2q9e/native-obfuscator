@@ -123,7 +123,7 @@ public final class MethodCompiler {
 
     public static String compile(ClassNode owner, MethodNode method, String symbol,
                                  String methodAttribute, WrappingOperation wrappingOperation) throws Unsupported {
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null).code();
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null, null).code();
     }
 
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
@@ -146,8 +146,15 @@ public final class MethodCompiler {
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
+        return compileWithBridges(owner, method, symbol, methodAttribute, wrappingOperation, hierarchy, flowSeed, stringSeed, null);
+    }
+
+    public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
+                                                 String methodAttribute, WrappingOperation wrappingOperation,
+                                                 ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
+                                                 byte[] stringShare) throws Unsupported {
         var bridges = new JvmBridges(owner, method);
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed);
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed, stringShare);
     }
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method) throws Unsupported {
@@ -177,7 +184,7 @@ public final class MethodCompiler {
 
     private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
-                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed) throws Unsupported {
+                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed, byte[] stringShare) throws Unsupported {
         if (method.name.equals(NativeInitializer.NAME)) NativeInitializer.check(owner, method);
         else if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("initializer, abstract method, or already native");
@@ -303,7 +310,7 @@ public final class MethodCompiler {
                             for (int argument = i + 2; argument < end; argument++)
                                 emit(code, owner, method, insns[argument], frames[argument], facts == null ? null : facts[argument],
                                     type.getReturnType(), argument,
-                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed, symbol);
+                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed, stringShare, symbol);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
                                 false, lookups.slot(i), -2);
                         } else {
@@ -317,7 +324,7 @@ public final class MethodCompiler {
                     } else {
                         emit(code, owner, method, insn, frames[i], facts == null ? null : facts[i], type.getReturnType(), i,
                             wrappingOperation, bridges,
-                            failure, references, lookups, transfer, stringSeed, symbol);
+                            failure, references, lookups, transfer, stringSeed, stringShare, symbol);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -394,7 +401,7 @@ public final class MethodCompiler {
                              Frame<BasicValue> frame, Frame<BasicValue> facts, Type result, int instructionIndex,
                              WrappingOperation wrappingOperation, JvmBridges bridges,
                              Supplier<String> failure, ReferenceResult references, CallLookups lookups,
-                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed, String symbol) throws Unsupported {
+                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed, byte[] stringShare, String symbol) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -418,7 +425,7 @@ public final class MethodCompiler {
                 if (text != null && (constant.cst instanceof String || (owner.version & 0xffff) >= V21)) {
                     lookups.protectedStrings++;
                     var literal = NativeStrings.encode(text, owner.name + "#" + method.name + method.desc,
-                        symbol, instructionIndex, stringSeed);
+                        symbol, instructionIndex, stringSeed, stringShare);
                     line(code, "{");
                     line(code, literal.declaration());
                     String cache = lookups.stringSlot(instructionIndex, text);
@@ -618,6 +625,17 @@ public final class MethodCompiler {
                     // JNI returns true for null, whereas JVM instanceof always returns false.
                     line(code, a + ".i = " + a + ".r != NULL && (*env)->IsInstanceOf(env, " + a + ".r, declaring);");
                     pending(code, failure);
+                } else if (op == INSTANCEOF && isPrimitiveArray(check.desc)) {
+                    // Primitive array classes have no application-loader linkage or class initializer.
+                    line(code, "if (" + a + ".r == NULL) {");
+                    line(code, "    " + a + ".i = 0;");
+                    line(code, "} else {");
+                    line(code, "    jclass tested = (*env)->FindClass(env, " + literal(check.desc) + ");");
+                    pending(code, failure);
+                    line(code, "    " + a + ".i = (*env)->IsInstanceOf(env, " + a + ".r, tested);");
+                    line(code, "    (*env)->DeleteLocalRef(env, tested);");
+                    pending(code, failure);
+                    line(code, "}");
                 } else if (!(op == CHECKCAST && isIdentityCast(owner, check, receiver))) {
                     if (bridges == null) throw new Unsupported("reference type resolution requires a JVM bridge");
                     MethodNode bridge = bridges.typeCheck(check, instructionIndex);
@@ -897,6 +915,13 @@ public final class MethodCompiler {
 
     private static void nullCheck(StringBuilder code, String reference, Supplier<String> failure) {
         line(code, "if (" + reference + " == NULL) { null_error(env); " + failure.get() + " }");
+    }
+
+    private static boolean isPrimitiveArray(String descriptor) {
+        int dimensions = 0;
+        while (dimensions < descriptor.length() && descriptor.charAt(dimensions) == '[') dimensions++;
+        return dimensions > 0 && dimensions <= 255 && dimensions == descriptor.length() - 1
+            && "ZCBSIFJD".indexOf(descriptor.charAt(dimensions)) >= 0;
     }
 
     private static boolean isIdentityCast(ClassNode owner, TypeInsnNode check, Type receiver) {

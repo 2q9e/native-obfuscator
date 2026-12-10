@@ -88,6 +88,12 @@ public class Coverage {
     public static Object covReturnCall(Object value, int denominator) { return StaticPeer.identity(value, denominator); }
     public static String[][] covCheckedArray(Object value) { return (String[][]) value; }
     public static boolean covInstanceOfArray(Object value) { return value instanceof String[][]; }
+    public static int covPrimitiveArrayTypes(Object value) {
+        int bits = value instanceof int[] ? 1 : 0;
+        if (value instanceof long[][]) bits |= 2;
+        if (value instanceof boolean[]) bits |= 4;
+        return bits;
+    }
     public static int covDirectTypeTests(Object value) {
         int any = value instanceof Object ? 4 : 0;
         return any + (value instanceof Coverage ? 1 : 0);
@@ -399,6 +405,12 @@ public class Coverage {
 
     private static String covConstructorSubtype(String text) {
         return new StringBuilder(new StringBuffer(text)).toString();
+    }
+
+    private record StackArgumentAllocation(int narrow, long wide) {}
+
+    private static StackArgumentAllocation covConstructorPostIncrement(Coverage target) {
+        return new StackArgumentAllocation(target.count++, target.wide++);
     }
 
     private record BranchAllocation(long first, double second) {
@@ -885,6 +897,9 @@ public class Coverage {
         show(() -> covInstanceOfArray(strings));
         show(() -> covInstanceOfArray(new Object[1][]));
         show(() -> covInstanceOfArray(null));
+        show(() -> covPrimitiveArrayTypes(null) + "/" + covPrimitiveArrayTypes(new int[0])
+            + "/" + covPrimitiveArrayTypes(new long[0][]) + "/" + covPrimitiveArrayTypes(new boolean[0])
+            + "/" + covPrimitiveArrayTypes(new long[0]) + "/" + covPrimitiveArrayTypes(strings));
         show(() -> covCastLoop(sameString, 100_000));
         show(() -> covCastLoop(null, 9));
         show(() -> covCastLoop(token, 0));
@@ -949,6 +964,13 @@ public class Coverage {
         show(() -> "constructor-literal-skipped:" + (RawOps.covMissingConstructorLiteral(false) == null)
             + "/" + constructorLiteralInitializations);
         show(() -> "constructor-array:" + covConstructFromArray(new double[]{3.5}, 0, "array"));
+        show(() -> {
+            var target = new Coverage();
+            target.count = Integer.MAX_VALUE;
+            target.wide = Long.MAX_VALUE;
+            var value = covConstructorPostIncrement(target);
+            return value.narrow() + "/" + value.wide() + "/" + target.count + "/" + target.wide;
+        });
         show(() -> "constructor-dynamic-skipped:" + (covConstructDynamic(false, null, 7) == null)
             + "/" + dynamicConstructionTrace);
         show(() -> {

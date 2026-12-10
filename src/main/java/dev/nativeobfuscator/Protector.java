@@ -4,6 +4,7 @@ import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
 import dev.nativeobfuscator.translate.IntegerVm;
 import dev.nativeobfuscator.translate.MethodCompiler;
+import dev.nativeobfuscator.translate.NativeStrings;
 import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.IOException;
@@ -157,6 +158,10 @@ final class Protector {
         String id = runtimeId(files, config, hierarchy);
         String loader = RUNTIME.substring(0, RUNTIME.lastIndexOf('/') + 1) + id;
         boolean maskRegistration = config.nativeStringSeed != null;
+        byte[] stringShare = maskRegistration ? NativeStrings.archiveShare(id, config.nativeStringSeed) : null;
+        String sharePath = RESOURCE + id + "/" + NativeStrings.SHARE_RESOURCE;
+        if (maskRegistration && files.containsKey(sharePath))
+            throw new IOException("Native string material path collides with input");
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
             .append(registrationSupport(maskRegistration));
         int helperOffset = source.length();
@@ -194,7 +199,7 @@ final class Protector {
                         boolean virtualized = !required && config.nativeVmSeed != null;
                         var compiled = virtualized ? IntegerVm.compile(node, method, symbol, config.nativeVmSeed)
                             : compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
-                                config.nativeFlowSeed, config.nativeStringSeed);
+                                config.nativeFlowSeed, config.nativeStringSeed, stringShare);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -286,6 +291,7 @@ final class Protector {
             var current = new LinkedHashMap<>(files);
             current.putAll(outputs);
             current.putAll(registrationResources);
+            if (maskRegistration) current.put(sharePath, stringShare);
             Archive.preflight(current, analysisPlan.byteCount(),
                 analysisPlan.entryCount() + 2 + config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
         }
@@ -297,6 +303,7 @@ final class Protector {
             source.append(AnalysisBinding.source(binding));
             source.append(AnalysisBinding.registrationSource(registrationBinding));
         }
+        if (maskRegistration) appendStringShareInstaller(source, loader, stringShare);
         source.append("JNIEXPORT void JNICALL ").append(registrationExport(loader, analysisPlan != null))
             .append("(JNIEnv *env, jclass runtime, jclass owner, jint index, jbyteArray metadata, jbyteArray digest");
         if (analysisPlan != null) source.append(", jbyteArray analysis_digest");
@@ -305,7 +312,8 @@ final class Protector {
         source.append("    unsigned char actual_digest[32];\n")
             .append("    (*env)->GetByteArrayRegion(env, digest, 0, 32, (jbyte *)actual_digest);\n")
             .append("    if ((*env)->ExceptionCheck(env)) return;\n")
-            .append("    switch (index) {\n").append(registrations)
+            .append(maskRegistration ? "    if (string_share_ready) " : "    ")
+            .append("switch (index) {\n").append(registrations)
             .append("    default: break;\n    }\n")
             .append("    if (!(*env)->ExceptionCheck(env)) {\n")
             .append("        jclass error = (*env)->FindClass(env, \"java/lang/UnsatisfiedLinkError\");\n")
@@ -325,6 +333,7 @@ final class Protector {
                 config.llvmScope.stageSelection(workspace, selectedSymbols, config.llvmPasses);
             files.putAll(outputs);
             files.putAll(registrationResources);
+            if (maskRegistration) files.put(sharePath, stringShare);
             files.put(loader + ".class", analysisPlan == null ? runtime(loader) : AnalysisRuntime.loader(loader));
             if (analysisPlan != null) {
                 files.put(manifestClass, AnalysisRuntime.manifest(loader));
@@ -353,6 +362,7 @@ final class Protector {
                         result.sizes().containsKey(symbol) ? "" : "no linked symbol",
                         null, null, target.key, result.sizes().get(symbol), null, null)));
                 byte[] binary = build.binary();
+                if (maskRegistration) NativeExports.requireFunction(binary, target, stringShareExport(loader));
                 if (binding != null) {
                     try {
                         AnalysisBinding.require(binary, target, binding, loader);
@@ -506,7 +516,7 @@ final class Protector {
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
-            digest.update(("native strings v3 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
+            digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
             digest.update(("integer VM v1 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
@@ -557,7 +567,7 @@ final class Protector {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
-                    compile(node, method, "reference_plan", null, null, hierarchy, null, null);
+                    compile(node, method, "reference_plan", null, null, hierarchy, null, null, null);
                     if (measure(method).instructions < config.minInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                     serialization.requireCompatible(method);
@@ -686,13 +696,13 @@ final class Protector {
     }
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
-                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed)
+                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed, byte[] stringShare)
             throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed);
-        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed);
-        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed, stringSeed);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed, stringShare);
+        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed, stringShare);
+        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed, stringSeed, stringShare);
     }
 
     private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
@@ -820,6 +830,42 @@ final class Protector {
             .append("        break;\n");
     }
 
+    private static void appendStringShareInstaller(StringBuilder source, String loader, byte[] share) {
+        String digest = HexFormat.ofDelimiter(", ").withPrefix("0x").formatHex(Archive.sha256().digest(share));
+        source.append("""
+            static int string_share_ready;
+
+            JNIEXPORT void JNICALL %s(JNIEnv *env, jclass owner,
+                                                                jbyteArray share, jbyteArray digest) {
+                (void)owner;
+                unsigned char data[32], actual_digest[32];
+                static const unsigned char expected[] = {%s};
+                if (string_share_ready || share == NULL || digest == NULL
+                    || (*env)->GetArrayLength(env, share) != 32 || (*env)->GetArrayLength(env, digest) != 32)
+                    goto invalid;
+                (*env)->GetByteArrayRegion(env, digest, 0, 32, (jbyte *)actual_digest);
+                if ((*env)->ExceptionCheck(env)) return;
+                if (memcmp(actual_digest, expected, 32) != 0) goto invalid;
+                (*env)->GetByteArrayRegion(env, share, 0, 32, (jbyte *)data);
+                if ((*env)->ExceptionCheck(env)) return;
+                for (int i = 0; i < 8; i++) {
+                    const unsigned char *p = data + 4 * i;
+                    chacha_archive_share[i] = (uint32_t)p[0] | (uint32_t)p[1] << 8
+                        | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+                }
+                chacha_clear(data, sizeof data);
+                // The runtime class initializer publishes this before any class is registered.
+                string_share_ready = 1;
+                return;
+            invalid: {
+                    jclass error = (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError");
+                    if (error != NULL) (*env)->ThrowNew(env, error, "Invalid native string material");
+                }
+            }
+
+            """.formatted(stringShareExport(loader), digest));
+    }
+
     private static String registrationSupport(boolean masked) {
         String read = masked ? RegistrationMetadata.readMaskedInC() : """
             jsize length = (*env)->GetArrayLength(env, metadata);
@@ -827,7 +873,8 @@ final class Protector {
             if (data == NULL) return JNI_ERR;
             unsigned char *cursor = (unsigned char *)data;
             """;
-        String release = masked ? "free(data);" : "(*env)->ReleaseByteArrayElements(env, metadata, data, JNI_ABORT);";
+        String release = masked ? "chacha_clear(data, length); free(data);"
+            : "(*env)->ReleaseByteArrayElements(env, metadata, data, JNI_ABORT);";
         return """
             #include <stdlib.h>
 
@@ -869,6 +916,10 @@ final class Protector {
 
     static String registrationExport(String loader, boolean bound) {
         return "Java_" + jniMangle(loader) + "_" + (bound ? AnalysisRuntime.REGISTER : "register0");
+    }
+
+    static String stringShareExport(String loader) {
+        return "Java_" + jniMangle(loader) + "_installStringShare0";
     }
 
     private static String jniMangle(String name) {

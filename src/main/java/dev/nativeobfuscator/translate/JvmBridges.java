@@ -44,6 +44,15 @@ final class JvmBridges {
         "java/lang/invoke/ConstantBootstraps", "getStaticFinal",
         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/Object;", false);
 
+    private static final Handle INVOKE_CONSTANT_BOOTSTRAP = new Handle(H_INVOKESTATIC,
+        "java/lang/invoke/ConstantBootstraps", "invoke",
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;"
+            + "Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+    private static final Handle ENUM_DESC_FACTORY = new Handle(H_INVOKESTATIC, "java/lang/Enum$EnumDesc", "of",
+        "(Ljava/lang/constant/ClassDesc;Ljava/lang/String;)Ljava/lang/Enum$EnumDesc;", false);
+    private static final Handle CLASS_DESC_FACTORY = new Handle(H_INVOKESTATIC, "java/lang/constant/ClassDesc", "of",
+        "(Ljava/lang/String;)Ljava/lang/constant/ClassDesc;", true);
+
     private final ClassNode owner;
     private final MethodNode caller;
     private final List<MethodNode> methods = new ArrayList<>();
@@ -305,10 +314,28 @@ final class JvmBridges {
         for (Object value : dynamic.bsmArgs) {
             if (value instanceof String) continue;
             if (enumSwitch || !(value instanceof Integer
-                || value instanceof Type type && (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)))
+                || value instanceof Type type && (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)
+                || enumDescriptor(value)))
                 return false;
         }
         return true;
+    }
+
+    private static boolean enumDescriptor(Object value) {
+        // javac encodes a qualified enum label as EnumDesc.of(ClassDesc.of(binaryName), constantName).
+        // Check the shape here and let the JVM resolve the factories when the bridge reaches the switch.
+        return value instanceof ConstantDynamic label && usesConstantFactory(label, ENUM_DESC_FACTORY, 3)
+            && label.getBootstrapMethodArgument(1) instanceof ConstantDynamic enumClass
+            && usesConstantFactory(enumClass, CLASS_DESC_FACTORY, 2)
+            && enumClass.getBootstrapMethodArgument(1) instanceof String
+            && label.getBootstrapMethodArgument(2) instanceof String;
+    }
+
+    private static boolean usesConstantFactory(ConstantDynamic constant, Handle factory, int bootstrapArgumentCount) {
+        return INVOKE_CONSTANT_BOOTSTRAP.equals(constant.getBootstrapMethod()) && constant.getName().equals("invoke")
+            && constant.getDescriptor().equals(Type.getReturnType(factory.getDesc()).getDescriptor())
+            && constant.getBootstrapMethodArgumentCount() == bootstrapArgumentCount
+            && factory.equals(constant.getBootstrapMethodArgument(0));
     }
 
     private static boolean stringConcat(InvokeDynamicInsnNode dynamic, Handle bootstrap) {

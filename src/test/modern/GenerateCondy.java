@@ -145,6 +145,7 @@ public final class GenerateCondy {
         finish(concatDay);
 
         staticFinalConstants(writer, concatBootstrap);
+        enumLabelSwitches(writer);
 
         MethodVisitor nativeCandidate = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc\u03bb\uD801\uDC00",
                 "(IJL" + MARKER + ";)J", null, null);
@@ -219,6 +220,44 @@ public final class GenerateCondy {
         concat.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap, "value=\002", value);
         concat.visitInsn(ARETURN);
         finish(concat);
+    }
+
+    private static void enumLabelSwitches(ClassWriter writer) {
+        var invoke = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "invoke",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;"
+                + "Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+        String classDesc = "Ljava/lang/constant/ClassDesc;";
+        String classFactory = "(Ljava/lang/String;)" + classDesc;
+        var standardClass = new Handle(H_INVOKESTATIC, "java/lang/constant/ClassDesc", "of", classFactory, true);
+        var customClass = new Handle(H_INVOKESTATIC, VERIFIER, "customEnumClass", classFactory, false);
+        String enumDesc = "Ljava/lang/Enum$EnumDesc;";
+        var enumFactory = new Handle(H_INVOKESTATIC, "java/lang/Enum$EnumDesc", "of",
+            "(" + classDesc + "Ljava/lang/String;)" + enumDesc, false);
+        var typeSwitch = new Handle(H_INVOKESTATIC, "java/lang/runtime/SwitchBootstraps", "typeSwitch",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
+                + "[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;", false);
+        var invalid = new ConstantDynamic("invoke", classDesc, invoke, standardClass, "invalid/binary/Name");
+        var custom = new ConstantDynamic("invoke", classDesc, invoke, customClass, "java.time.DayOfWeek");
+        enumLabelSwitch(writer, "calcInvalidEnumLabel", typeSwitch,
+            new ConstantDynamic("invoke", enumDesc, invoke, enumFactory, invalid, "MONDAY"));
+        enumLabelSwitch(writer, "calcCustomEnumLabel", typeSwitch,
+            new ConstantDynamic("invoke", enumDesc, invoke, enumFactory, custom, "MONDAY"));
+    }
+
+    private static void enumLabelSwitch(ClassWriter writer, String name, Handle bootstrap, ConstantDynamic label) {
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, "(ZLjava/lang/Object;)I", null, null);
+        var skip = new Label();
+        method.visitCode();
+        method.visitVarInsn(ILOAD, 0);
+        method.visitJumpInsn(IFEQ, skip);
+        method.visitVarInsn(ALOAD, 1);
+        method.visitInsn(ICONST_0);
+        method.visitInvokeDynamicInsn("typeSwitch", "(Ljava/lang/Object;I)I", bootstrap, label);
+        method.visitInsn(IRETURN);
+        method.visitLabel(skip);
+        method.visitIntInsn(BIPUSH, -5);
+        method.visitInsn(IRETURN);
+        finish(method);
     }
 
     private static void loadConstant(ClassWriter writer, String name, ConstantDynamic constant) {

@@ -18,7 +18,7 @@ The verified additions are:
 | Special calls | `invokespecial` to a proven superclass, direct superinterface, or a non-private method declared by the caller, executed in a caller-class bridge | Superclass lookup through an intermediate override, explicit interface-default dispatch, null receivers, linkage errors, and caught exception identity |
 | Cross-class fields | Static and instance field reads and writes in JVM linkage bridges | Lazy initialization, nestmate access, reference identity, volatile JVM operations, and resolution errors before null checks |
 | Reference returns | Proven object and array return assignments | Receiver and array identity, nulls, covariant arrays, array and call exceptions, and generic bridge dispatch |
-| Casts and type tests | Direct `INSTANCEOF` for `Object` and the declaring class, and direct casts whose success is proven for those classes. Other sites use JVM bridges. | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
+| Casts and type tests | Direct `INSTANCEOF` for `Object`, the declaring class, and primitive array types, including multidimensional arrays. Direct casts whose success is proven for `Object` and the declaring class. Other sites use JVM bridges. | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
 | Symbolic constants | String, class, array class, method type, and method handle `LDC` through caller-class JVM bridges | String interning with NUL and supplementary characters, class resolution without initialization, caught missing-class errors, direct handle identity and invocation, and repeated loads in loops |
 | Dynamic null constants | Reference and array `ConstantDynamic` sites with the exact JDK `ConstantBootstraps.nullConstant` bootstrap and zero static arguments | Repeated loads, lazy missing-type failure, and retention of primitive and custom-bootstrap sites on Java 21 and 25 |
 | Dynamic static-final constants | Direct `LDC` sites using either standard JDK `ConstantBootstraps.getStaticFinal` overload through a bridge in the caller's class | Primitive and reference values, lazy class initialization, access checks, and repeated linkage failures |
@@ -124,6 +124,9 @@ bridge because the first call needs it.
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM
 retains ownership of bootstrap lookup, result caching, and linkage errors.
+This includes the standard enum and class descriptor factories used by
+`javac` for qualified enum labels. Custom factory bootstraps still follow
+the unsupported policy.
 String concatenation bridges accept class, method type, method handle, and
 supported dynamic constant arguments. They keep the original recipe and
 bootstrap instruction in Java, including supported dynamic String recipes.

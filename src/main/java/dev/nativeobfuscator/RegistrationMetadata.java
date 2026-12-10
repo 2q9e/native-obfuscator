@@ -59,14 +59,16 @@ final class RegistrationMetadata {
             }
             unsigned char *cursor = data + %d;
             uint32_t state[16];
+            uint32_t block[16];
             chacha_init(state, key);
             for (size_t offset = %d; offset < length;) {
-                uint32_t block[16];
                 chacha_block(state, block);
                 state[12]++;
                 for (int i = 0; i < 64 && offset < length; i++, offset++)
                     data[offset] ^= (unsigned char)(block[i / 4] >> (8 * (i %% 4)));
             }
+            chacha_clear(block, sizeof block);
+            chacha_clear(state, sizeof state);
             """.formatted(MASKED_HEADER.length, HexFormat.ofDelimiter(", ").withPrefix("0x").formatHex(MASKED_HEADER),
                 MASKED_HEADER.length, MASKED_HEADER.length, MASKED_HEADER.length);
     }

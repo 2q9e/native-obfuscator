@@ -1,5 +1,6 @@
 package modern;
 
+import java.lang.constant.ClassDesc;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -9,6 +10,7 @@ import java.util.function.Supplier;
 public final class VerifyModern {
     private static int staticFinalInitializations;
     private static int failedStaticFinalInitializations;
+    private static int customEnumClassCalls;
 
     public static void main(String[] args) throws ReflectiveOperationException {
         boolean protectedJar = args[0].equals("protected");
@@ -99,6 +101,7 @@ public final class VerifyModern {
         check(concatDay.invoke(null).equals("day=MONDAY"), "enum constant concat argument");
 
         String initFailureReplay = verifyStaticFinal(fixture, protectedJar);
+        verifyQualifiedEnumSwitch(fixture, protectedJar);
 
         check(BridgeFixture.class.isRecord(), "record metadata");
         check(BridgeFixture.class.getRecordComponents().length == 1
@@ -118,7 +121,53 @@ public final class VerifyModern {
         check(supplier.get().equals(12) && bridge.invoke(record).equals(12), "bridge dispatch");
         check(record.calcRecord(41) == 48, "record native result");
         System.out.println("condy=42, bootstrapCalls=1, dynamicNull=2, missingType=2, staticFinalInit=1, "
-                + "initFailureReplay=" + initFailureReplay + ", unicode=75/76, record=48, bridge=12");
+                + "initFailureReplay=" + initFailureReplay + ", enumLabels=ok, unicode=75/76, record=48, bridge=12");
+    }
+
+    private static void verifyQualifiedEnumSwitch(Class<?> fixture, boolean protectedJar)
+            throws ReflectiveOperationException {
+        var qualified = VerifyModern.class.getDeclaredMethod("calcQualifiedEnum", SwitchLabel.class);
+        check(Modifier.isNative(qualified.getModifiers()) == protectedJar, "qualified enum switch JNI flag");
+        check(calcQualifiedEnum(Priority.HIGH) == 1 && calcQualifiedEnum(Tier.HIGH) == 2,
+            "same-named enum constants from different types");
+        check(calcQualifiedEnum(Priority.LOW) == 3 && calcQualifiedEnum(Tier.LOW) == 4
+            && calcQualifiedEnum(null) == -1, "type, default, and null switch labels");
+
+        var invalid = fixture.getDeclaredMethod("calcInvalidEnumLabel", boolean.class, Object.class);
+        check(Modifier.isNative(invalid.getModifiers()) == protectedJar, "invalid enum label switch JNI flag");
+        check(invalid.invoke(null, false, Priority.HIGH).equals(-5), "skipped enum label was not linked");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Throwable failure = invocationFailure(invalid, true, Priority.HIGH);
+            if (!(failure instanceof BootstrapMethodError)) throw new AssertionError("enum descriptor linkage", failure);
+        }
+        check(invalid.invoke(null, false, Priority.HIGH).equals(-5), "failure did not affect the skipped path");
+
+        var custom = fixture.getDeclaredMethod("calcCustomEnumLabel", boolean.class, Object.class);
+        check(!Modifier.isNative(custom.getModifiers()), "custom nested enum descriptor factory remained in Java");
+        check(custom.invoke(null, false, java.time.DayOfWeek.MONDAY).equals(-5) && customEnumClassCalls == 0,
+            "skipped custom enum descriptor factory");
+        check(custom.invoke(null, true, java.time.DayOfWeek.MONDAY).equals(0)
+            && custom.invoke(null, true, java.time.DayOfWeek.TUESDAY).equals(1) && customEnumClassCalls == 1,
+            "retained enum label resolved and cached once");
+    }
+
+    private interface SwitchLabel {}
+    private enum Priority implements SwitchLabel { HIGH, LOW }
+    private enum Tier implements SwitchLabel { HIGH, LOW }
+
+    private static int calcQualifiedEnum(SwitchLabel label) {
+        return switch (label) {
+            case null -> -1;
+            case Priority.HIGH -> 1;
+            case Tier.HIGH -> 2;
+            case Priority priority -> 3;
+            default -> 4;
+        };
+    }
+
+    public static ClassDesc customEnumClass(String name) {
+        customEnumClassCalls++;
+        return ClassDesc.of(name);
     }
 
     private static String verifyStaticFinal(Class<?> fixture, boolean protectedJar) throws ReflectiveOperationException {
@@ -174,9 +223,9 @@ public final class VerifyModern {
         }
     }
 
-    private static Throwable invocationFailure(Method method) throws ReflectiveOperationException {
+    private static Throwable invocationFailure(Method method, Object... arguments) throws ReflectiveOperationException {
         try {
-            method.invoke(null);
+            method.invoke(null, arguments);
             throw new AssertionError(method.getName() + " unexpectedly resolved");
         } catch (InvocationTargetException failure) {
             return failure.getCause();

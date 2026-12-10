@@ -16,13 +16,21 @@ public final class NativeStrings {
     // A class-file CONSTANT_Utf8 payload is at most 65,535 bytes.
     private static final int MAX_UNITS = 65_535;
 
+    public static final String SHARE_RESOURCE = "string-material.bin";
+    public static final int SHARE_BYTES = 32;
+
     private NativeStrings() {}
+
+    /** Deterministic archive-side share. The native library contains the other share. */
+    public static byte[] archiveShare(String runtimeId, long seed) {
+        return material("archive-share/v1", runtimeId, "", 0, seed, new byte[0]).key();
+    }
 
     record Encoded(String declaration, String call) {}
     record Material(byte[] key, byte[] nonce) {}
     public record Registration(byte[] bytes, String keyWords) {}
 
-    static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed) {
+    static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed, byte[] share) {
         if (text.length() > MAX_UNITS) throw new IllegalArgumentException("Invalid class-file string length");
         byte[] plain = utf16(text);
         var material = material(method, symbol, instructionIndex, seed, plain);
@@ -34,8 +42,8 @@ public final class NativeStrings {
         }
         if (cipher.length == 0) bytes.append('0');
         String declaration = "static const volatile unsigned char masked[] = {" + bytes + "};"
-            + " static const volatile uint32_t masked_key[] = {" + keyWords(material) + "};";
-        String call = "masked_string(env, masked, " + plain.length + ", masked_key, &string_intern)";
+            + " static const volatile uint32_t masked_words[] = {" + keyWords(material, share) + "};";
+        String call = "masked_string(env, masked, " + plain.length + ", masked_words, &string_intern)";
         return new Encoded(declaration, call);
     }
 
@@ -45,7 +53,7 @@ public final class NativeStrings {
 
     public static Registration registration(byte[] plain, String runtimeId, int index, long seed) {
         var material = material("registration/v1", runtimeId, "", index, seed, plain);
-        return new Registration(crypt(material.key(), material.nonce(), plain), keyWords(material));
+        return new Registration(crypt(material.key(), material.nonce(), plain), keyWords(material, archiveShare(runtimeId, seed)));
     }
 
     private static Material material(String domain, String method, String symbol, int instructionIndex,
@@ -64,9 +72,12 @@ public final class NativeStrings {
         }
     }
 
-    private static String keyWords(Material material) {
+    private static String keyWords(Material material, byte[] share) {
         var words = new StringJoiner(", ");
-        for (int i = 0; i < 8; i++) words.add(Integer.toUnsignedString(word(material.key(), i)));
+        for (int i = 0; i < 8; i++) {
+            int concealed = word(material.key(), i) ^ (share == null ? 0 : word(share, i));
+            words.add(Integer.toUnsignedString(concealed));
+        }
         for (int i = 0; i < 3; i++) words.add(Integer.toUnsignedString(word(material.nonce(), i)));
         return words.toString();
     }
@@ -127,12 +138,19 @@ public final class NativeStrings {
                 for (int i = 0; i < 16; i++) output[i] += input[i];
             }
 
+            static volatile uint32_t chacha_archive_share[8];
+
+            static void chacha_clear(void *buffer, size_t size) {
+                volatile unsigned char *bytes = buffer;
+                while (size != 0) bytes[--size] = 0;
+            }
+
             static void chacha_init(uint32_t state[16], const volatile uint32_t *params) {
                 state[0] = UINT32_C(0x61707865);
                 state[1] = UINT32_C(0x3320646e);
                 state[2] = UINT32_C(0x79622d32);
                 state[3] = UINT32_C(0x6b206574);
-                for (int i = 0; i < 8; i++) state[4 + i] = params[i];
+                for (int i = 0; i < 8; i++) state[4 + i] = params[i] ^ chacha_archive_share[i];
                 state[12] = UINT32_C(1);
                 for (int i = 0; i < 3; i++) state[13 + i] = params[8 + i];
             }
@@ -140,9 +158,9 @@ public final class NativeStrings {
             static void decode_string(const volatile unsigned char *cipher, jsize length,
                                       const volatile uint32_t *params, jchar *units) {
                 uint32_t state[16];
+                uint32_t block[16];
                 chacha_init(state, params);
                 for (jsize offset = 0; offset < length;) {
-                    uint32_t block[16];
                     chacha_block(state, block);
                     state[12]++;
                     for (int i = 0; i < 32 && offset < length; i++, offset++) {
@@ -152,6 +170,8 @@ public final class NativeStrings {
                         units[offset] = (jchar)((high << 8) | low);
                     }
                 }
+                chacha_clear(block, sizeof block);
+                chacha_clear(state, sizeof state);
             }
 
             static jobject masked_string(JNIEnv *env, const volatile unsigned char *cipher, jsize bytes,
@@ -177,8 +197,7 @@ public final class NativeStrings {
                 jstring string = (*env)->NewString(env, units, length);
                 // JNI no longer needs the input buffer once NewString returns.
                 // Volatile stores keep the wipe from being optimized away before free or return.
-                volatile jchar *clear = units;
-                for (jsize i = 0; i < length; i++) clear[i] = 0;
+                chacha_clear(units, (size_t)length * sizeof *units);
                 if (units != small) free(units);
                 if (string == NULL || (*env)->ExceptionCheck(env))
                     return (*env)->PopLocalFrame(env, NULL);

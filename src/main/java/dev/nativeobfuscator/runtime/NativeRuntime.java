@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -19,6 +20,7 @@ public final class NativeRuntime {
 
     static {
         load();
+        installStringShare();
     }
 
     private NativeRuntime() {}
@@ -39,6 +41,26 @@ public final class NativeRuntime {
     }
 
     private static native void register0(Class<?> declaringClass, int index, byte[] metadata, byte[] digest);
+
+    private static native void installStringShare0(byte[] share, byte[] digest);
+
+    private static void installStringShare() {
+        String path = resourceRoot().concat("string-material.bin");
+        try (InputStream input = NativeRuntime.class.getResourceAsStream(path)) {
+            if (input == null) return;
+            byte[] share = input.readNBytes(33);
+            try {
+                if (share.length != 32) throw new IOException("Invalid native string material size");
+                installStringShare0(share, MessageDigest.getInstance("SHA-256").digest(share));
+            } finally {
+                Arrays.fill(share, (byte) 0);
+            }
+        } catch (IOException | NoSuchAlgorithmException failure) {
+            var error = new UnsatisfiedLinkError("Cannot load native string material: " + failure.getMessage());
+            error.initCause(failure);
+            throw error;
+        }
+    }
 
     private static void load() {
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);

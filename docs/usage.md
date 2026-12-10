@@ -138,8 +138,13 @@ the file when you only use it with one command.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
   from the seed, full method identity, generated symbol, instruction index, and
-  UTF-16 contents. Identical inputs and settings reproduce the result. Repeated
-  literals and loop loads can share up to 32 invocation-local JNI handles per
+  UTF-16 contents. The native library stores masked key words and the JAR
+  carries a separate archive share. The loader checks and installs that share
+  before registering native methods. Both shares are distributed with the
+  application, so this protects against extracting full keys from the native
+  image alone. It does not provide secrecy against someone who controls the
+  complete JAR or the running process. Identical inputs and settings reproduce
+  the result. Repeated literals and loop loads can share up to 32 invocation-local JNI handles per
   method, and distinct loads share the JNI lookup for `String.intern()` within
   that invocation. Each invocation has independent state, so unloading a class
   loader requires no string cache cleanup.

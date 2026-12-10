@@ -1,6 +1,7 @@
 package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.translate.NativeInitializer;
+import dev.nativeobfuscator.translate.NativeStrings;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.IOException;
 import java.io.InputStream;
@@ -344,8 +345,10 @@ final class Workflow {
                 errors.add("Native library name does not match target " + target);
             try {
                 NativeImage.executableBytes(entry.getValue(), nativeTarget);
+                String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
+                if (nativeStringSeed != null)
+                    NativeExports.requireFunction(entry.getValue(), nativeTarget, Protector.stringShareExport(loader));
                 if (!analysis.enabled()) {
-                    String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
                     NativeExports.requireFunction(entry.getValue(), nativeTarget, Protector.registrationExport(loader, false));
                 }
             } catch (IOException invalid) {
@@ -407,6 +410,10 @@ final class Workflow {
                     registrationResources, nativeStringSeed, errors);
             }
             String resourceRoot = "META-INF/native-obfuscator/" + runtimeId + "/";
+            String sharePath = resourceRoot + NativeStrings.SHARE_RESOURCE;
+            if (nativeStringSeed != null && !Arrays.equals(stagedEntries.get(sharePath),
+                    NativeStrings.archiveShare(runtimeId, nativeStringSeed)))
+                errors.add("Missing or mismatched native string material");
             String manifestClass = AnalysisRuntime.manifestClass(loader) + ".class";
             Set<String> allowedAnalysisResources = Set.of();
             if (analysis.enabled()) {
@@ -462,6 +469,7 @@ final class Workflow {
                     || name.endsWith(".sha256") && stagedEntries.containsKey(name.substring(0, name.length() - 7))
                         && NATIVE_LIBRARY.matcher(name.substring(0, name.length() - 7)).matches()
                     || nativeBundle && name.equals(resourceRoot + NativeBundle.NAME)
+                    || nativeStringSeed != null && name.equals(sharePath)
                     || markers > 0 && name.equals(markerPath)
                     || allowedAnalysisResources.contains(name);
                 if (!name.startsWith(resourceRoot) || !knownResource)

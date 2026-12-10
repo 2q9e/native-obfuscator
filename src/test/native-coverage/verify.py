@@ -71,9 +71,11 @@ assert bridge_surface["covFields"] == {"methods": 0, "instructions": 0, "operati
 assert bridge_surface["covExternalSystemField"] == {
     "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
 assert bridge_surface["covDirectTypeTests"]["methods"] == 0, bridge_surface["covDirectTypeTests"]
+assert bridge_surface["covPrimitiveArrayTypes"]["methods"] == 0, bridge_surface["covPrimitiveArrayTypes"]
 assert bridge_surface["covInstanceTypeTest"]["methods"] == 0, bridge_surface["covInstanceTypeTest"]
 assert bridge_surface["covReferenceBranchAllocation"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covConstructorSubtype"]["operations"]["constructorCalls"] == 2
+assert bridge_surface["covConstructorPostIncrement"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covAllocateFixedIntArray"]["methods"] == 0, bridge_surface["covAllocateFixedIntArray"]
 assert bridge_surface["covAllocateFixedBooleanArray"]["methods"] == 0, bridge_surface["covAllocateFixedBooleanArray"]
 assert bridge_surface["covAllocatePrimitiveArray"]["operations"] == {

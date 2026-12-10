@@ -153,6 +153,11 @@ public class Harness {
         libraries = inspect_generated_jar(result, markers, retained, 6 if zig else 1)
         with zipfile.ZipFile(result) as jar:
             registration, = [name for name in jar.namelist() if name.endswith("/registration/0.bin")]
+            material, = [name for name in jar.namelist() if name.endswith("/string-material.bin")]
+            share = jar.read(material)
+            assert len(share) == 32
+            for library in libraries:
+                assert share not in jar.read(library), "Archive key share leaked into native image"
             data = jar.read(registration)
             assert data.startswith(b"\0\0\1")
             assert modified_utf8("등록메서드확인") not in data
@@ -173,6 +178,24 @@ public class Harness {
                                                "--staged", str(tampered)], capture_output=True)
                 assert verification.returncode and b"Registration metadata does not match native method order" in (
                     verification.stdout + verification.stderr), verification
+                for remove in (False, True):
+                    bad_material = work / ("missing-material.jar" if remove else "changed-material.jar")
+                    with zipfile.ZipFile(bad_material, "w") as changed:
+                        for name in jar.namelist():
+                            if remove and name == material:
+                                continue
+                            contents = jar.read(name)
+                            if name == material:
+                                contents = contents[:-1] + bytes([contents[-1] ^ 1])
+                            changed.writestr(name, contents)
+                    runtime = subprocess.run([*map(str, java), "-cp", f"{harness}{os.pathsep}{bad_material}",
+                                              "Harness", "native"], capture_output=True)
+                    message = b"Native method registration failed" if remove else b"Invalid native string material"
+                    assert runtime.returncode and message in runtime.stderr, runtime.stderr
+                    verification = subprocess.run([str(tool), "verify", *map(str, selection),
+                                                   "--staged", str(bad_material)], capture_output=True)
+                    assert verification.returncode and b"Missing or mismatched native string material" in (
+                        verification.stdout + verification.stderr), verification
         print(optimization, "verified compiled libraries:", ", ".join(name.split("/")[-2] for name in libraries))
 
     if not zig:

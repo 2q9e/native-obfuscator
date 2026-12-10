@@ -127,7 +127,7 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 continue;
             }
             argumentInstructions = countArguments(argumentInstructions, 1);
-            int operands = consumedOperands(instruction);
+            int operands = consumedOperands(instruction, frame);
             if (operands < 0) throw unsupported("unsupported argument opcode " + instruction.getOpcode());
             if (operands > argumentDepth)
                 throw unsupported("argument consumes a value below the expression stack");
@@ -260,7 +260,7 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             && Type.getReturnType(call.desc).equals(Type.VOID_TYPE);
     }
 
-    private static int consumedOperands(AbstractInsnNode instruction) {
+    private static int consumedOperands(AbstractInsnNode instruction, Frame<BasicValue> frame) {
         return switch (instruction.getOpcode()) {
             case ACONST_NULL, ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5,
                  LCONST_0, LCONST_1, FCONST_0, FCONST_1, FCONST_2, DCONST_0, DCONST_1, BIPUSH, SIPUSH,
@@ -278,6 +278,10 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                  LCMP, FCMPL, FCMPG, DCMPL, DCMPG, IAND, IOR, IXOR, LAND, LOR, LXOR, ISHL, ISHR, IUSHR, LSHL, LSHR, LUSHR,
                  IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD, PUTFIELD -> 2;
             case IASTORE, LASTORE, FASTORE, DASTORE, AASTORE, BASTORE, CASTORE, SASTORE -> 3;
+            case DUP_X1, SWAP -> 2;
+            case POP2, DUP2 -> stackOperands(frame, 2);
+            case DUP_X2, DUP2_X1 -> stackOperands(frame, 3);
+            case DUP2_X2 -> stackOperands(frame, 4);
             case MULTIANEWARRAY -> ((MultiANewArrayInsnNode) instruction).dims;
             case INVOKESTATIC, INVOKEVIRTUAL, INVOKEINTERFACE, INVOKESPECIAL -> {
                 var call = (MethodInsnNode) instruction;
@@ -290,6 +294,14 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             }
             default -> -1;
         };
+    }
+
+    private static int stackOperands(Frame<BasicValue> frame, int slots) {
+        // ASM counts a long or double as one stack value, even though the opcode uses two slots.
+        int top = frame.getStackSize();
+        int start = top;
+        while (slots > 0 && start > 0) slots -= frame.getStack(--start).getSize();
+        return slots == 0 ? top - start : -1;
     }
 
     private static MethodCompiler.Unsupported unsupported(String reason) {

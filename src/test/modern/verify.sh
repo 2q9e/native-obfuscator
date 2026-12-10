@@ -38,6 +38,7 @@ mkdir "$work/generator" "$work/classes"
 
 selection=(
     --include 'modern/CondyFixture#calc*'
+    --include 'modern/VerifyModern#calcQualifiedEnum*'
     --include 'modern/VerifyModern$BridgeFixture#calcRecord*'
     --include 'modern/VerifyModern$BridgeFixture#get*'
 )
@@ -64,12 +65,15 @@ condy = "modern/CondyFixture#calcCondy()I"
 primitive_null = "modern/CondyFixture#calcPrimitiveNull()I"
 nested_static_final = "modern/CondyFixture#calcNestedStaticFinal()J"
 concat_static_final = "modern/CondyFixture#calcConcatStaticFinal()Ljava/lang/String;"
+qualified_enum = "modern/VerifyModern#calcQualifiedEnum(Lmodern/VerifyModern$SwitchLabel;)I"
+custom_enum_label = "modern/CondyFixture#calcCustomEnumLabel(ZLjava/lang/Object;)I"
 dynamic_null = {
     "modern/CondyFixture#calcNull()Ljava/lang/String;",
     "modern/CondyFixture#calcNullArray()[I",
     "modern/CondyFixture#calcMissingNull(Z)Ljava/lang/Object;",
 }
 supported_bootstraps = {
+    "modern/CondyFixture#calcInvalidEnumLabel(ZLjava/lang/Object;)I",
     "modern/CondyFixture#calcCastLong()J",
     "modern/CondyFixture#calcBadCast()Ljava/lang/Number;",
     "modern/CondyFixture#calcCastString()Ljava/lang/String;",
@@ -100,8 +104,9 @@ for report, supported, unsupported in (
     ("protection", "selected", "retained"),
 ):
     decisions = [json.loads(line) for line in (work / f"{report}.jsonl").read_text(encoding="utf-8").splitlines()]
-    expected = {unicode: supported, record: supported}
-    expected.update(dict.fromkeys((condy, primitive_null, nested_static_final, concat_static_final), unsupported))
+    expected = {unicode: supported, record: supported, qualified_enum: supported}
+    expected.update(dict.fromkeys(
+        (condy, primitive_null, nested_static_final, concat_static_final, custom_enum_label), unsupported))
     expected.update(dict.fromkeys(bridges | dynamic_null | supported_bootstraps, supported))
     if report == "protection":
         assert decisions[-1]["verification"]["structurallyValid"], decisions[-1]
@@ -115,6 +120,7 @@ for report, supported, unsupported in (
     assert "constant requires JVM linkage" in reasons[primitive_null], decisions
     assert "constant requires JVM linkage" in reasons[nested_static_final], decisions
     assert "dynamic call-site linkage is not verified for this bootstrap" in reasons[concat_static_final], decisions
+    assert "dynamic call-site linkage is not verified for this bootstrap" in reasons[custom_enum_label], decisions
 with zipfile.ZipFile(work / "protected.jar") as jar:
     marker = b"identity-cast-bootstrap-literal"
     updated = jar.read("modern/CondyFixture.class")
