@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,9 @@ public final class Main {
                   native-obfuscator verify-release-manifest --manifest RELEASE.json --artifact RELEASE.jar [--artifact OTHER.jar]
                   native-obfuscator attest --input ARTIFACT --output ATTESTATION.json --private-key PRIVATE.pem
                   native-obfuscator verify-attestation --input ARTIFACT --attestation ATTESTATION.json --public-key PUBLIC.pem
+                                                       [--expected-sha256 SHA256]
+                  native-obfuscator launch-verified --input RELEASE.jar --attestation ATTESTATION.json --public-key PUBLIC.pem
+                                                    [--expected-sha256 SHA256] [-- APPLICATION_ARGUMENTS...]
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
                   native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
@@ -150,6 +154,7 @@ public final class Main {
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
                 return runAttestation(arguments, gson);
+            if (arguments[0].equals("launch-verified")) return runVerifiedLaunch(arguments);
             if (arguments[0].equals("manifest-release") || arguments[0].equals("verify-release-manifest"))
                 return runReleaseManifest(arguments, gson);
             if (arguments[0].equals("protect-jvm") || arguments[0].equals("verify-jvm"))
@@ -178,7 +183,7 @@ public final class Main {
             return 1;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Native compilation interrupted");
+            System.err.println(arguments[0].equals("launch-verified") ? "Verified launch interrupted" : "Native compilation interrupted");
             return 1;
         }
     }
@@ -187,12 +192,31 @@ public final class Main {
         boolean sign = arguments[0].equals("attest");
         String sidecar = sign ? "--output" : "--attestation";
         String key = sign ? "--private-key" : "--public-key";
-        var options = fileOptions(arguments, Set.of("--input", sidecar, key));
+        var options = fileOptions(arguments, sign ? Set.of("--input", sidecar, key)
+            : Set.of("--input", sidecar, key, "--expected-sha256"));
         Path jar = ConfigOptions.path(options, "--input");
         var result = sign ? ArtifactAttestation.sign(jar, ConfigOptions.path(options, sidecar), ConfigOptions.path(options, key))
-            : ArtifactAttestation.verify(jar, ConfigOptions.path(options, sidecar), ConfigOptions.path(options, key));
+            : ArtifactAttestation.verify(jar, ConfigOptions.path(options, sidecar), ConfigOptions.path(options, key),
+                expectedHash(options));
         System.out.println(gson.toJson(Map.of("status", sign ? "attested" : "attestation-verified", "artifact", result)));
         return 0;
+    }
+
+    private static int runVerifiedLaunch(String[] arguments) throws IOException, InterruptedException {
+        int separator = 1;
+        while (separator < arguments.length && !arguments[separator].equals("--")) separator++;
+        var options = fileOptions(Arrays.copyOf(arguments, separator),
+            Set.of("--input", "--attestation", "--public-key", "--expected-sha256"));
+        var appArguments = Arrays.asList(arguments).subList(Math.min(separator + 1, arguments.length), arguments.length);
+        return VerifiedLaunch.run(ConfigOptions.path(options, "--input"), ConfigOptions.path(options, "--attestation"),
+            ConfigOptions.path(options, "--public-key"), expectedHash(options), appArguments);
+    }
+
+    private static String expectedHash(Map<String, String> options) {
+        String hash = options.get("--expected-sha256");
+        if (hash != null && !hash.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("--expected-sha256 requires 64 lowercase hexadecimal digits");
+        return hash;
     }
 
     private static int runReleaseManifest(String[] arguments, Gson gson) throws IOException {

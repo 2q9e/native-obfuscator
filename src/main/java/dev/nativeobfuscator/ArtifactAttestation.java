@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
@@ -77,7 +78,40 @@ final class ArtifactAttestation {
     }
 
     static Result verify(Path jar, Path attestation, Path publicKey) throws IOException {
+        return verify(jar, attestation, publicKey, null);
+    }
+
+    static Result verify(Path jar, Path attestation, Path publicKey, String pinnedHash) throws IOException {
         jar = regularFile(jar, "Artifact");
+        Result expected = verifyStatement(jar, attestation, publicKey);
+        requirePin(expected, pinnedHash);
+        return requireMatch(expected, digest(jar));
+    }
+
+    static Result verifyAndCopy(Path jar, Path attestation, Path publicKey, String pinnedHash, Path snapshot)
+            throws IOException {
+        jar = regularFile(jar, "Artifact");
+        Result expected = verifyStatement(jar, attestation, publicKey);
+        requirePin(expected, pinnedHash);
+        if (Files.size(jar) != expected.bytes())
+            throw new IOException("Artifact SHA-256 or length does not match its attestation");
+        var digest = Archive.sha256();
+        long size = 0;
+        try (var input = Files.newInputStream(jar, LinkOption.NOFOLLOW_LINKS);
+             var output = Files.newOutputStream(snapshot, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            byte[] buffer = new byte[65536];
+            for (int count; (count = input.read(buffer)) != -1;) {
+                size += count;
+                if (size > expected.bytes())
+                    throw new IOException("Artifact SHA-256 or length does not match its attestation");
+                output.write(buffer, 0, count);
+                digest.update(buffer, 0, count);
+            }
+        }
+        return requireMatch(expected, new Result(size, HEX.formatHex(digest.digest())));
+    }
+
+    private static Result verifyStatement(Path jar, Path attestation, Path publicKey) throws IOException {
         attestation = regularFile(attestation, "Attestation");
         publicKey = regularFile(publicKey, "Public key");
         checkDistinct(jar, attestation);
@@ -97,11 +131,19 @@ final class ArtifactAttestation {
             throw new IOException("Could not verify the Ed25519 attestation signature", failure);
         }
 
-        Result actual = digest(jar);
+        return expected;
+    }
+
+    private static Result requireMatch(Result expected, Result actual) throws IOException {
         if (actual.bytes() != expected.bytes() || !MessageDigest.isEqual(
                 HEX.parseHex(actual.sha256()), HEX.parseHex(expected.sha256())))
             throw new IOException("Artifact SHA-256 or length does not match its attestation");
         return actual;
+    }
+
+    private static void requirePin(Result expected, String pinnedHash) throws IOException {
+        if (pinnedHash != null && !pinnedHash.equals(expected.sha256()))
+            throw new IOException("Attested artifact does not match the pinned release SHA-256");
     }
 
     static Result digest(Path path) throws IOException {

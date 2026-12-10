@@ -284,6 +284,42 @@ bytes before it can write the release. The grouped configuration fields are
 `workflow.attestation` and `workflow.publicKey`. This is a release check. The
 packaged native loader still checks its resource hashes when it loads a library.
 
+### Launch an authenticated release
+
+Install the verifier and its JDK from a trusted location. Supply a publisher
+public key from deployment configuration outside the application JAR. Sign
+the final JAR once, after all packaging changes. Start a self-contained
+executable JAR through the verifier.
+
+```sh
+native-obfuscator launch-verified --input release.jar \
+  --attestation release.attestation.json --public-key /trusted/publisher.pem \
+  --expected-sha256 "$APPROVED_RELEASE_SHA256" -- --app-option
+```
+
+The verifier authenticates the detached Ed25519 statement, copies and hashes
+the approved bytes into a private snapshot, then starts the snapshot with
+the verifier's JDK. The original input path can change after verification
+without changing the file selected by the child JVM. Startup rejects a
+mismatched signature, digest, length, or release pin before starting the
+application. The launcher drops Java option injection variables, checks
+classfiles in the child JVM, forwards application arguments and exit status,
+and removes its snapshot when the child exits.
+
+The optional SHA-256 pin authorizes one exact release. Keep it in the same
+trusted deployment configuration as the public key, and update it only when
+approving a new release. The same option is available on `verify-attestation`
+for artifacts loaded by another host. Without a pin, the verifier accepts
+any matching release signed by the selected key, including older releases.
+
+The launcher expects a `Main-Class` in the signed JAR and rejects manifest
+classpath dependencies, launcher agents, and JAR indexes. It authenticates
+the shipped bytes at launch. The host, JDK, verifier, private temporary
+directory, and deployment configuration remain trusted. An application can
+still load its own files or plugins after startup. A library or mod loaded
+by an external launcher needs that launcher to enforce publisher trust
+before loading it.
+
 ### Verify a release with multiple JARs
 
 Create the inventory after packaging. Each filename must be unique within the release.
