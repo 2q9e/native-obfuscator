@@ -1,6 +1,7 @@
 import com.google.gson.JsonParser;
 import dev.nativeobfuscator.translate.MethodCompiler;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -30,8 +31,8 @@ import static org.objectweb.asm.Opcodes.*;
 /** Compile with the installed distribution's libraries on the classpath, then run
  *  with a working directory argument followed by any native compiler flags. */
 public final class ArrayJoinTest {
-    private static final String NATIVE_METHODS = "abcdefghij";
-    private static final Map<String, String> RETAINED = Map.of("k", "constant requires JVM linkage");
+    private static final String NATIVE_METHODS = "abcdefghijk";
+    private static final Map<String, String> RETAINED = Map.of("l", "constant requires JVM linkage");
 
     private static MethodVisitor start(ClassWriter writer, String name, String descriptor) {
         MethodVisitor method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, descriptor, null, null);
@@ -153,6 +154,13 @@ public final class ArrayJoinTest {
         var getStaticFinal = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "getStaticFinal",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/Object;", false);
         method.visitLdcInsn(new ConstantDynamic("MAX_VALUE", "I", getStaticFinal, Type.getType(Integer.class)));
+        finish(method, IRETURN);
+
+        method = start(writer, "l", "()I");
+        var declaringClass = new Handle(H_INVOKESTATIC, Type.getInternalName(Runner.class), "declaringClass",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;", false);
+        var nestedClass = new ConstantDynamic("holder", "Ljava/lang/Class;", declaringClass);
+        method.visitLdcInsn(new ConstantDynamic("MAX_VALUE", "I", getStaticFinal, nestedClass));
         finish(method, IRETURN);
 
         writer.visitEnd();
@@ -289,6 +297,10 @@ public final class ArrayJoinTest {
     }
 
     public static final class Runner {
+        public static Class<?> declaringClass(MethodHandles.Lookup lookup, String name, Class<?> type) {
+            return Integer.class;
+        }
+
         private static void outcome(Method method, Object... args) throws ReflectiveOperationException {
             try {
                 System.out.println(method.invoke(null, args));
@@ -347,7 +359,12 @@ public final class ArrayJoinTest {
             outcome(methods.get("i"), repeated, repeated.length);
             outcome(methods.get("i"), null, 0);
             outcome(methods.get("j"));
-            outcome(methods.get("k"));
+            for (String name : List.of("k", "l")) {
+                Object result = methods.get(name).invoke(null);
+                if (!Integer.valueOf(Integer.MAX_VALUE).equals(result))
+                    throw new AssertionError("Unexpected static final result for " + name + " = " + result);
+                System.out.println(result);
+            }
         }
     }
 }

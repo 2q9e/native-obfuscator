@@ -62,6 +62,8 @@ import zipfile
 work = pathlib.Path(sys.argv[1])
 condy = "modern/CondyFixture#calcCondy()I"
 primitive_null = "modern/CondyFixture#calcPrimitiveNull()I"
+nested_static_final = "modern/CondyFixture#calcNestedStaticFinal()J"
+concat_static_final = "modern/CondyFixture#calcConcatStaticFinal()Ljava/lang/String;"
 dynamic_null = {
     "modern/CondyFixture#calcNull()Ljava/lang/String;",
     "modern/CondyFixture#calcNullArray()[I",
@@ -77,6 +79,14 @@ supported_bootstraps = {
     "modern/CondyFixture#calcMonday()Ljava/time/DayOfWeek;",
     "modern/CondyFixture#calcMissing()Ljava/time/DayOfWeek;",
     "modern/CondyFixture#calcConcatDay()Ljava/lang/String;",
+    "modern/CondyFixture#calcStaticFinalValue(Z)Ljava/lang/Object;",
+    "modern/CondyFixture#calcStaticFinalNumber()J",
+    "modern/CondyFixture#calcStaticFinalImplicit()Lmodern/VerifyModern$StaticFinalValue;",
+    "modern/CondyFixture#calcStaticFinalPrimitive()I",
+    "modern/CondyFixture#calcStaticFinalMissing()Lmodern/VerifyModern$StaticFinalValue;",
+    "modern/CondyFixture#calcStaticFinalPrivate()Lmodern/VerifyModern$StaticFinalValue;",
+    "modern/CondyFixture#calcStaticFinalMutable()J",
+    "modern/CondyFixture#calcStaticFinalInitFailure()Ljava/lang/Object;",
 }
 unicode = "modern/CondyFixture#calc\u03bb\U00010400(IJLmodern/Marker_\U00010400;)J"
 record = "modern/VerifyModern$BridgeFixture#calcRecord(I)I"
@@ -90,7 +100,8 @@ for report, supported, unsupported in (
     ("protection", "selected", "retained"),
 ):
     decisions = [json.loads(line) for line in (work / f"{report}.jsonl").read_text(encoding="utf-8").splitlines()]
-    expected = {unicode: supported, record: supported, condy: unsupported, primitive_null: unsupported}
+    expected = {unicode: supported, record: supported}
+    expected.update(dict.fromkeys((condy, primitive_null, nested_static_final, concat_static_final), unsupported))
     expected.update(dict.fromkeys(bridges | dynamic_null | supported_bootstraps, supported))
     if report == "protection":
         assert decisions[-1]["verification"]["structurallyValid"], decisions[-1]
@@ -102,6 +113,8 @@ for report, supported, unsupported in (
     reasons = {decision["method"]: decision["reason"] for decision in decisions}
     assert "constant requires JVM linkage" in reasons[condy], decisions
     assert "constant requires JVM linkage" in reasons[primitive_null], decisions
+    assert "constant requires JVM linkage" in reasons[nested_static_final], decisions
+    assert "dynamic call-site linkage is not verified for this bootstrap" in reasons[concat_static_final], decisions
 with zipfile.ZipFile(work / "protected.jar") as jar:
     marker = b"identity-cast-bootstrap-literal"
     updated = jar.read("modern/CondyFixture.class")

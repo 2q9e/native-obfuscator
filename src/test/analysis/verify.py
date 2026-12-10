@@ -128,7 +128,7 @@ def check_source_output(cli, work, original, common):
 def check_workflow(cli, execute, work, original, common, compiler, baseline, balanced_corpus):
     staged = work / "staged.jar"
     composed = [*common, *BALANCED, "--padding-count", "1", "--padding-seed", "92",
-                "--markers", "3", "--marker-seed", "73"]
+                "--markers", "3", "--marker-seed", "73", "--native-string-seed", "42"]
     harden = last_report(cli("harden", "--input", original, "--output", staged, *composed, *compiler))
     assert harden["status"] == "staged" and harden["verification"]["structurallyValid"], harden
     generated = harden["verification"]["expectedGeneratedClasses"]
@@ -136,6 +136,8 @@ def check_workflow(cli, execute, work, original, common, compiler, baseline, bal
     staged_entries = entries(staged)
     root, corpus = analysis_resources(staged_entries)
     assert corpus == balanced_corpus, "Padding or markers changed the analysis corpus"
+    registrations = [data for name, data in staged_entries.items() if name.startswith(root + "registration/")]
+    assert len(registrations) > 1 and all(data.startswith(b"\0\0\1") for data in registrations)
     markers = staged_entries[root + "markers.txt"].splitlines()
     assert len(markers) == 3 and len(set(markers)) == 3, markers
     assert execute(staged).stdout == baseline, "Composed staged JAR changed application output"

@@ -127,8 +127,12 @@ the file when you only use it with one command.
   string constant. For Java 21 or newer class files, this also covers a
   chain of `ConstantBootstraps.explicitCast` dynamic constants that cast a
   literal String to String at every step. The decoder preserves UTF-16 code
-  units, including embedded nulls and unpaired surrogates, and interns the result. Repeat the option for
-  `verify` and `apply`. JSON key is `nativeStringSeed`.
+  units, including embedded nulls and unpaired surrogates, and interns the result.
+  The same option encrypts per-class JNI registration resources with distinct
+  key and nonce derivation for each class. The loader checks the stored bytes
+  against the native registration digest before decoding them for JNI.
+  Java declarations still carry the names and descriptors required by the JVM.
+  Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
   from the seed, full method identity, generated symbol, instruction index, and

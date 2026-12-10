@@ -12,6 +12,7 @@ import static org.objectweb.asm.Opcodes.*;
 public final class GenerateCondy {
     private static final String OWNER = "modern/CondyFixture";
     private static final String MARKER = "modern/Marker_\uD801\uDC00";
+    private static final String VERIFIER = "modern/VerifyModern";
     private static final String BOOTSTRAP = "(Ljava/lang/invoke/MethodHandles$Lookup;"
             + "Ljava/lang/String;Ljava/lang/Class;I)I";
 
@@ -143,6 +144,8 @@ public final class GenerateCondy {
         concatDay.visitInsn(ARETURN);
         finish(concatDay);
 
+        staticFinalConstants(writer, concatBootstrap);
+
         MethodVisitor nativeCandidate = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc\u03bb\uD801\uDC00",
                 "(IJL" + MARKER + ";)J", null, null);
         nativeCandidate.visitCode();
@@ -161,6 +164,70 @@ public final class GenerateCondy {
 
         writer.visitEnd();
         return writer.toByteArray();
+    }
+
+    private static void staticFinalConstants(ClassWriter writer, Handle concatBootstrap) {
+        String parameters = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;";
+        String holder = VERIFIER + "$StaticFinalValue";
+        Type holderType = Type.getObjectType(holder);
+        String valueType = holderType.getDescriptor();
+        var implicit = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "getStaticFinal",
+            parameters + ")Ljava/lang/Object;", false);
+        var explicit = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "getStaticFinal",
+            parameters + "Ljava/lang/Class;)Ljava/lang/Object;", false);
+
+        var value = new ConstantDynamic("VALUE", valueType, explicit, holderType);
+        var branch = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcStaticFinalValue", "(Z)Ljava/lang/Object;", null, null);
+        branch.visitCode();
+        var skip = new Label();
+        branch.visitVarInsn(ILOAD, 0);
+        branch.visitJumpInsn(IFEQ, skip);
+        branch.visitLdcInsn(value);
+        branch.visitInsn(ARETURN);
+        branch.visitLabel(skip);
+        branch.visitInsn(ACONST_NULL);
+        branch.visitInsn(ARETURN);
+        finish(branch);
+
+        var number = new ConstantDynamic("NUMBER", "J", explicit, holderType);
+        loadConstant(writer, "calcStaticFinalNumber", number);
+        loadConstant(writer, "calcStaticFinalImplicit", new ConstantDynamic("VALUE", valueType, implicit));
+        loadConstant(writer, "calcStaticFinalPrimitive", new ConstantDynamic("MAX_VALUE", "I", implicit));
+        loadConstant(writer, "calcStaticFinalMissing", new ConstantDynamic("MISSING", valueType, explicit, holderType));
+        loadConstant(writer, "calcStaticFinalPrivate", new ConstantDynamic("PRIVATE", valueType, explicit, holderType));
+        loadConstant(writer, "calcStaticFinalMutable", new ConstantDynamic("MUTABLE", "J", explicit, holderType));
+        loadConstant(writer, "calcStaticFinalInitFailure", new ConstantDynamic("VALUE", "Ljava/lang/Object;", explicit,
+            Type.getObjectType(VERIFIER + "$FailingStaticFinal")));
+
+        writer.visitField(ACC_PUBLIC | ACC_STATIC, "declaringClassBootstrapCalls", "I", null, null).visitEnd();
+        String customDescriptor = parameters + ")Ljava/lang/Class;";
+        var custom = writer.visitMethod(ACC_PRIVATE | ACC_STATIC, "declaringClass", customDescriptor, null, null);
+        custom.visitCode();
+        custom.visitFieldInsn(GETSTATIC, OWNER, "declaringClassBootstrapCalls", "I");
+        custom.visitInsn(ICONST_1);
+        custom.visitInsn(IADD);
+        custom.visitFieldInsn(PUTSTATIC, OWNER, "declaringClassBootstrapCalls", "I");
+        custom.visitLdcInsn(holderType);
+        custom.visitInsn(ARETURN);
+        finish(custom);
+        var customClass = new ConstantDynamic("holder", "Ljava/lang/Class;",
+            new Handle(H_INVOKESTATIC, OWNER, "declaringClass", customDescriptor, false));
+        loadConstant(writer, "calcNestedStaticFinal", new ConstantDynamic("NUMBER", "J", explicit, customClass));
+
+        var concat = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcConcatStaticFinal", "()Ljava/lang/String;", null, null);
+        concat.visitCode();
+        concat.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap, "value=\002", value);
+        concat.visitInsn(ARETURN);
+        finish(concat);
+    }
+
+    private static void loadConstant(ClassWriter writer, String name, ConstantDynamic constant) {
+        String descriptor = constant.getDescriptor();
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, "()" + descriptor, null, null);
+        method.visitCode();
+        method.visitLdcInsn(constant);
+        method.visitInsn(Type.getType(descriptor).getOpcode(IRETURN));
+        finish(method);
     }
 
     private static byte[] marker(int version) {

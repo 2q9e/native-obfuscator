@@ -6,8 +6,6 @@ import dev.nativeobfuscator.translate.IntegerVm;
 import dev.nativeobfuscator.translate.MethodCompiler;
 import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -158,7 +156,9 @@ final class Protector {
             : new AnalysisNative(config.analysis, layout);
         String id = runtimeId(files, config, hierarchy);
         String loader = RUNTIME.substring(0, RUNTIME.lastIndexOf('/') + 1) + id;
-        var source = new StringBuilder(MethodCompiler.runtimeSupport(config.nativeStringSeed != null)).append(registrationSupport());
+        boolean maskRegistration = config.nativeStringSeed != null;
+        var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
+            .append(registrationSupport(maskRegistration));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -251,9 +251,12 @@ final class Protector {
                 throw new IOException("Generated class has zero converted methods: " + owner);
             if (!bindings.isEmpty() && !config.analyze) {
                 int index = outputs.size();
-                byte[] metadata = registrationMetadata(bindings);
+                var methods = bindings.stream().map(binding -> new RegistrationMetadata.Method(
+                    binding.method.name.equals(NativeInitializer.NAME) ? NativeInitializer.HELPER : binding.method.name,
+                    binding.method.desc)).toList();
+                var metadata = RegistrationMetadata.encode(methods, id, index, config.nativeStringSeed);
                 appendRegistrations(source, registrations, bindings, index, metadata, analysisPlan != null);
-                registrationResources.put(RESOURCE + id + "/registration/" + index + ".bin", metadata);
+                registrationResources.put(RESOURCE + id + "/registration/" + index + ".bin", metadata.bytes());
                 if (config.nativeStringSeed != null) {
                     for (var binding : bindings)
                         for (var bridge : binding.bridges)
@@ -503,7 +506,7 @@ final class Protector {
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
-            digest.update(("native strings v2 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
+            digest.update(("native strings v3 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
             digest.update(("integer VM v1 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
@@ -787,31 +790,24 @@ final class Protector {
         }
     }
 
-    private static byte[] registrationMetadata(List<Binding> bindings) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        try (var out = new DataOutputStream(bytes)) {
-            for (Binding binding : bindings) {
-                out.writeUTF(binding.method.name.equals(NativeInitializer.NAME) ? NativeInitializer.HELPER : binding.method.name);
-                out.writeByte(0);
-                out.writeUTF(binding.method.desc);
-                out.writeByte(0);
-                if (bytes.size() > NativeRuntime.MAX_REGISTRATION_BYTES)
-                    throw new IOException("Native registration metadata exceeds size limit");
-            }
-        }
-        return bytes.toByteArray();
-    }
-
     private static void appendRegistrations(StringBuilder source, StringBuilder dispatch,
-                                            List<Binding> bindings, int index, byte[] metadata, boolean bound) {
+                                            List<Binding> bindings, int index,
+                                            RegistrationMetadata.Resource metadata, boolean bound) {
         for (Binding binding : bindings) source.append(binding.c);
         source.append("static void *const class_").append(index).append("[] = {\n");
         for (Binding binding : bindings) {
             source.append("    (void *)").append(binding.symbol).append(",\n");
         }
         source.append("};\n");
+        String key = "";
+        if (metadata.keyWords() != null) {
+            String name = "registration_key_" + index;
+            source.append("static const volatile uint32_t ").append(name)
+                .append("[] = {").append(metadata.keyWords()).append("};\n");
+            key = ", " + name;
+        }
         if (!bound) {
-            var digest = HexFormat.ofDelimiter(", ").withPrefix("0x").formatHex(Archive.sha256().digest(metadata));
+            var digest = HexFormat.ofDelimiter(", ").withPrefix("0x").formatHex(Archive.sha256().digest(metadata.bytes()));
             source.append("static const unsigned char class_digest_").append(index)
                 .append("[] = {").append(digest).append("};\n\n");
         }
@@ -820,11 +816,18 @@ final class Protector {
         dispatch.append("    case ").append(index).append(":\n")
             .append("        if (").append(digestCheck)
             .append(" && register_methods(env, owner, metadata, class_").append(index).append(", ")
-            .append(bindings.size()).append(") == JNI_OK) return;\n")
+            .append(bindings.size()).append(key).append(") == JNI_OK) return;\n")
             .append("        break;\n");
     }
 
-    private static String registrationSupport() {
+    private static String registrationSupport(boolean masked) {
+        String read = masked ? RegistrationMetadata.readMaskedInC() : """
+            jsize length = (*env)->GetArrayLength(env, metadata);
+            jbyte *data = (*env)->GetByteArrayElements(env, metadata, NULL);
+            if (data == NULL) return JNI_ERR;
+            unsigned char *cursor = (unsigned char *)data;
+            """;
+        String release = masked ? "free(data);" : "(*env)->ReleaseByteArrayElements(env, metadata, data, JNI_ABORT);";
         return """
             #include <stdlib.h>
 
@@ -840,17 +843,13 @@ final class Protector {
             }
 
             static jint register_methods(JNIEnv *env, jclass owner, jbyteArray metadata,
-                                         void *const *functions, jint count) {
+                                         void *const *functions, jint count%s) {
+            %s    const unsigned char *end = (unsigned char *)data + length;
                 JNINativeMethod *methods = calloc((size_t)count, sizeof *methods);
-                if (methods == NULL) return JNI_ERR;
-                jsize length = (*env)->GetArrayLength(env, metadata);
-                jbyte *data = (*env)->GetByteArrayElements(env, metadata, NULL);
-                if (data == NULL) {
-                    free(methods);
+                if (methods == NULL) {
+                    %s
                     return JNI_ERR;
                 }
-                unsigned char *cursor = (unsigned char *)data;
-                const unsigned char *end = cursor + length;
                 jint status = JNI_ERR;
                 for (jint i = 0; i < count; ++i) {
                     methods[i].name = registration_string(&cursor, end);
@@ -860,12 +859,12 @@ final class Protector {
                 }
                 if (cursor == end) status = (*env)->RegisterNatives(env, owner, methods, count);
             cleanup:
-                (*env)->ReleaseByteArrayElements(env, metadata, data, JNI_ABORT);
+                %s
                 free(methods);
                 return status;
             }
 
-            """;
+            """.formatted(masked ? ", const volatile uint32_t *key" : "", read.indent(4), release, release);
     }
 
     static String registrationExport(String loader, boolean bound) {

@@ -74,7 +74,9 @@ def verify(tool, jdk, work, zig, native_options):
         + 'for (int i = 0; i < count; i++) {' + loop_body + '}'
         + 'return result == 0 ? first : "native-loop-failure"; }'
         + '\nstatic String recover(int n) { try { if (n == 0) throw new IllegalStateException(); return "native-try-section"; }'
-        + ' catch (IllegalStateException e) { return "native-catch-section"; } }\n}'
+        + ' catch (IllegalStateException e) { return "native-catch-section"; } }'
+        + '\nstatic int 등록메서드확인(int n) { return n + 3; }\n}',
+        encoding="utf-8",
     )
     (work / "Harness.java").write_text("""
 import java.lang.reflect.Modifier;
@@ -109,15 +111,18 @@ public class Harness {
             || Modifier.isNative(Cases.class.getDeclaredMethod("construct", int.class).getModifiers()) != nativeExpected)
             throw new AssertionError("the fixture must exercise native methods");
         if (Cases.churn(1024) != "native-loop-pinned") throw new AssertionError("loop interning");
+        if (Modifier.isNative(Cases.class.getDeclaredMethod("등록메서드확인", int.class).getModifiers()) != nativeExpected
+            || Cases.등록메서드확인(18) != 21)
+            throw new AssertionError("modified UTF-8 native registration");
         System.out.println(Cases.construct(0));
         System.out.println(Cases.recover(0) + "|" + Cases.recover(1) + "|" + Cases.concat(4) + "|" + Cases.plain());
     }
 }
-""")
+""", encoding="utf-8")
     (work / "sample.txt").write_bytes(b"deliberately-retained-resource")
     classes, harness = work / "classes", work / "harness"
-    run(jdk / "javac", "--release", "21", "-d", classes, work / "Cases.java")
-    run(jdk / "javac", "--release", "21", "-cp", classes, "-d", harness, work / "Harness.java")
+    run(jdk / "javac", "--release", "21", "-encoding", "UTF-8", "-d", classes, work / "Cases.java")
+    run(jdk / "javac", "--release", "21", "-encoding", "UTF-8", "-cp", classes, "-d", harness, work / "Harness.java")
     original = work / "original.jar"
     run(jdk / "jar", "--create", "--file", original, "-C", classes, ".", "-C", work, "sample.txt")
     java = [jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED"]
@@ -146,6 +151,28 @@ public class Harness {
         markers = [*cases.values(), repeated, *loop_literals, "native-loop-pinned", "native-loop-failure",
                    "native-try-section", "native-catch-section"]
         libraries = inspect_generated_jar(result, markers, retained, 6 if zig else 1)
+        with zipfile.ZipFile(result) as jar:
+            registration, = [name for name in jar.namelist() if name.endswith("/registration/0.bin")]
+            data = jar.read(registration)
+            assert data.startswith(b"\0\0\1")
+            assert modified_utf8("등록메서드확인") not in data
+            assert b"()Ljava/lang/String;" not in data
+            assert modified_utf8("등록메서드확인") in jar.read("Cases.class")
+            if not zig and optimization == "speed":
+                tampered = work / "tampered.jar"
+                with zipfile.ZipFile(tampered, "w") as changed:
+                    for name in jar.namelist():
+                        contents = jar.read(name)
+                        if name == registration:
+                            contents = contents[:-1] + bytes([contents[-1] ^ 1])
+                        changed.writestr(name, contents)
+                runtime = subprocess.run([*map(str, java), "-cp", f"{harness}{os.pathsep}{tampered}",
+                                          "Harness", "native"], capture_output=True)
+                assert runtime.returncode and b"Native method registration failed" in runtime.stderr, runtime.stderr
+                verification = subprocess.run([str(tool), "verify", *map(str, selection),
+                                               "--staged", str(tampered)], capture_output=True)
+                assert verification.returncode and b"Registration metadata does not match native method order" in (
+                    verification.stdout + verification.stderr), verification
         print(optimization, "verified compiled libraries:", ", ".join(name.split("/")[-2] for name in libraries))
 
     if not zig:

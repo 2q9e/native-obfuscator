@@ -2,8 +2,6 @@ package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -406,7 +404,7 @@ final class Workflow {
                 if (!sameClass(DebugMetadata.stripClass(runtimePath, trustedRuntime, fabric), runtimeBytes))
                     errors.add("Generated runtime class does not match trusted implementation");
                 verifyRegistrations(stagedEntries, runtimeId, addedNative,
-                    registrationResources, errors);
+                    registrationResources, nativeStringSeed, errors);
             }
             String resourceRoot = "META-INF/native-obfuscator/" + runtimeId + "/";
             String manifestClass = AnalysisRuntime.manifestClass(loader) + ".class";
@@ -715,7 +713,7 @@ final class Workflow {
 
     private static void verifyRegistrations(Map<String, byte[]> entries, String runtimeId,
             Set<String> addedNative, Map<String, Map<Integer, byte[]>> resources,
-            List<String> errors) {
+            Long nativeStringSeed, List<String> errors) {
         String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
         Map<String, Set<String>> methodsByClass = new TreeMap<>();
         for (String method : addedNative) {
@@ -745,11 +743,15 @@ final class Workflow {
                 continue;
             }
             try {
-                List<String> registered = registrationMethods(metadata);
-                List<String> classOrder = nativeMethodOrder(classBytes, owner,
+                boolean masked = RegistrationMetadata.isMasked(metadata);
+                if (masked && nativeStringSeed == null)
+                    throw new IOException("Masked registration requires --native-string-seed");
+                var classOrder = nativeMethodOrder(classBytes, owner,
                     classEntry.getValue(), errors);
-                if (!registered.equals(classOrder))
-                    errors.add("Registration metadata order does not match native methods in " + owner);
+                byte[] expected = RegistrationMetadata.encode(classOrder, runtimeId, index,
+                    masked ? nativeStringSeed : null).bytes();
+                if (!Arrays.equals(metadata, expected))
+                    errors.add("Registration metadata does not match native method order in " + owner);
             } catch (IOException failure) {
                 errors.add("Invalid registration metadata for " + owner + ": " + failure.getMessage());
             }
@@ -765,7 +767,7 @@ final class Workflow {
         }
     }
 
-    private static List<String> nativeMethodOrder(byte[] bytes, String owner,
+    private static List<RegistrationMetadata.Method> nativeMethodOrder(byte[] bytes, String owner,
             Set<String> expected, List<String> errors) throws IOException {
         ClassNode node = new ClassNode();
         try {
@@ -773,15 +775,16 @@ final class Workflow {
         } catch (RuntimeException failure) {
             throw new IOException("Invalid selected class " + owner, failure);
         }
-        var ordered = new ArrayList<String>();
+        var ordered = new ArrayList<RegistrationMetadata.Method>();
         var found = new HashSet<String>();
         for (MethodNode method : node.methods) {
             String signature = method.name + method.desc;
             if (!expected.contains(signature)) continue;
             if ((method.access & ACC_NATIVE) == 0)
                 errors.add("Registered method is not native in " + owner + ": " + signature);
-            ordered.add(signature);
-            found.add(signature);
+            if (method.name.isEmpty() || method.desc.isEmpty() || !found.add(signature))
+                throw new IOException("Empty or duplicate method registration");
+            ordered.add(new RegistrationMetadata.Method(method.name, method.desc));
         }
         if (!found.equals(expected))
             errors.add("New native methods do not match classfile methods in " + owner);
@@ -838,27 +841,6 @@ final class Workflow {
         while (instruction != null && instruction.getOpcode() < 0)
             instruction = instruction.getPrevious();
         return instruction;
-    }
-
-    private static List<String> registrationMethods(byte[] metadata) throws IOException {
-        var methods = new ArrayList<String>();
-        var seen = new HashSet<String>();
-        try (var input = new DataInputStream(new ByteArrayInputStream(metadata))) {
-            while (input.available() > 0) {
-                String name = input.readUTF();
-                if (input.readUnsignedByte() != 0)
-                    throw new IOException("Method name terminator is missing");
-                String descriptor = input.readUTF();
-                if (input.readUnsignedByte() != 0)
-                    throw new IOException("Method descriptor terminator is missing");
-                String signature = name + descriptor;
-                if (name.isEmpty() || descriptor.isEmpty() || !seen.add(signature))
-                    throw new IOException("Empty or duplicate method registration");
-                methods.add(signature);
-            }
-        }
-        if (methods.isEmpty()) throw new IOException("No methods are registered");
-        return List.copyOf(methods);
     }
 
     private static void restrictPermissions(Path path, boolean directory) throws IOException {

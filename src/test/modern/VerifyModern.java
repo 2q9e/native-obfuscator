@@ -1,11 +1,15 @@
 package modern;
 
-import java.lang.reflect.Modifier;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.function.Supplier;
 
 public final class VerifyModern {
+    private static int staticFinalInitializations;
+    private static int failedStaticFinalInitializations;
+
     public static void main(String[] args) throws ReflectiveOperationException {
         boolean protectedJar = args[0].equals("protected");
         Class<?> fixture = Class.forName("modern.CondyFixture");
@@ -94,6 +98,8 @@ public final class VerifyModern {
         }
         check(concatDay.invoke(null).equals("day=MONDAY"), "enum constant concat argument");
 
+        String initFailureReplay = verifyStaticFinal(fixture, protectedJar);
+
         check(BridgeFixture.class.isRecord(), "record metadata");
         check(BridgeFixture.class.getRecordComponents().length == 1
                 && BridgeFixture.class.getRecordComponents()[0].getName().equals("value"), "record component");
@@ -111,7 +117,95 @@ public final class VerifyModern {
         Supplier<?> supplier = record;
         check(supplier.get().equals(12) && bridge.invoke(record).equals(12), "bridge dispatch");
         check(record.calcRecord(41) == 48, "record native result");
-        System.out.println("condy=42, bootstrapCalls=1, dynamicNull=2, missingType=2, unicode=75/76, record=48, bridge=12");
+        System.out.println("condy=42, bootstrapCalls=1, dynamicNull=2, missingType=2, staticFinalInit=1, "
+                + "initFailureReplay=" + initFailureReplay + ", unicode=75/76, record=48, bridge=12");
+    }
+
+    private static String verifyStaticFinal(Class<?> fixture, boolean protectedJar) throws ReflectiveOperationException {
+        var value = fixture.getDeclaredMethod("calcStaticFinalValue", boolean.class);
+        var number = fixture.getDeclaredMethod("calcStaticFinalNumber");
+        var implicit = fixture.getDeclaredMethod("calcStaticFinalImplicit");
+        var primitive = fixture.getDeclaredMethod("calcStaticFinalPrimitive");
+        var missing = fixture.getDeclaredMethod("calcStaticFinalMissing");
+        var inaccessible = fixture.getDeclaredMethod("calcStaticFinalPrivate");
+        var mutable = fixture.getDeclaredMethod("calcStaticFinalMutable");
+        var initFailure = fixture.getDeclaredMethod("calcStaticFinalInitFailure");
+        var nested = fixture.getDeclaredMethod("calcNestedStaticFinal");
+        var concat = fixture.getDeclaredMethod("calcConcatStaticFinal");
+        var customCalls = fixture.getDeclaredField("declaringClassBootstrapCalls");
+        for (Method method : new Method[]{value, number, implicit, primitive, missing, inaccessible, mutable, initFailure}) {
+            check(Modifier.isNative(method.getModifiers()) == protectedJar, method.getName() + " JNI flag");
+        }
+        check(!Modifier.isNative(nested.getModifiers()), "custom declaring-class bootstrap retained in Java");
+        check(!Modifier.isNative(concat.getModifiers()), "concat with static final bootstrap retained in Java");
+        check(value.invoke(null, false) == null && staticFinalInitializations == 0,
+                "skipped dynamic constant did not initialize the field holder");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            checkLinkageFailure(missing, NoSuchFieldError.class);
+            checkLinkageFailure(inaccessible, IllegalAccessError.class);
+            checkLinkageFailure(mutable, IncompatibleClassChangeError.class);
+        }
+        check(staticFinalInitializations == 0, "field linkage errors did not initialize the holder");
+        check(customCalls.getInt(null) == 0, "custom declaring-class bootstrap did not run eagerly");
+        Object resolved = value.invoke(null, true);
+        check(staticFinalInitializations == 1, "first dynamic field load initialized the holder once");
+        check(resolved == StaticFinalValue.VALUE && value.invoke(null, true) == resolved
+                && implicit.invoke(null) == resolved, "static final reference identity through both overloads");
+        long expectedNumber = 0x1234_5678_9abc_def0L;
+        check(number.invoke(null).equals(expectedNumber), "explicit static final long value");
+        check(primitive.invoke(null).equals(Integer.MAX_VALUE), "implicit static final primitive wrapper field");
+        check(nested.invoke(null).equals(expectedNumber) && nested.invoke(null).equals(expectedNumber)
+                && customCalls.getInt(null) == 1, "retained custom bootstrap linked lazily once");
+        check(concat.invoke(null).equals("value=static-final"), "retained concat used the resolved field value");
+        check(staticFinalInitializations == 1, "repeated dynamic field loads did not rerun initialization");
+        check(failedStaticFinalInitializations == 0, "failing holder was not initialized eagerly");
+        checkLinkageFailure(initFailure, ExceptionInInitializerError.class);
+        // Compare the JVM's replay behavior between the original and protected JARs.
+        Throwable replay = invocationFailure(initFailure);
+        check(failedStaticFinalInitializations == 1, "failed dynamic field linkage did not retry initialization");
+        return replay.getClass().getSimpleName();
+    }
+
+    private static void checkLinkageFailure(Method method, Class<? extends LinkageError> expected)
+            throws ReflectiveOperationException {
+        Throwable failure = invocationFailure(method);
+        if (failure.getClass() != expected) {
+            throw new AssertionError(method.getName() + " expected " + expected.getSimpleName(), failure);
+        }
+    }
+
+    private static Throwable invocationFailure(Method method) throws ReflectiveOperationException {
+        try {
+            method.invoke(null);
+            throw new AssertionError(method.getName() + " unexpectedly resolved");
+        } catch (InvocationTargetException failure) {
+            return failure.getCause();
+        }
+    }
+
+    public static final class StaticFinalValue {
+        public static final StaticFinalValue VALUE = new StaticFinalValue();
+        public static final long NUMBER = 0x1234_5678_9abc_def0L;
+        private static final StaticFinalValue PRIVATE = VALUE;
+        public static long MUTABLE;
+
+        static {
+            staticFinalInitializations++;
+        }
+
+        @Override
+        public String toString() {
+            return "static-final";
+        }
+    }
+
+    public static final class FailingStaticFinal {
+        public static final Object VALUE = fail();
+
+        private static Object fail() {
+            failedStaticFinalInitializations++;
+            throw new IllegalStateException("static final holder initialization failed");
+        }
     }
 
     public record BridgeFixture(int value) implements Supplier<Integer> {

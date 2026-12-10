@@ -4,14 +4,15 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.StringJoiner;
 import javax.crypto.Cipher;
 import javax.crypto.spec.ChaCha20ParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.security.NoSuchAlgorithmException;
 
-/** Encrypts direct UTF-16 string loads with a per-site ChaCha20 keystream before the generated C is compiled. */
-final class NativeStrings {
+/** Encrypts native string literals and registration data before generating C. */
+public final class NativeStrings {
     // A class-file CONSTANT_Utf8 payload is at most 65,535 bytes.
     private static final int MAX_UNITS = 65_535;
 
@@ -19,6 +20,7 @@ final class NativeStrings {
 
     record Encoded(String declaration, String call) {}
     record Material(byte[] key, byte[] nonce) {}
+    public record Registration(byte[] bytes, String keyWords) {}
 
     static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed) {
         if (text.length() > MAX_UNITS) throw new IllegalArgumentException("Invalid class-file string length");
@@ -31,20 +33,26 @@ final class NativeStrings {
             bytes.append(cipher[i] & 0xff);
         }
         if (cipher.length == 0) bytes.append('0');
-        var words = new StringBuilder();
-        for (int i = 0; i < 8; i++) words.append(Integer.toUnsignedString(word(material.key(), i))).append(", ");
-        for (int i = 0; i < 3; i++) words.append(Integer.toUnsignedString(word(material.nonce(), i))).append(", ");
-        words.setLength(words.length() - 2);
         String declaration = "static const volatile unsigned char masked[] = {" + bytes + "};"
-            + " static const volatile uint32_t masked_key[] = {" + words + "};";
+            + " static const volatile uint32_t masked_key[] = {" + keyWords(material) + "};";
         String call = "masked_string(env, masked, " + plain.length + ", masked_key, &string_intern)";
         return new Encoded(declaration, call);
     }
 
     static Material material(String method, String symbol, int instructionIndex, long seed, byte[] plain) {
+        return material("native-string/v2", method, symbol, instructionIndex, seed, plain);
+    }
+
+    public static Registration registration(byte[] plain, String runtimeId, int index, long seed) {
+        var material = material("registration/v1", runtimeId, "", index, seed, plain);
+        return new Registration(crypt(material.key(), material.nonce(), plain), keyWords(material));
+    }
+
+    private static Material material(String domain, String method, String symbol, int instructionIndex,
+                                     long seed, byte[] plain) {
         try {
             var digest = MessageDigest.getInstance("SHA-512");
-            digest.update("native-obfuscator/native-string/v2\0".getBytes(StandardCharsets.US_ASCII));
+            digest.update(("native-obfuscator/" + domain + "\0").getBytes(StandardCharsets.US_ASCII));
             digest.update(ByteBuffer.allocate(12).putLong(seed).putInt(instructionIndex).array());
             update(digest, utf16(method));
             update(digest, utf16(symbol));
@@ -54,6 +62,13 @@ final class NativeStrings {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private static String keyWords(Material material) {
+        var words = new StringJoiner(", ");
+        for (int i = 0; i < 8; i++) words.add(Integer.toUnsignedString(word(material.key(), i)));
+        for (int i = 0; i < 3; i++) words.add(Integer.toUnsignedString(word(material.nonce(), i)));
+        return words.toString();
     }
 
     private static void update(MessageDigest digest, byte[] bytes) {
@@ -112,13 +127,20 @@ final class NativeStrings {
                 for (int i = 0; i < 16; i++) output[i] += input[i];
             }
 
+            static void chacha_init(uint32_t state[16], const volatile uint32_t *params) {
+                state[0] = UINT32_C(0x61707865);
+                state[1] = UINT32_C(0x3320646e);
+                state[2] = UINT32_C(0x79622d32);
+                state[3] = UINT32_C(0x6b206574);
+                for (int i = 0; i < 8; i++) state[4 + i] = params[i];
+                state[12] = UINT32_C(1);
+                for (int i = 0; i < 3; i++) state[13 + i] = params[8 + i];
+            }
+
             static void decode_string(const volatile unsigned char *cipher, jsize length,
                                       const volatile uint32_t *params, jchar *units) {
-                uint32_t state[16] = {
-                    UINT32_C(0x61707865), UINT32_C(0x3320646e), UINT32_C(0x79622d32), UINT32_C(0x6b206574),
-                    params[0], params[1], params[2], params[3], params[4], params[5], params[6], params[7],
-                    UINT32_C(1), params[8], params[9], params[10]
-                };
+                uint32_t state[16];
+                chacha_init(state, params);
                 for (jsize offset = 0; offset < length;) {
                     uint32_t block[16];
                     chacha_block(state, block);

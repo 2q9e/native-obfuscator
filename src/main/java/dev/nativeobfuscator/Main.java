@@ -65,7 +65,7 @@ public final class Main {
                 Native build
                 --native-jobs N       Build up to N native targets concurrently (default 1).
                 --native-optimization MODE  speed (default) or size.
-                --native-string-seed UINT64  Mask eligible string loads in generated native code.
+                --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
                 --native-vm-seed UINT64    Virtualize selected straight-line static int kernels.
                 --native-layout MODE  separate (default) or bundle.
