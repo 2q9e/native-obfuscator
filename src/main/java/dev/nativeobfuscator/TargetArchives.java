@@ -5,6 +5,7 @@ import dev.nativeobfuscator.runtime.NativeRuntime;
 import dev.nativeobfuscator.translate.NativeStrings;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -146,6 +148,29 @@ final class TargetArchives {
         }
     }
 
+    static Map<String, Path> extract(Path input, Path outputDirectory) throws IOException {
+        Path destination = outputDirectory.toAbsolutePath().normalize();
+        Path parent = requireOutputParent(destination);
+        if (!Files.isRegularFile(input)) throw new IOException("Extraction input must be a regular JAR: " + input);
+
+        var payloads = inspect(Archive.read(input));
+        Path staging = Files.createTempDirectory(parent, ".native-obfuscator-targets-");
+        try {
+            var outputs = new LinkedHashMap<String, Path>();
+            for (var library : payloads.libraries().entrySet()) {
+                NativeTarget target = library.getKey();
+                Path targetDirectory = Files.createDirectory(staging.resolve(target.key));
+                Files.write(targetDirectory.resolve(target.file), library.getValue());
+                outputs.put(target.key, destination.resolve(target.key).resolve(target.file));
+            }
+            publish(staging, destination);
+            return Collections.unmodifiableMap(outputs);
+        } catch (IOException | RuntimeException failure) {
+            discard(staging, failure);
+            throw failure;
+        }
+    }
+
     @FunctionalInterface
     interface CombinedBuild {
         int write(Path combined) throws IOException, InterruptedException;
@@ -198,11 +223,12 @@ final class TargetArchives {
 
     private static void discard(Path staging, Exception failure) {
         try {
-            try (var files = Files.newDirectoryStream(staging)) {
-                for (Path path : files) Files.deleteIfExists(path);
+            List<Path> entries;
+            try (var files = Files.walk(staging)) {
+                entries = files.sorted(Comparator.reverseOrder()).toList();
             }
-            Files.deleteIfExists(staging);
-        } catch (IOException cleanupFailure) {
+            for (Path path : entries) Files.deleteIfExists(path);
+        } catch (IOException | UncheckedIOException cleanupFailure) {
             failure.addSuppressed(cleanupFailure);
         }
     }
@@ -231,14 +257,14 @@ final class TargetArchives {
         if (bundled) payloadEntries.add(bundlePath);
         byte[] stringShare = entries.get(root + NativeStrings.SHARE_RESOURCE);
         if (stringShare != null && stringShare.length != NativeStrings.SHARE_BYTES)
-            throw new IOException("Invalid native string material in split input");
+            throw new IOException("Invalid native string material in input JAR");
 
         for (NativeTarget target : NativeTarget.values()) {
             String relative = libraryPath(target);
             String path = root + relative;
             byte[] separateLibrary = entries.get(path);
             if (bundled && separateLibrary != null)
-                throw new IOException("Split input combines bundled and separate native libraries");
+                throw new IOException("Input JAR combines bundled and separate native libraries");
             byte[] library = bundled ? bundledLibraries.get(relative) : separateLibrary;
             byte[] recorded = entries.get(path + CHECKSUM);
             if (library == null && recorded == null) continue;
@@ -249,7 +275,7 @@ final class TargetArchives {
             if (!bundled) payloadEntries.add(path);
             payloadEntries.add(path + CHECKSUM);
         }
-        if (libraries.isEmpty()) throw new IOException("No packaged native libraries to split");
+        if (libraries.isEmpty()) throw new IOException("Input JAR contains no packaged native libraries");
         var registrations = requireKnownResources(entries, root, payloadEntries, analysis.paths(), stringShare != null);
         byte[] registrationBinding = analysis.binding() == null ? null : AnalysisBinding.registrationPayload(registrations);
         var requirements = new LibraryRequirements(loader, stringShare != null, analysis.binding(), registrationBinding);
@@ -258,7 +284,7 @@ final class TargetArchives {
             try {
                 verifyLibrary(item.getValue(), target, requirements);
             } catch (IOException failure) {
-                throw new IOException("Invalid split input library for " + target.key + ": " + failure.getMessage(), failure);
+                throw new IOException("Invalid input library for " + target.key + ": " + failure.getMessage(), failure);
             }
         }
         return new Payloads(root, bundled, libraries, payloadEntries, requirements);
@@ -287,7 +313,7 @@ final class TargetArchives {
         boolean hasResources = entries.keySet().stream().anyMatch(name -> name.startsWith(root + AnalysisManifest.PREFIX));
         if (rawClass == null && !hasResources) return new AnalysisResources(Set.of(), null);
         if (rawClass == null || !entries.containsKey(manifestPath))
-            throw new IOException("Incomplete analysis resources in split input");
+            throw new IOException("Incomplete analysis resources in input JAR");
         requireClassName(rawClass, manifestClass);
         var paths = new HashSet<String>();
         paths.add(manifestPath);
@@ -306,11 +332,11 @@ final class TargetArchives {
             if (!name.startsWith(RUNTIME_PACKAGE) || !name.endsWith(".class")) continue;
             String candidate = name.substring(RUNTIME_PACKAGE.length(), name.length() - ".class".length());
             if (!RUNTIME.matcher(candidate).matches()) continue;
-            if (id != null) throw new IOException("Split input contains multiple generated native runtimes");
+            if (id != null) throw new IOException("Input JAR contains multiple generated native runtimes");
             requireClassName(entries.get(name), RUNTIME_PACKAGE + candidate);
             id = candidate;
         }
-        if (id == null) throw new IOException("Split input has no generated native runtime");
+        if (id == null) throw new IOException("Input JAR has no generated native runtime");
         return id;
     }
 
@@ -319,7 +345,7 @@ final class TargetArchives {
             if (!name.equals(new ClassReader(contents).getClassName()))
                 throw new IOException("Generated native runtime has the wrong class name: " + name);
         } catch (IllegalArgumentException | IndexOutOfBoundsException failure) {
-            throw new IOException("Invalid split input runtime class: " + name, failure);
+            throw new IOException("Invalid input runtime class: " + name, failure);
         }
     }
 
@@ -333,7 +359,7 @@ final class TargetArchives {
                 String afterPrefix = name.substring(RESOURCE_ROOT.length());
                 int slash = afterPrefix.indexOf('/');
                 if (slash > 0 && RUNTIME.matcher(afterPrefix.substring(0, slash)).matches())
-                    throw new IOException("Split input contains resources for another generated runtime");
+                    throw new IOException("Input JAR contains resources for another generated runtime");
                 continue;
             }
             String relative = name.substring(root.length());
@@ -352,11 +378,11 @@ final class TargetArchives {
                 throw new IOException("Invalid native registration resource: " + relative);
             registration.put(Integer.parseInt(index.group(1)), metadata);
         }
-        if (registration.isEmpty()) throw new IOException("Split input contains no native registration resources");
+        if (registration.isEmpty()) throw new IOException("Input JAR contains no native registration resources");
         var ordered = new ArrayList<byte[]>(registration.size());
         for (int index = 0; index < registration.size(); index++) {
             byte[] metadata = registration.get(index);
-            if (metadata == null) throw new IOException("Split input has missing native registration indices");
+            if (metadata == null) throw new IOException("Input JAR has missing native registration indices");
             ordered.add(metadata);
         }
         return ordered;

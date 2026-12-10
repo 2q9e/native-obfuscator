@@ -49,7 +49,8 @@ final class Protector {
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
-                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, boolean customDynamic, LlvmScope nativeVmScope,
+                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
+                  boolean customDynamic, LlvmScope nativeVmScope,
                   boolean outlineConstructors, CustomIntrinsics intrinsics) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
@@ -65,7 +66,7 @@ final class Protector {
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
-                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
         }
 
         Config withOutput(Path replacement) {
@@ -73,8 +74,8 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio, customDynamic, nativeVmScope,
-                outlineConstructors, intrinsics);
+                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
+                nativeVmRegisterRatio, customDynamic, nativeVmScope, outlineConstructors, intrinsics);
         }
 
         byte[] intrinsicPolicy() {
@@ -84,7 +85,7 @@ final class Protector {
 
         byte[] vmPolicy() {
             if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback
-                    && nativeVmRatio == 100 && !nativeVmScope.enabled())
+                    && nativeVmRatio == 100 && nativeVmRegisterRatio == null && !nativeVmScope.enabled())
                 return null;
             var digest = Archive.sha256();
             digest.update(("numeric VM options v2\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback
@@ -92,7 +93,16 @@ final class Protector {
                 .getBytes(StandardCharsets.US_ASCII));
             updatePatterns(digest, nativeVmScope.includes());
             updatePatterns(digest, nativeVmScope.excludes());
+            if (nativeVmRegisterRatio != null)
+                digest.update(("register ratio " + nativeVmRegisterRatio).getBytes(StandardCharsets.US_ASCII));
             return HexFormat.of().formatHex(digest.digest()).getBytes(StandardCharsets.US_ASCII);
+        }
+
+        IntegerVm.Mode vmModeFor(String signature) {
+            if (nativeVmRegisterRatio == null) return nativeVmMode;
+            // Use a separate sample from the VM-versus-JNI decision.
+            return selectedByVmRatio(signature, nativeVmSeed ^ 0x7cb61befd92d488eL, nativeVmRegisterRatio)
+                ? IntegerVm.Mode.REGISTER : IntegerVm.Mode.STACK;
         }
 
         private static void updatePatterns(java.security.MessageDigest digest, List<Pattern> patterns) {
@@ -171,7 +181,19 @@ final class Protector {
     static int run(Config config, Consumer<Decision> report, Consumer<AnalysisReport> analysisReport,
                    Consumer<LlvmBuildReport> llvmReport)
             throws IOException, InterruptedException {
-        var original = Archive.readWithLayout(config.input);
+        return run(config, Archive.readWithLayout(config.input), report, analysisReport, llvmReport);
+    }
+
+    static void analyze(Config config, Archive.ReadJar input, Consumer<Decision> report)
+            throws IOException, InterruptedException {
+        if (!config.analyze) throw new IllegalArgumentException("Expected analysis configuration");
+        var snapshot = new Archive.ReadJar(new LinkedHashMap<>(input.entries()), input.storedNestedJars());
+        run(config, snapshot, report, analysis -> {}, llvm -> {});
+    }
+
+    private static int run(Config config, Archive.ReadJar original, Consumer<Decision> report,
+                           Consumer<AnalysisReport> analysisReport, Consumer<LlvmBuildReport> llvmReport)
+            throws IOException, InterruptedException {
         var files = ClassPaths.remap(original.entries(), config.classPaths);
         if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
@@ -243,11 +265,12 @@ final class Protector {
                         var site = nativePlan != null && !required && constructor == null ? nativePlan.prepare(method, symbol, name) : null;
                         boolean vmCandidate = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
                         boolean virtualized = vmCandidate && selectedByVmRatio(name, config.nativeVmSeed, config.nativeVmRatio);
+                        IntegerVm.Mode vmMode = virtualized ? config.vmModeFor(name) : null;
                         String fallback = null;
                         MethodCompiler.Compilation compiled = null;
                         if (virtualized) {
                             try {
-                                compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, config.nativeVmMode);
+                                compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, vmMode);
                             } catch (MethodCompiler.Unsupported rejected) {
                                 if (!config.nativeVmFallback) throw rejected;
                                 fallback = rejected.getMessage();
@@ -297,8 +320,8 @@ final class Protector {
                             report.accept(new Decision(name, "native-vm-fallback", fallback));
                         else if (virtualized)
                             report.accept(new Decision(name, config.analyze ? "native-vm-eligible" : "native-vm-selected",
-                                config.nativeVmMode == IntegerVm.Mode.STACK ? "numeric virtual machine"
-                                    : "numeric virtual machine (" + config.nativeVmMode.name().toLowerCase(Locale.ROOT) + ")"));
+                                vmMode == IntegerVm.Mode.STACK && config.nativeVmRegisterRatio == null ? "numeric virtual machine"
+                                    : "numeric virtual machine (" + vmMode.name().toLowerCase(Locale.ROOT) + ")"));
                         else if (vmCandidate)
                             report.accept(new Decision(name, "native-vm-skipped",
                                 "outside the deterministic " + config.nativeVmRatio + "% VM selection"));

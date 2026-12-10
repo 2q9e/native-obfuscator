@@ -91,6 +91,32 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     assert ratio_stage.read_bytes() == ratio_replica.read_bytes(), "VM ratio selection was not reproducible"
     run(tool, "verify", *common, "--staged", ratio_stage, expected=1)
     run(tool, "harden", *common, "--native-vm-ratio", "101", "--output", work / "invalid-ratio.jar", expected=2)
+    mixed_options = [*common, "--native-vm-ratio", "50", "--native-vm-register-ratio", "50"]
+    mixed_stage = work / "mixed.jar"
+    mixed_build = run(tool, "harden", *mixed_options, "--output", mixed_stage)
+    assert vm_methods(mixed_build) == ratio_selected
+    mixed_modes = {row["reason"] for row in map(json.loads, mixed_build.stdout.splitlines())
+                   if row.get("result") == "native-vm-selected"}
+    assert mixed_modes == {"numeric virtual machine (stack)", "numeric virtual machine (register)"}, mixed_modes
+    run(tool, "verify", *mixed_options, "--staged", mixed_stage)
+    run(tool, "verify", *ratio_options, "--staged", mixed_stage, expected=1)
+    run(tool, "protect", *mixed_options, "--output", ratio_replica)
+    assert mixed_stage.read_bytes() == ratio_replica.read_bytes()
+    assert run(jdk / "java", *native_opts, "-jar", mixed_stage, "native").stdout == baseline
+    run(tool, "analyze", *common, "--native-vm-register-ratio", "50", "--native-vm-mode", "stack", expected=2)
+
+    jni_only = "VirtualFixture#unsupportedCall(I)I"
+    pair = "VirtualFixture#vmPair(II)I"
+    coverage = run(tool, "analyze", "--input", original, "--compare-native-vm", "--native-vm-seed", seed,
+                   "--include", pair, "--include", jni_only)
+    *methods, summary = map(json.loads, coverage.stdout.splitlines())
+    compared = {row["method"]: row for row in methods}
+    assert summary["status"] == "native-coverage-compared"
+    assert summary["bothEligible"] == 1 and summary["jniOnly"] == 1, summary
+    assert compared[pair]["vm"]["result"] == "eligible" and "bridges" in compared[pair]["jni"]
+    assert compared[jni_only]["vm"]["result"] == "retained"
+    assert compared[jni_only]["vm"]["reason"] in summary["vmRejections"]
+
     zero_config = work / "vm-ratio-zero.json"
     zero_settings = json.loads(config.read_text(encoding="utf-8"))
     zero_settings["native"]["vmRatio"] = 0

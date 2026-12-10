@@ -52,7 +52,7 @@ final class ConfigOptions {
 
     private enum Scope {
         COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, OUTPUT_DIRECTORY, STAGED, STATE, CLANG, DRY_RUN, CONFIRM,
-        ATTESTATION, CLEANUP;
+        ATTESTATION, CLEANUP, COMPARE_VM;
 
         boolean accepts(Command command) {
             return switch (this) {
@@ -70,6 +70,7 @@ final class ConfigOptions {
                 case CONFIRM -> command == Command.HARDEN || command == Command.APPLY;
                 case ATTESTATION -> command == Command.APPLY;
                 case CLEANUP -> command == Command.STRIP_METADATA;
+                case COMPARE_VM -> command == Command.ANALYZE;
             };
         }
 
@@ -103,6 +104,11 @@ final class ConfigOptions {
             return new Parsed(Command.ANALYZE, values.stream()
                 .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList());
         }
+
+        Parsed withoutVm() {
+            return new Parsed(command, values.stream()
+                .filter(value -> !value.flag.startsWith("--native-vm-")).toList());
+        }
     }
 
     private static final Map<String, Option> FLAGS = new LinkedHashMap<>();
@@ -125,7 +131,7 @@ final class ConfigOptions {
         options("native", Kind.LIST, Scope.COVERAGE, "target");
         options("native", Kind.LIST, Scope.COVERAGE, "native-vm-include", "native-vm-exclude");
         value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback",
-            "native-vm-ratio", "native-intrinsics");
+            "native-vm-ratio", "native-vm-register-ratio", "native-intrinsics");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
             "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");
@@ -147,6 +153,7 @@ final class ConfigOptions {
         value("metadata", Scope.JVM, "metadata-decoy-seed", "metadata-decoy-count", "watermark");
 
         options("workflow", Kind.SWITCH, Scope.DRY_RUN, "dry-run");
+        options("workflow", Kind.SWITCH, Scope.COMPARE_VM, "compare-native-vm");
         options("workflow", Kind.SWITCH, Scope.CONFIRM, "confirm-overwrite");
         value("workflow", Scope.ATTESTATION, "attestation", "public-key");
         options("cleanup", Kind.SWITCH, Scope.CLEANUP, "strict-paths");

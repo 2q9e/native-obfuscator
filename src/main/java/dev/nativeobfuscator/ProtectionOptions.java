@@ -18,6 +18,10 @@ final class ProtectionOptions {
     private ProtectionOptions() {}
 
     static Protector.Config resolve(ConfigOptions.Parsed parsed) throws IOException {
+        return resolve(parsed, false);
+    }
+
+    static Protector.Config resolve(ConfigOptions.Parsed parsed, boolean retainUnsupported) throws IOException {
         if (!parsed.command().build()) throw new IllegalArgumentException("Expected analyze or protect");
         boolean analyze = parsed.command() == ConfigOptions.Command.ANALYZE;
         var options = parsed.scalars();
@@ -132,10 +136,15 @@ final class ProtectionOptions {
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
-        int vmRatio = vmRatio(options.getOrDefault("--native-vm-ratio", "100"));
+        int vmRatio = percentage(options.getOrDefault("--native-vm-ratio", "100"), "--native-vm-ratio");
+        String registerRatioOption = options.get("--native-vm-register-ratio");
+        Integer vmRegisterRatio = registerRatioOption == null ? null
+            : percentage(registerRatioOption, "--native-vm-register-ratio");
         if (vmSeed == null && (options.containsKey("--native-vm-mode") || options.containsKey("--native-vm-fallback")
-                || options.containsKey("--native-vm-ratio") || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
+                || options.containsKey("--native-vm-ratio") || vmRegisterRatio != null || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
             throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
+        if (vmRegisterRatio != null && options.containsKey("--native-vm-mode"))
+            throw new IllegalArgumentException("--native-vm-register-ratio cannot be combined with --native-vm-mode");
         var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
             case "stack" -> IntegerVm.Mode.STACK;
             case "register" -> IntegerVm.Mode.REGISTER;
@@ -162,27 +171,27 @@ final class ProtectionOptions {
                 : NativeTarget.discoverZig(targets);
         }
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
-            zig, skip, analyze || dryRun, emitC, llvm.clang, llvm.opt,
+            zig, skip || retainUnsupported, analyze || dryRun, emitC, llvm.clang, llvm.opt,
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio,
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
             options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
             options.containsKey("--outline-constructors"), intrinsics);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
 
-    private static int vmRatio(String value) {
+    private static int percentage(String value, String option) {
         final int ratio;
         try {
             ratio = Integer.parseInt(value);
         } catch (NumberFormatException invalid) {
-            throw new IllegalArgumentException("--native-vm-ratio must be an integer from 0 to 100");
+            throw new IllegalArgumentException(option + " must be an integer from 0 to 100");
         }
         if (ratio < 0 || ratio > 100)
-            throw new IllegalArgumentException("--native-vm-ratio must be an integer from 0 to 100");
+            throw new IllegalArgumentException(option + " must be an integer from 0 to 100");
         return ratio;
     }
 

@@ -673,14 +673,7 @@ public final class IntegerVm {
             """);
         for (Op op : used)
             code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(registerDispatch(op, signature.result())).append('\n');
-        return code.append("""
-                    default: return 0;
-                    }
-                }
-                return 0;
-            }
-
-            """).toString();
+        return finishInterpreter(code);
     }
 
     private static String emitDual(String symbol, String stack, String registers, Signature signature) {
@@ -770,19 +763,35 @@ public final class IntegerVm {
                     switch (opcode) {
             """);
         var used = EnumSet.noneOf(Op.class);
-        if (floating) for (var instruction : program.instructions()) used.add(instruction.op());
+        for (var instruction : program.instructions()) used.add(instruction.op());
         for (int n = 0; n < tags.length; n++) {
             Op op = ops[n];
-            if (floating && !used.contains(op)) continue;
-            if ((!wide && op.wide()) || (op == Op.SWITCH && program.switches().isEmpty())
-                || (op == Op.LONG_CONSTANT && program.constants().isEmpty())) continue;
-            code.append("        case ").append(tags[n]).append("U: ").append(dispatch(op, word, signature.result())).append('\n');
+            if (!used.contains(op)) continue;
+            code.append("        case ").append(tags[n]).append("U: ");
+            if (op.stackPermutation()) {
+                int maximum = stack - Math.max(0, op.pushes - op.pops);
+                if (maximum < op.pops) throw new IllegalStateException("Permutation exceeds verified VM stack");
+                code.append("if (sp < ").append(op.pops).append("U || sp > ").append(maximum)
+                    .append("U) goto invalid_vm; ");
+            }
+            code.append(dispatch(op, word, signature.result())).append('\n');
         }
+        return finishInterpreter(code);
+    }
+
+    private static String finishInterpreter(StringBuilder code) {
         return code.append("""
-                    default: return 0;
+                    default: goto invalid_vm;
                     }
                 }
+            invalid_vm: {
+                jclass error = (*env)->FindClass(env, "java/lang/InternalError");
+                if (error != NULL) {
+                    (*env)->ThrowNew(env, error, "Invalid numeric VM state");
+                    (*env)->DeleteLocalRef(env, error);
+                }
                 return 0;
+            }
             }
 
             """).toString();
@@ -1066,9 +1075,14 @@ public final class IntegerVm {
     }
 
     private static String duplicate(int count, int affected, String word) {
-        // Shift the affected suffix up to make a gap, then copy the relocated top words into it.
-        return "{ " + word + " *start = stack + sp - " + affected + "; "
-            + "memmove(start + " + count + ", start, " + affected + " * sizeof *start); "
-            + "memcpy(start, stack + sp, " + count + " * sizeof *start); sp += " + count + "; break; }";
+        // Snapshot the affected suffix before writing either copy.
+        var code = new StringBuilder("{ unsigned base = sp - ").append(affected).append("U; ");
+        for (int i = 0; i < affected; i++)
+            code.append(word).append(" value").append(i).append(" = stack[base + ").append(i).append("U]; ");
+        for (int i = 0; i < count; i++)
+            code.append("stack[base + ").append(i).append("U] = value").append(affected - count + i).append("; ");
+        for (int i = 0; i < affected; i++)
+            code.append("stack[base + ").append(count + i).append("U] = value").append(i).append("; ");
+        return code.append("sp += ").append(count).append("U; break; }").toString();
     }
 }

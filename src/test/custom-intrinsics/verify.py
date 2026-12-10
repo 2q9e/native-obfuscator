@@ -17,7 +17,11 @@ def run(*command, expected=0):
 tool = Path(sys.argv[1]).resolve()
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 fixture = Path(__file__).resolve().parent
-mappings = {"IntrinsicLibrary#mix(II)I": "mapped_mix", "IntrinsicLibrary#mix(JD)J": "mapped_wide"}
+mappings = {
+    "IntrinsicLibrary#mix(II)I": "mapped_mix",
+    "IntrinsicLibrary#mix(JD)J": {"function": "mapped_wide", "jniEnv": False},
+    "IntrinsicLibrary#env(I)I": {"function": "mapped_env", "jniEnv": True},
+}
 
 with tempfile.TemporaryDirectory(prefix="native-obfuscator-custom-intrinsics-") as directory:
     work = Path(directory)
@@ -38,7 +42,9 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-custom-intrinsics-") 
     run(tool, "protect", *common, "--emit-c", "--output", emitted)
     c = emitted.read_text(encoding="utf-8")
     assert c.count(" = mapped_mix(s[") == 1 and c.count(" = mapped_wide(s[") == 1
+    assert c.count(" = mapped_env(env, s[") == 2
     assert "jint (*)(jint, jint)" in c and "jlong (*)(jlong, jdouble)" in c
+    assert "jint (*)(JNIEnv *, jint)" in c
     run(tool, "harden", *common, "--padding", "off", "--output", staged)
     run(tool, "verify", *common, "--padding", "off", "--staged", staged)
     run(tool, "verify", *common[:-2], "--padding", "off", "--staged", staged, expected=1)
@@ -46,8 +52,9 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-custom-intrinsics-") 
     java = (jdk / "java", "-Xint", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED", "-jar")
     expected = run(*java, original).stdout.splitlines()
     actual = run(*java, staged)
-    assert actual.stdout.splitlines() == [expected[0], "5 2"], (expected, actual.stdout, actual.stderr)
-    assert expected[1] == "11 10" and "WARNING in native method" not in actual.stderr
+    assert actual.stdout.splitlines() == [expected[0], "5 2", expected[2], "2 1030"], (expected, actual.stdout, actual.stderr)
+    assert expected[1] == "11 10" and expected[3] == "1030 1030"
+    assert "WARNING in native method" not in actual.stderr
 
     stable = staged.read_bytes()
     hook_source.write_bytes(source_bytes + b"\n")
@@ -60,6 +67,12 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-custom-intrinsics-") 
     bad_abi = run(tool, "protect", *common, "--padding", "off", "--output", staged, expected=1)
     assert "Custom intrinsic signature mismatch" in bad_abi.stderr and staged.read_bytes() == stable
     hook_source.write_bytes(source_bytes)
+    wrong_env = dict(mappings)
+    wrong_env["IntrinsicLibrary#env(I)I"] = {"function": "mapped_env", "jniEnv": False}
+    config.write_text(json.dumps({"source": hook_source.name, "mappings": wrong_env}), encoding="utf-8")
+    run(tool, "verify", *common, "--padding", "off", "--staged", staged, expected=1)
+    bad_env = run(tool, "protect", *common, "--padding", "off", "--output", staged, expected=1)
+    assert "Custom intrinsic signature mismatch" in bad_env.stderr and staged.read_bytes() == stable
 
     invalid_cases = [
         (b'{"source":"hooks.c","source":"hooks.c","mappings":{}}', "Duplicate"),
@@ -67,6 +80,10 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-custom-intrinsics-") 
         (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#mix([I)I":"mapped_mix"}}', "primitive method signature"),
         (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#mix(II)I":"mapped()"}}', "C identifier"),
         (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#mix(II)I":"hook","IntrinsicLibrary#mix(II)I":"other"}}', "Duplicate"),
+        (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#env(I)I":{"function":"mapped_env"}}}', "requires function and jniEnv"),
+        (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#env(I)I":{"function":"mapped_env","jniEnv":"true"}}}', "must be a boolean"),
+        (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#env(I)I":{"function":"mapped_env","jniEnv":true,"jniEnv":false}}}', "Duplicate"),
+        (b'{"source":"hooks.c","mappings":{"IntrinsicLibrary#env(I)I":{"function":"mapped_env","jniEnv":true,"unknown":1}}}', "Unknown"),
         (config_bytes + b" {}", None),
         (b" " * (64 * 1024 + 1), "byte limit"),
     ]

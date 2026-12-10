@@ -39,6 +39,10 @@ final class PrimitiveIntrinsics {
             String code = floating.lower(call, first, second, math);
             return code == null ? null : new Lowering(code, floating.guard(call, first, second));
         }
+        if (math) {
+            var checked = checkedArithmetic(call, first, second);
+            if (checked != null) return checked;
+        }
         String code = switch (call.owner) {
             case "java/lang/Integer", "java/lang/Long" ->
                 integral(call, first, second, call.owner.equals("java/lang/Long"), false);
@@ -50,6 +54,61 @@ final class PrimitiveIntrinsics {
             default -> null;
         };
         return code == null ? null : new Lowering(code, null);
+    }
+
+    private static Lowering checkedArithmetic(MethodInsnNode call, String first, String second) {
+        boolean wide = call.desc.charAt(1) == 'J';
+        String atom = wide ? "J" : "I";
+        String field = wide ? ".j" : ".i";
+        String minimum = wide ? "INT64_MIN" : "INT32_MIN";
+        String maximum = wide ? "INT64_MAX" : "INT32_MAX";
+        String type = wide ? "jlong" : "jint";
+        String a = first + field;
+        String b = second + field;
+        if (call.desc.equals("(" + atom + atom + ")" + atom)) {
+            return switch (call.name) {
+                case "addExact" -> checkedBinary(a, b, type, "add", "+");
+                case "subtractExact" -> checkedBinary(a, b, type, "sub", "-");
+                case "multiplyExact" -> checkedBinary(a, b, type, "mul", "*");
+                case "divideExact" -> checkedDivision(a, b, minimum, Rounding.TRUNCATE);
+                case "floorDivExact" -> checkedDivision(a, b, minimum, Rounding.FLOOR);
+                case "ceilDivExact" -> checkedDivision(a, b, minimum, Rounding.CEIL);
+                default -> null;
+            };
+        }
+        if (call.desc.equals("(" + atom + ")" + atom)) {
+            return switch (call.name) {
+                case "incrementExact" -> new Lowering(assign(a, a + " + 1"), a + " != " + maximum);
+                case "decrementExact" -> new Lowering(assign(a, a + " - 1"), a + " != " + minimum);
+                case "negateExact" -> new Lowering(assign(a, "-" + a), a + " != " + minimum);
+                case "absExact" -> new Lowering(assign(a, a + " < 0 ? -" + a + " : " + a), a + " != " + minimum);
+                default -> null;
+            };
+        }
+        if (call.name.equals("multiplyExact") && call.desc.equals("(JI)J"))
+            return checkedBinary(a, second + ".i", "jlong", "mul", "*");
+        if (call.name.equals("toIntExact") && call.desc.equals("(J)I"))
+            return new Lowering(assign(first + ".i", "(jint)" + a), a + " >= INT32_MIN && " + a + " <= INT32_MAX");
+        return null;
+    }
+
+    private static Lowering checkedBinary(String a, String b, String type, String operation, String operator) {
+        // The guard writes to a temporary so the original operands remain available to the Java bridge.
+        String guard = "!__builtin_" + operation + "_overflow(" + a + ", " + b + ", &(" + type + "){0})";
+        return new Lowering(assign(a, a + " " + operator + " " + b), guard);
+    }
+
+    private enum Rounding { TRUNCATE, FLOOR, CEIL }
+
+    private static Lowering checkedDivision(String a, String b, String minimum, Rounding rounding) {
+        String guard = b + " != 0 && (" + a + " != " + minimum + " || " + b + " != -1)";
+        String quotient = a + " / " + b;
+        if (rounding != Rounding.TRUNCATE) {
+            boolean floor = rounding == Rounding.FLOOR;
+            String adjusts = a + " % " + b + " != 0 && (" + a + " < 0) " + (floor ? "!=" : "==") + " (" + b + " < 0)";
+            quotient += (floor ? " - (" : " + (") + adjusts + ")";
+        }
+        return new Lowering(assign(a, quotient), guard);
     }
 
     private static String integral(MethodInsnNode call, String first, String second, boolean wide, boolean math) {

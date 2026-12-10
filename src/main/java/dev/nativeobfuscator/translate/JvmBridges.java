@@ -17,6 +17,9 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** Keeps symbolic JVM linkage in the original caller class. */
 final class JvmBridges {
+    private static final int MAX_BOOTSTRAP_ARGUMENTS = 251;
+    private static final int MAX_CONSTANT_DEPTH = 8;
+    private static final int MAX_CONSTANT_ARGUMENTS = 256;
     private static final String CALL_SITE_BOOTSTRAP_PARAMETERS =
         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;";
     private static final String CALL_SITE = ")Ljava/lang/invoke/CallSite;";
@@ -77,13 +80,13 @@ final class JvmBridges {
         };
     }
 
-    static boolean requiresBridge(ClassNode owner, AbstractInsnNode instruction) {
+    static boolean requiresBridge(ClassNode owner, AbstractInsnNode instruction, boolean customDynamic) {
         return (instruction instanceof MethodInsnNode call && usesCallBridge(owner, call))
             || (instruction instanceof FieldInsnNode field && usesFieldBridge(declaredField(owner, field)))
             || instruction.getOpcode() == CHECKCAST || instruction.getOpcode() == INSTANCEOF
             || instruction.getOpcode() == NEW || instruction.getOpcode() == ATHROW || arrayAllocation(instruction.getOpcode())
-            || (instruction instanceof LdcInsnNode constant && linkedConstantType(constant) != null)
-            || (instruction instanceof InvokeDynamicInsnNode dynamic && supportsDynamic(dynamic));
+            || (instruction instanceof LdcInsnNode constant && linkedConstantType(constant, customDynamic) != null)
+            || (instruction instanceof InvokeDynamicInsnNode dynamic && (customDynamic || supportsDynamic(dynamic)));
     }
 
     static MethodNode declaredMethod(ClassNode owner, MethodInsnNode call) {
@@ -205,16 +208,50 @@ final class JvmBridges {
     }
 
     static Type linkedConstantType(LdcInsnNode constant) {
-        if (constant.cst instanceof ConstantDynamic dynamic && staticFinalBootstrap(dynamic)) {
-            Type type = Type.getType(dynamic.getDescriptor());
-            // Keep the field type's resolution at the LDC for reference results.
-            return switch (type.getSort()) {
-                case Type.OBJECT, Type.ARRAY -> Type.getType(Object.class);
-                case Type.BOOLEAN, Type.CHAR, Type.BYTE, Type.SHORT, Type.INT, Type.FLOAT, Type.LONG, Type.DOUBLE -> type;
-                default -> null;
-            };
-        }
+        return linkedConstantType(constant, false);
+    }
+
+    Type constantType(LdcInsnNode constant) {
+        return linkedConstantType(constant, customDynamic);
+    }
+
+    private static Type linkedConstantType(LdcInsnNode constant, boolean customDynamic) {
+        if (constant.cst instanceof ConstantDynamic dynamic && (staticFinalBootstrap(dynamic)
+                || customDynamic && customConstant(dynamic)
+                    && remainingConstantArguments(dynamic, 1, MAX_CONSTANT_ARGUMENTS) >= 0))
+            return dynamicResult(dynamic);
         return linkedConstantType(constant.cst);
+    }
+
+    private static Type dynamicResult(ConstantDynamic dynamic) {
+        Type type = Type.getType(dynamic.getDescriptor());
+        // Keep resolution of reference types at the LDC instead of in the bridge descriptor.
+        return switch (type.getSort()) {
+            case Type.OBJECT, Type.ARRAY -> Type.getType(Object.class);
+            case Type.BOOLEAN, Type.CHAR, Type.BYTE, Type.SHORT, Type.INT, Type.FLOAT, Type.LONG, Type.DOUBLE -> type;
+            default -> null;
+        };
+    }
+
+    private static boolean customConstant(ConstantDynamic dynamic) {
+        Handle bootstrap = dynamic.getBootstrapMethod();
+        return dynamic.getBootstrapMethodArgumentCount() <= MAX_BOOTSTRAP_ARGUMENTS
+            && thirdPartyBootstrap(bootstrap, "Ljava/lang/Class;")
+            && Type.getReturnType(bootstrap.getDesc()).getSort() != Type.VOID
+            && dynamicResult(dynamic) != null;
+    }
+
+    private static int remainingConstantArguments(ConstantDynamic dynamic, int depth, int remaining) {
+        int count = dynamic.getBootstrapMethodArgumentCount();
+        if (depth > MAX_CONSTANT_DEPTH || count > remaining) return -1;
+        remaining -= count;
+        for (int index = 0; index < count; index++) {
+            if (!(dynamic.getBootstrapMethodArgument(index) instanceof ConstantDynamic nested)) continue;
+            remaining = remainingConstantArguments(nested, depth + 1, remaining);
+            if (remaining < 0 || !(customConstant(nested) || staticFinalBootstrap(nested)
+                    || linkedConstantType(nested) != null)) return -1;
+        }
+        return remaining;
     }
 
     private static boolean staticFinalBootstrap(ConstantDynamic dynamic) {
@@ -289,21 +326,26 @@ final class JvmBridges {
         if (supportsDynamic(dynamic)) return true;
         if (!customDynamic) return false;
         Handle bootstrap = dynamic.bsm;
-        // Keep third-party linkage in the caller's JVM. Known platform factories
-        // continue to use their specific shape checks above.
-        if (bootstrap.getTag() != H_INVOKESTATIC || bootstrap.getName().startsWith("<")
-                || bootstrap.getOwner().startsWith("java/") || bootstrap.getOwner().startsWith("jdk/")
-                || bootstrap.getOwner().startsWith("sun/") || dynamic.bsmArgs.length > 251)
-            return false;
-        Type[] arguments = Type.getArgumentTypes(bootstrap.getDesc());
-        if (arguments.length < 3 || !arguments[0].getDescriptor().equals("Ljava/lang/invoke/MethodHandles$Lookup;")
-                || !arguments[1].getDescriptor().equals("Ljava/lang/String;")
-                || !arguments[2].getDescriptor().equals("Ljava/lang/invoke/MethodType;")) return false;
+        if (dynamic.bsmArgs.length > MAX_BOOTSTRAP_ARGUMENTS
+                || !thirdPartyBootstrap(bootstrap, "Ljava/lang/invoke/MethodType;")) return false;
         return switch (Type.getReturnType(bootstrap.getDesc()).getDescriptor()) {
             case "Ljava/lang/invoke/CallSite;", "Ljava/lang/invoke/ConstantCallSite;",
                  "Ljava/lang/invoke/MutableCallSite;", "Ljava/lang/invoke/VolatileCallSite;" -> true;
             default -> false;
         };
+    }
+
+    private static boolean thirdPartyBootstrap(Handle bootstrap, String thirdParameter) {
+        // Keep third-party linkage in the caller's JVM. Known platform factories
+        // continue to use their specific shape checks above.
+        if (bootstrap.getTag() != H_INVOKESTATIC || bootstrap.getName().startsWith("<")
+                || bootstrap.getOwner().startsWith("java/") || bootstrap.getOwner().startsWith("jdk/")
+                || bootstrap.getOwner().startsWith("sun/"))
+            return false;
+        Type[] arguments = Type.getArgumentTypes(bootstrap.getDesc());
+        return arguments.length >= 3 && arguments[0].getDescriptor().equals("Ljava/lang/invoke/MethodHandles$Lookup;")
+            && arguments[1].getDescriptor().equals("Ljava/lang/String;")
+            && arguments[2].getDescriptor().equals(thirdParameter);
     }
 
     private static boolean recordMethods(InvokeDynamicInsnNode dynamic, Handle bootstrap) {

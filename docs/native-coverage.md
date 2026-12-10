@@ -131,6 +131,8 @@ behavior depends on the JVM follow the original Java call.
 The integral `Math.clamp` overloads use native comparisons after successful
 linkage. Reversed bounds continue through the Java bridge so the JDK supplies
 the original exception type and message.
+Checked integral intrinsics in `Math` and `StrictMath` also use the original
+Java call for overflow, division by zero, and narrowing failures.
 
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM
@@ -146,8 +148,9 @@ lazy resolution, enum initialization, and linkage errors still come from the
 JVM. Standard `explicitCast` constants with a direct numeric, string, type,
 or method handle argument also use bridges for primitive and reference results.
 Chains of exact String-to-String `explicitCast` constants that end in a
-literal can use the native decoder on Java 21 or newer class files. Custom
-bootstraps stay in Java under the retain policy.
+literal can use the native decoder on Java 21 or newer class files. Eligible
+third-party dynamic constants can follow the original JVM bootstrap through
+a caller-class bridge when `--allow-custom-invokedynamic` is enabled.
 
 Selected static initializers can use a private native helper for primitive
 computation with straight-line code or forward branches. They can read and

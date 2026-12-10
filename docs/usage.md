@@ -56,9 +56,12 @@ javap -p -s -classpath input.jar my.mod.Math
 
 ## Reuse one configuration
 
+Gradle projects can use the [Native Obfuscator plugin](../gradle-plugin/README.md)
+to run `protectJar` against the Java archive or a remapped Fabric archive.
+
 Keep the input and protection settings in a shared JSON file. Group settings
-under `files`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`, or
-`metadata`. Add only the groups you use. Run `native-obfuscator --help-config`
+under `files`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`,
+`metadata`, or `workflow`. Add only the groups you use. Run `native-obfuscator --help-config`
 for all field names and types, or `native-obfuscator --help-config verify` to
 see the options accepted by that command.
 
@@ -195,7 +198,10 @@ function executes a custom instruction stream. This mode supports primitive nume
 up to 256 executable instructions and 64 stack slots and local slots each.
 It handles conditional branches, backward jumps, dense and sparse switches,
 and multiple returns. The compiler checks stack types, depth, and local
-initialization across reachable paths. Some adjacent local loads share one
+initialization across reachable paths. The stack interpreter also checks depth
+and capacity before rearranging stack values. Both interpreters throw
+`InternalError` on an invalid opcode or if execution leaves the instruction
+table without returning. Some adjacent local loads share one
 dispatch, with the operand encoding selected by the seed. Calls and exception
 handlers remain unsupported.
 It handles integer arithmetic, shifts, bitwise operations, local increments,
@@ -213,6 +219,13 @@ loads into adjacent instructions when no other branch can enter between them.
 With `--native-vm-mode dual`, each method has both implementations and alternates
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.
+
+Use `--native-vm-register-ratio 40` (`native.vmRegisterRatio` in JSON) to put
+approximately 40% of the virtualized methods in register mode and the rest in
+stack mode. The ratio accepts integers from 0 through 100 and replaces
+`--native-vm-mode`. Sampling uses the seed and method signature independently
+of `--native-vm-ratio`, which decides whether a method uses the VM at all.
+Repeat the register ratio for staged verification.
 
 The verified VM subset also handles float and double arithmetic, comparisons,
 negation, primitive numeric conversions, and float/double returns. This remains
@@ -235,6 +248,21 @@ ordinary JNI methods in the same build. Analysis resistance remains a separate
 native mode. Repeat the VM settings for `verify` and `apply`. The grouped
 JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
 `native.vmExclude`, and `native.vmRatio`.
+
+Use `analyze --compare-native-vm` to check ordinary JNI and the chosen VM mode
+against the same input and method selection. Specify `--native-vm-seed` and
+optionally `--native-vm-mode` or `--native-vm-register-ratio`. The command
+analyzes every selected method in both backends, so VM filters, the VM-to-JNI
+ratio, and VM fallback are unavailable in this mode. The report includes each
+method's eligibility and JVM bridge
+footprint, then a summary with counts and rejection reasons. The analysis
+retains unsupported methods in the report and writes no artifacts. Use
+`workflow.compareNativeVm` for the equivalent JSON setting.
+
+```sh
+"$tool" analyze --input input.jar --include 'my/mod/**' \
+  --compare-native-vm --native-vm-seed 42 --native-vm-mode register
+```
 
 ## Outlining constructor suffixes
 
@@ -261,7 +289,8 @@ The manifest maps exact static primitive method signatures to C function names:
 {
   "source": "intrinsics.c",
   "mappings": {
-    "example/MathOps#mix(II)I": "native_mix"
+    "example/MathOps#mix(II)I": "native_mix",
+    "example/MathOps#checked(I)I": {"function": "native_checked", "jniEnv": true}
   }
 }
 ```
@@ -274,6 +303,11 @@ preprocessor directives and includes are rejected. Only exact `INVOKESTATIC`
 calls with a mapped owner, name, and descriptor use the intrinsic. Java keeps
 class initialization and the first call through a bridge, preserving normal
 linkage and initialization behavior.
+
+Set `jniEnv` to `true` in a mapping object to pass `JNIEnv *` as the first C
+parameter, for example `static jint native_checked(JNIEnv *env, jint value)`.
+The translator gives the call a local reference frame and sends pending Java
+exceptions through the original call site's exception handlers.
 
 Keep the manifest and source beside each other, and provide the same files and
 `--native-intrinsics` option to `harden`, `verify`, and `apply`. Treat the C
@@ -292,6 +326,13 @@ updates. The bridge counts toward `--max-jvm-bridge-instructions` and can appear
 in stack traces. Custom bootstrap bodies run when the application links the
 site. Repeat the option in staged verification. Constructor-expression bridges
 and the integer VM keep their existing call-site eligibility rules.
+
+The same option accepts eligible third-party `ConstantDynamic` loads. The
+static bootstrap must take a lookup, name, and class as its first parameters.
+Primitive and reference results are supported, including bounded nested
+constant arguments. The bridge retains the original `ldc` in the calling
+class so the JVM resolves the constant lazily and caches the result or linkage
+failure as usual.
 
 ## Optional file padding
 
@@ -774,6 +815,18 @@ registration bindings before publishing the new directory. Each result keeps
 the selected library's original bytes and layout. Use an unsigned build as input,
 verify each result with its target and original build settings, and sign the
 derived releases separately.
+
+Use `extract-native --input protected.jar --output-directory NEW_DIR` to
+export the validated libraries from an unsigned protected JAR. It handles
+both native layouts and reports the output path for each target. Each library
+keeps its original name under a target directory, for example
+`NEW_DIR/aarch64-linux/libprotected.so`.
+
+After processing a library with an external tool, use `repack-native --input
+protected.jar --output repacked.jar --library TARGET=PATH` to substitute it.
+Repeat `--library` for multiple targets. The replacement must keep the
+expected target format and registration bindings. Verify the repacked artifact
+with the original build settings, then sign the final JAR.
 
 ## LLVM obfuscation
 

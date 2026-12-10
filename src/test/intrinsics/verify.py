@@ -29,11 +29,14 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     options = ["--input", original, "--include", "IntrinsicFixture#probe*"]
     run(tool, "protect", *options, "--emit-c", "--output", emitted)
     source = emitted.read_text(encoding="utf-8")
-    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 68
-    assert source.count("&& (raw_f_bits(") == 10
-    assert source.count("&& (raw_d_bits(") == 10
+    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 102
+    assert source.count("&& (raw_f_bits(") == 13
+    assert source.count("&& (raw_d_bits(") == 13
     assert source.count("&& ((uint32_t)s[") == 2
     assert source.count("&& ((uint64_t)s[") == 2
+    assert source.count("&& !__builtin_add_overflow(") == 2
+    assert source.count("&& !__builtin_sub_overflow(") == 2
+    assert source.count("&& !__builtin_mul_overflow(") == 3
     run(tool, "harden", *options, "--padding", "off", "--output", staged)
     run(tool, "verify", *options, "--padding", "off", "--staged", staged)
     jvm_options = ["-Xint", "-Xverify:all"]
@@ -41,10 +44,11 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     actual = run(jdk / "java", *jvm_options, "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED", "-jar", staged, "native")
     assert actual.stdout == expected.stdout, (actual.stdout, actual.stderr, expected.stdout)
     assert "WARNING in native method" not in actual.stderr
-    expected = run(jdk / "java", "-Xverify:all", "-jar", original, "ordered")
-    actual = run(jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+    jvm_options = ["-Xverify:all", "-XX:-OmitStackTraceInFastThrow"]
+    expected = run(jdk / "java", *jvm_options, "-jar", original, "ordered")
+    actual = run(jdk / "java", *jvm_options, "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
                  "-jar", staged, "native", "ordered")
     assert actual.stdout == expected.stdout, (actual.stdout, actual.stderr, expected.stdout)
     assert "WARNING in native method" not in actual.stderr
 
-print("Numeric intrinsics matched the JVM for 65,536 ordered input pairs, including NaNs and signed zeros.")
+print("Numeric intrinsics matched the JVM, including checked arithmetic exceptions, NaNs and signed zeros.")

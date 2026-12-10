@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise per-target delivery and native repacking through the normal CLI."""
+"""Exercise per-target delivery, native extraction, and repacking through the normal CLI."""
 
 import argparse
 import hashlib
@@ -204,12 +204,16 @@ final class SplitFixture {
         def split(source, dest, expected=0):
             return run(tool, "split-native", "--input", source, "--output-directory", dest, expected=expected)
 
+        def extract(source, dest, expected=0):
+            return run(tool, "extract-native", "--input", source, "--output-directory", dest, expected=expected)
+
         def reject(source, changes, diagnostic):
             altered, destination = work / "altered.jar", work / "rejected"
             write_change(source, altered, changes)
-            result = split(altered, destination, expected=1)
-            assert diagnostic in result.stderr, result.stderr
-            assert not destination.exists() and not list(work.glob(".native-obfuscator-targets-*"))
+            for command in (split, extract):
+                result = command(altered, destination, expected=1)
+                assert diagnostic in result.stderr, result.stderr
+                assert not destination.exists() and not list(work.glob(".native-obfuscator-targets-*"))
 
         for layout in ("separate", "bundle"):
             combined = work / f"combined-{layout}.jar"
@@ -234,6 +238,14 @@ final class SplitFixture {
             assert run(java, "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
                        "-jar", destination / f"{host}.jar").stdout == "split fixture value\n"
             assert "already exists" in split(combined, destination, expected=1).stderr
+            all_payloads = native_contents(read(combined), layout)
+            extraction = work / f"extracted-{layout}"
+            expected_paths = {target: extraction / target / Path(path).name for target, (path, _) in all_payloads.items()}
+            extracted = json.loads(extract(combined, extraction).stdout)
+            assert extracted == {"status": "extracted", "targets": {k: str(v) for k, v in expected_paths.items()}}
+            assert {path for path in extraction.rglob("*") if path.is_file()} == set(expected_paths.values())
+            assert all(path.read_bytes() == all_payloads[target][1] for target, path in expected_paths.items())
+            assert "already exists" in extract(combined, extraction, expected=1).stderr
             assert combined.read_bytes() == before
             repack_checks(tool, java, combined, common, work, host, layout)
             if layout == "separate":
@@ -246,7 +258,6 @@ final class SplitFixture {
                 assert {entry.name for entry in concurrent.iterdir()} == {f"{target}.jar" for target in targets}
                 assert not list(work.glob(".native-obfuscator-targets-*"))
 
-            all_payloads = native_contents(read(combined), layout)
             path, library = all_payloads[host]
             reject(combined, {path + ".sha256": b"0" * 64}, "checksum mismatch")
             reject(combined, {path + ".sha256": None}, "SHA-256 sidecar is missing")
@@ -258,7 +269,7 @@ final class SplitFixture {
             else:
                 damaged = bytes([library[0] ^ 1]) + library[1:]
                 reject(combined, {path: damaged, path + ".sha256": hashlib.sha256(damaged).hexdigest().encode("ascii")},
-                       "Invalid split input library")
+                       "Invalid input library")
 
         analysis = work / "combined-analysis.jar"
         analysis_options = ["--input", original, "--include", "SplitFixture#payload*", "--padding", "off",

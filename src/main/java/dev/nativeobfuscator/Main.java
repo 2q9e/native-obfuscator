@@ -34,6 +34,7 @@ public final class Main {
                   native-obfuscator --help-config [COMMAND]
                   native-obfuscator inspect-jar --input IN.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
+                  native-obfuscator extract-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator repack-native --input PROTECTED.jar --output NEW.jar --library TARGET=PATH
                   native-obfuscator install-zig --cache-directory DIR [--archive PINNED_ARCHIVE]
                   native-obfuscator read-watermark --input RELEASE.jar
@@ -72,7 +73,7 @@ public final class Main {
                 --exclude GLOB        Retain a matching signature in Java. Repeatable.
                 --min-instructions N  Skip compatible methods under N JVM instructions (default 0).
                 --max-jvm-bridge-instructions N  Limit generated Java bridge code per selected input method.
-                --allow-custom-invokedynamic  Keep eligible third-party call-site linkage in JVM bridges.
+                --allow-custom-invokedynamic  Keep eligible third-party dynamic calls and constants in JVM bridges.
                 --outline-constructors        Convert eligible constructor suffixes to native helpers.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
@@ -88,6 +89,8 @@ public final class Main {
                 --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
                 --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
                 --native-vm-ratio PERCENT   Deterministically virtualize this percent of filtered methods (default 100).
+                --native-vm-register-ratio PERCENT  Use register mode for this share of VM methods and stack for the rest.
+                --compare-native-vm        With analyze, compare JNI and VM eligibility for the same method selection.
                 --native-layout MODE  separate (default) or bundle.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,
@@ -176,6 +179,13 @@ public final class Main {
                 System.out.println(gson.toJson(Map.of("status", "split", "targets", targetPaths(outputs))));
                 return 0;
             }
+            if (arguments[0].equals("extract-native")) {
+                var options = fileOptions(arguments, Set.of("--input", "--output-directory"));
+                var outputs = TargetArchives.extract(ConfigOptions.path(options, "--input"),
+                    ConfigOptions.path(options, "--output-directory"));
+                System.out.println(gson.toJson(Map.of("status", "extracted", "targets", targetPaths(outputs))));
+                return 0;
+            }
             if (arguments[0].equals("read-watermark")) {
                 var options = fileOptions(arguments, Set.of("--input"));
                 var files = Archive.readLibrary(ConfigOptions.path(options, "--input"));
@@ -208,6 +218,11 @@ public final class Main {
             if (arguments[0].equals("apply")) return runApply(arguments, gson);
             if (arguments[0].equals("restore")) return runRestore(arguments, gson);
             var parsed = ConfigOptions.parse(arguments);
+            if (parsed.scalars().containsKey("--compare-native-vm")) {
+                var result = NativeCoverageComparison.analyze(parsed, method -> System.out.println(gson.toJson(method)));
+                System.out.println(gson.toJson(result));
+                return 0;
+            }
             var config = ProtectionOptions.resolve(parsed);
             if (parsed.scalars().containsKey("--output-directory")) {
                 var archiveSet = TargetArchives.buildSet(config.output(),

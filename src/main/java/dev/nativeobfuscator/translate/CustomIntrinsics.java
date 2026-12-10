@@ -41,11 +41,13 @@ public final class CustomIntrinsics {
         + "(\\([ZBCSIJFD]*\\)[ZBCSIJFD])");
     private static final Pattern PREPROCESSOR = Pattern.compile("#|%:|\\?\\?[=/]|\\\\\\h*[\\r\\n]|\\b(?:_Pragma|__pragma)\\b");
 
-    private final Map<String, String> mappings;
+    record Mapping(String function, boolean jniEnv) {}
+
+    private final Map<String, Mapping> mappings;
     private final String source;
     private final byte[] fingerprint;
 
-    private CustomIntrinsics(Map<String, String> mappings, String source, byte[] fingerprint) {
+    private CustomIntrinsics(Map<String, Mapping> mappings, String source, byte[] fingerprint) {
         this.mappings = Map.copyOf(mappings);
         this.source = source;
         this.fingerprint = fingerprint;
@@ -55,7 +57,7 @@ public final class CustomIntrinsics {
         Path path = configuration.toAbsolutePath().normalize();
         byte[] configBytes = readRegular(path, MAX_CONFIG_BYTES, "Custom intrinsic configuration");
         String cName = null;
-        Map<String, String> mappings = null;
+        Map<String, Mapping> mappings = null;
         var seen = new HashSet<String>();
         try (var reader = new JsonReader(new StringReader(utf8(configBytes)))) {
             reader.setStrictness(Strictness.STRICT);
@@ -88,14 +90,15 @@ public final class CustomIntrinsics {
             throw new IOException("Custom intrinsic source must be self-contained and cannot use preprocessor tokens");
 
         var checked = new StringBuilder(c.length() + mappings.size() * 128).append(c).append('\n');
-        mappings.forEach((key, function) -> {
+        mappings.forEach((key, mapping) -> {
             String descriptor = key.substring(key.indexOf('('));
             Type[] arguments = Type.getArgumentTypes(descriptor);
-            checked.append("_Static_assert(_Generic(&").append(function).append(", ")
+            checked.append("_Static_assert(_Generic(&").append(mapping.function()).append(", ")
                 .append(MethodCompiler.jni(Type.getReturnType(descriptor))).append(" (*)(");
-            if (arguments.length == 0) checked.append("void");
+            if (mapping.jniEnv()) checked.append("JNIEnv *");
+            else if (arguments.length == 0) checked.append("void");
             for (int i = 0; i < arguments.length; i++) {
-                if (i > 0) checked.append(", ");
+                if (i > 0 || mapping.jniEnv()) checked.append(", ");
                 checked.append(MethodCompiler.jni(arguments[i]));
             }
             checked.append("): 1, default: 0), \"Custom intrinsic signature mismatch for ").append(key).append("\");\n");
@@ -111,13 +114,13 @@ public final class CustomIntrinsics {
         return fingerprint == null ? null : fingerprint.clone();
     }
 
-    String function(MethodInsnNode call) {
+    Mapping mapping(MethodInsnNode call) {
         if (call.getOpcode() != INVOKESTATIC || call.itf) return null;
         return mappings.get(call.owner + "#" + call.name + call.desc);
     }
 
-    private static Map<String, String> readMappings(JsonReader reader) throws IOException {
-        var entries = new LinkedHashMap<String, String>();
+    private static Map<String, Mapping> readMappings(JsonReader reader) throws IOException {
+        var entries = new LinkedHashMap<String, Mapping>();
         reader.beginObject();
         while (reader.hasNext()) {
             if (entries.size() == MAX_MAPPINGS) throw new IOException("Too many custom intrinsic mappings");
@@ -128,15 +131,44 @@ public final class CustomIntrinsics {
             int slots = 0;
             for (Type argument : Type.getArgumentTypes(signature.group(1))) slots += argument.getSize();
             if (slots > 255) throw new IOException("Custom intrinsic method exceeds JVM argument slots: " + method);
-            if (reader.peek() != JsonToken.STRING) throw new IOException("Custom intrinsic function must be a string");
-            String function = reader.nextString();
+            Mapping mapping = readMapping(reader);
+            String function = mapping.function();
             if (!C_IDENTIFIER.matcher(function).matches() || C_KEYWORDS.contains(function))
                 throw new IOException("Invalid custom intrinsic C identifier: " + function);
-            if (entries.putIfAbsent(method, function) != null)
+            if (entries.putIfAbsent(method, mapping) != null)
                 throw new IOException("Duplicate custom intrinsic signature: " + method);
         }
         reader.endObject();
         return entries;
+    }
+
+    private static Mapping readMapping(JsonReader reader) throws IOException {
+        if (reader.peek() == JsonToken.STRING) return new Mapping(reader.nextString(), false);
+        if (reader.peek() != JsonToken.BEGIN_OBJECT)
+            throw new IOException("Custom intrinsic mapping must be a function name or an object");
+        String function = null;
+        Boolean jniEnv = null;
+        reader.beginObject();
+        while (reader.hasNext()) {
+            String field = reader.nextName();
+            switch (field) {
+                case "function" -> {
+                    if (function != null) throw new IOException("Duplicate custom intrinsic mapping field: " + field);
+                    if (reader.peek() != JsonToken.STRING) throw new IOException("Custom intrinsic function must be a string");
+                    function = reader.nextString();
+                }
+                case "jniEnv" -> {
+                    if (jniEnv != null) throw new IOException("Duplicate custom intrinsic mapping field: " + field);
+                    if (reader.peek() != JsonToken.BOOLEAN) throw new IOException("Custom intrinsic jniEnv must be a boolean");
+                    jniEnv = reader.nextBoolean();
+                }
+                default -> throw new IOException("Unknown custom intrinsic mapping field: " + field);
+            }
+        }
+        reader.endObject();
+        if (function == null || jniEnv == null)
+            throw new IOException("Custom intrinsic mapping object requires function and jniEnv");
+        return new Mapping(function, jniEnv);
     }
 
     private static byte[] readRegular(Path path, int limit, String label) throws IOException {

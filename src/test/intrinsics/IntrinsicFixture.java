@@ -22,7 +22,8 @@ public final class IntrinsicFixture {
             doubleBits[i] = random.nextLong();
         }
         int[] intEdges = {0, 1, -1, 17, -23, Integer.MAX_VALUE, Integer.MIN_VALUE};
-        long[] longEdges = {0L, 1L, -1L, 17L, -23L, Long.MAX_VALUE, Long.MIN_VALUE, 1L << 40, -(1L << 40)};
+        long[] longEdges = {0L, 1L, -1L, 17L, -23L, Long.MAX_VALUE, Long.MIN_VALUE, 1L << 40, -(1L << 40),
+            Integer.MIN_VALUE - 1L, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE + 1L};
         int[] floatEdges = {0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x00800000, 0x3f800000,
             0xbf800000, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc01234, 0xffc00018, 0x7f801234, 0xff801234};
         long[] doubleEdges = {0L, 0x8000000000000000L, 1L, 0x8000000000000001L, 0x000fffffffffffffL,
@@ -44,6 +45,8 @@ public final class IntrinsicFixture {
         }
         System.out.println(probeInt(ints));
         System.out.println(probeLong(longs));
+        System.out.println(probeCheckedInt(ints));
+        System.out.println(probeCheckedLong(longs));
         System.out.println(probeFloat(floatBits));
         System.out.println(probeDouble(doubleBits));
     }
@@ -121,6 +124,9 @@ public final class IntrinsicFixture {
                 hash = hash * MULTIPLIER + Float.floatToRawIntBits(StrictMath.copySign(a, b));
                 hash = hash * MULTIPLIER + Float.floatToRawIntBits(Math.copySign(a, b));
                 hash = hash * MULTIPLIER + Math.getExponent(a);
+                hash = hash * MULTIPLIER + Float.floatToIntBits(Math.nextUp(a));
+                hash = hash * MULTIPLIER + Float.floatToIntBits(StrictMath.nextDown(a));
+                hash = hash * MULTIPLIER + Float.floatToIntBits(Math.ulp(a));
             }
         }
         return hash;
@@ -145,8 +151,74 @@ public final class IntrinsicFixture {
                 hash = hash * MULTIPLIER + Double.doubleToRawLongBits(Math.copySign(a, b));
                 hash = hash * MULTIPLIER + Double.doubleToRawLongBits(StrictMath.copySign(a, b));
                 hash = hash * MULTIPLIER + StrictMath.getExponent(a);
+                hash = hash * MULTIPLIER + Double.doubleToLongBits(StrictMath.nextUp(a));
+                hash = hash * MULTIPLIER + Double.doubleToLongBits(Math.nextDown(a));
+                hash = hash * MULTIPLIER + Double.doubleToLongBits(StrictMath.ulp(a));
             }
         }
         return hash;
+    }
+
+    static long probeCheckedInt(int[] inputs) {
+        long hash = 1;
+        for (int a : inputs) {
+            for (int b : inputs) {
+                for (int operation = 0; operation < 10; operation++) {
+                    try {
+                        int result = switch (operation) {
+                            case 0 -> Math.addExact(a, b);
+                            case 1 -> StrictMath.subtractExact(a, b);
+                            case 2 -> Math.multiplyExact(a, b);
+                            case 3 -> StrictMath.divideExact(a, b);
+                            case 4 -> Math.floorDivExact(a, b);
+                            case 5 -> StrictMath.ceilDivExact(a, b);
+                            case 6 -> Math.incrementExact(a);
+                            case 7 -> StrictMath.decrementExact(a);
+                            case 8 -> Math.negateExact(a);
+                            default -> StrictMath.absExact(a);
+                        };
+                        hash = hash * MULTIPLIER + result;
+                    } catch (ArithmeticException overflow) {
+                        hash = hash * MULTIPLIER + exceptionCode(overflow);
+                    }
+                }
+            }
+        }
+        return hash;
+    }
+
+    static long probeCheckedLong(long[] inputs) {
+        long hash = 1;
+        for (long a : inputs) {
+            for (long b : inputs) {
+                for (int operation = 0; operation < 12; operation++) {
+                    try {
+                        long result = switch (operation) {
+                            case 0 -> StrictMath.addExact(a, b);
+                            case 1 -> Math.subtractExact(a, b);
+                            case 2 -> StrictMath.multiplyExact(a, b);
+                            case 3 -> Math.divideExact(a, b);
+                            case 4 -> StrictMath.floorDivExact(a, b);
+                            case 5 -> Math.ceilDivExact(a, b);
+                            case 6 -> StrictMath.incrementExact(a);
+                            case 7 -> Math.decrementExact(a);
+                            case 8 -> StrictMath.negateExact(a);
+                            case 9 -> Math.absExact(a);
+                            case 10 -> Math.multiplyExact(a, (int) b);
+                            default -> StrictMath.toIntExact(a);
+                        };
+                        hash = hash * MULTIPLIER + result;
+                    } catch (ArithmeticException overflow) {
+                        hash = hash * MULTIPLIER + exceptionCode(overflow);
+                    }
+                }
+            }
+        }
+        return hash;
+    }
+
+    private static long exceptionCode(ArithmeticException failure) {
+        String message = failure.getMessage();
+        return Long.MIN_VALUE + (message == null ? 0L : message.hashCode() & 0xffffffffL);
     }
 }

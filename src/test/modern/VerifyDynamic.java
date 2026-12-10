@@ -9,6 +9,7 @@ import java.lang.reflect.Modifier;
 
 public final class VerifyDynamic {
     private static int links;
+    private static int constants;
     private static MutableCallSite changeable;
 
     private VerifyDynamic() {}
@@ -47,6 +48,36 @@ public final class VerifyDynamic {
                 if (links != 3) throw new AssertionError("relinked failed site", expected);
             }
         }
-        System.out.println("lazy linkage, mutable dispatch, reference identity and failure replay verified");
+        verifyConstants();
+        System.out.println("lazy linkage, mutable dispatch, shared constants, reference identity and failure replay verified");
+    }
+
+    public static Object constant(MethodHandles.Lookup caller, String name, Class<?> type, int marker) {
+        if (caller.lookupClass() != DynamicSites.class) throw new AssertionError("wrong constant caller");
+        constants++;
+        if (name.equals("wide") && type == long.class && marker == 41) return (1L << 37) + marker;
+        if (marker != 7) throw new AssertionError("wrong constant argument");
+        if (name.equals("leaf") && type == int.class) return 41;
+        if (name.equals("reference") && type == String.class) return new String(new char[] {'o', 'k'});
+        if (name.equals("failure") && type == int.class) throw new IllegalStateException("expected constant failure");
+        throw new AssertionError(name);
+    }
+
+    private static void verifyConstants() {
+        if (constants != 0 || DynamicSites.calcConstantLong() != (1L << 37) + 41 || constants != 2)
+            throw new AssertionError("lazy nested constant linkage");
+        if (DynamicSites.calcConstantInt() != 41 || constants != 2)
+            throw new AssertionError("shared nested constant linkage");
+        String constant = DynamicSites.calcConstantReference();
+        if (!constant.equals("ok") || DynamicSites.calcSharedReference() != constant || constants != 3)
+            throw new AssertionError("reference constant identity");
+        for (int i = 0; i < 2; i++) {
+            try {
+                DynamicSites.calcConstantFailure();
+                throw new AssertionError("failed constant bootstrap succeeded");
+            } catch (BootstrapMethodError expected) {
+                if (constants != 4) throw new AssertionError("relinked failed constant", expected);
+            }
+        }
     }
 }

@@ -201,8 +201,7 @@ public final class MethodCompiler {
         boolean rebuild = !method.tryCatchBlocks.isEmpty();
         for (AbstractInsnNode instruction : method.instructions) {
             if (rebuild) break;
-            rebuild = JvmBridges.requiresBridge(owner, instruction)
-                || customDynamic && instruction instanceof InvokeDynamicInsnNode;
+            rebuild = JvmBridges.requiresBridge(owner, instruction, customDynamic);
         }
         return rebuild ? compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed,
             null, customDynamic).bridges() : List.of();
@@ -236,7 +235,7 @@ public final class MethodCompiler {
         int monitorDepth = MonitorPlan.verify(method, frames, handlers);
         var callbacks = bridges == null ? Map.<AbstractInsnNode, JvmBridges.BoxedCallback>of() : bridges.boxedCallbacks();
         // A boxed value and the callback result stay on the JVM stack in a combined bridge.
-        int baseCapacity = referenceCapacity(owner, method, frames) - 2 * callbacks.size();
+        int baseCapacity = referenceCapacity(owner, method, frames, bridges) - 2 * callbacks.size();
         var backEdges = ReferenceLocals.backEdges(method);
         var locals = ReferenceLocals.plan(method, frames, baseCapacity > 2 || handlers.retainsThrowable(), backEdges);
         var lookups = new CallLookups(owner, method, backEdges);
@@ -449,7 +448,7 @@ public final class MethodCompiler {
             case BIPUSH, SIPUSH -> line(code, out + ".i = " + ((IntInsnNode) insn).operand + ";");
             case LDC -> {
                 var constant = (LdcInsnNode) insn;
-                Type type = JvmBridges.linkedConstantType(constant);
+                Type type = bridges == null ? JvmBridges.linkedConstantType(constant) : bridges.constantType(constant);
                 String text = stringSeed == null ? null : JvmBridges.stringLiteral(constant);
                 if (text != null && (constant.cst instanceof String || (owner.version & 0xffff) >= V21)) {
                     lookups.protectedStrings++;
@@ -959,7 +958,7 @@ public final class MethodCompiler {
             && (isNull(receiver) || Type.getObjectType(owner.name).equals(receiver)));
     }
 
-    private static int referenceCapacity(ClassNode owner, MethodNode method, Frame<BasicValue>[] frames) {
+    private static int referenceCapacity(ClassNode owner, MethodNode method, Frame<BasicValue>[] frames, JvmBridges bridges) {
         int produced = 0;
         for (AbstractInsnNode instruction : method.instructions) {
             int opcode = instruction.getOpcode();
@@ -969,7 +968,10 @@ public final class MethodCompiler {
                 if (frame != null && !isIdentityCast(owner, (TypeInsnNode) instruction,
                     frame.getStack(frame.getStackSize() - 1).getType())) produced++;
             }
-            else if (instruction instanceof LdcInsnNode constant && JvmBridges.linkedConstantType(constant) != null) produced++;
+            else if (instruction instanceof LdcInsnNode constant) {
+                Type type = bridges == null ? JvmBridges.linkedConstantType(constant) : bridges.constantType(constant);
+                if (type != null) produced++;
+            }
             else if (instruction instanceof InvokeDynamicInsnNode) produced++;
             else if (instruction instanceof FieldInsnNode member
                 && (member.getOpcode() == GETFIELD || member.getOpcode() == GETSTATIC)) {
@@ -1209,13 +1211,14 @@ public final class MethodCompiler {
             for (int i = 0; i < parameters.length; i++)
                 parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
-            String customFunction = insn.owner.equals(owner.name) ? null : customIntrinsics.function(insn);
-            String intrinsic = customFunction == null ? integerIntrinsic(insn, firstArgument)
-                : customIntrinsic(customFunction, firstArgument, parameters, Type.getReturnType(insn.desc));
+            var custom = insn.owner.equals(owner.name) ? null : customIntrinsics.mapping(insn);
+            String intrinsic = custom == null ? integerIntrinsic(insn, firstArgument) : null;
             String guard = null;
             if (intrinsic == null) {
-                var lowering = PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1),
-                    stack(firstArgument + 2));
+                var lowering = custom == null
+                    ? PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1),
+                        stack(firstArgument + 2))
+                    : customIntrinsic(custom, firstArgument, insn.desc);
                 if (lowering != null) {
                     intrinsic = lowering.code();
                     guard = lowering.guard();
@@ -1224,7 +1227,17 @@ public final class MethodCompiler {
             String ready = intrinsic == null ? null : lookups.intrinsicSlot(instructionIndex);
             if (ready != null) {
                 line(code, "if (" + ready + (guard == null ? "" : " && " + guard) + ") {");
+                boolean jniEnv = custom != null && custom.jniEnv();
+                if (jniEnv)
+                    line(code, "    if ((*env)->PushLocalFrame(env, 16) < 0) { " + failure.get() + " }");
                 intrinsic.lines().forEach(statement -> line(code, "    " + statement));
+                if (jniEnv) {
+                    // PopLocalFrame is allowed with a pending exception. Drop the hook's local
+                    // references before handing that exception to the original call site's handlers.
+                    line(code, "    jboolean intrinsic_pending = (*env)->ExceptionCheck(env);");
+                    line(code, "    (*env)->PopLocalFrame(env, NULL);");
+                    line(code, "    if (intrinsic_pending) { " + failure.get() + " }");
+                }
                 line(code, "} else {");
             }
             // The first successful call at each loop site performs JVM linkage and class initialization.
@@ -1249,15 +1262,25 @@ public final class MethodCompiler {
             lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
     }
 
-    private static String customIntrinsic(String function, int firstArgument, Type[] parameters, Type result) {
-        var call = new StringBuilder(function).append('(');
+    private static PrimitiveIntrinsics.Lowering customIntrinsic(CustomIntrinsics.Mapping mapping,
+                                                               int firstArgument, String descriptor) {
+        Type[] parameters = Type.getArgumentTypes(descriptor);
+        var call = new StringBuilder(mapping.function()).append('(');
+        var guards = new ArrayList<String>();
+        if (mapping.jniEnv()) call.append("env");
         for (int i = 0; i < parameters.length; i++) {
-            if (i > 0) call.append(", ");
+            if (i > 0 || mapping.jniEnv()) call.append(", ");
             Type type = parameters[i];
-            call.append(narrowed(type, stack(firstArgument + i) + "." + field(type)));
+            String value = stack(firstArgument + i) + "." + field(type);
+            String argument = narrowed(type, value);
+            // A bridge can forward noncanonical int-stack values that the JNI ABI would truncate.
+            if (isNarrow(type)) guards.add(value + " == " + argument);
+            call.append(argument);
         }
         call.append(')');
-        return stack(firstArgument) + "." + field(result) + " = " + narrowed(result, call.toString()) + ";";
+        Type result = Type.getReturnType(descriptor);
+        String assignment = stack(firstArgument) + "." + field(result) + " = " + narrowed(result, call.toString()) + ";";
+        return new PrimitiveIntrinsics.Lowering(assignment, guards.isEmpty() ? null : String.join(" && ", guards));
     }
 
     private static String integerIntrinsic(MethodInsnNode call, int firstArgument) {

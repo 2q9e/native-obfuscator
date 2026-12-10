@@ -20,13 +20,20 @@ if "$tool" analyze "${selection[@]}" > "$work/default.jsonl" 2> "$work/default.e
     exit 1
 fi
 grep -q 'dynamic call-site linkage is not verified' "$work/default.jsonl" "$work/default.err"
+grep -q 'constant requires JVM linkage' "$work/default.jsonl" "$work/default.err"
+if "$tool" analyze --input "$work/input.jar" --include 'modern/DynamicSites#unsupportedConstantDepth*' \
+        --allow-custom-invokedynamic > "$work/deep.jsonl" 2> "$work/deep.err"; then
+    echo 'Overly deep dynamic constant unexpectedly accepted' >&2
+    exit 1
+fi
+grep -q 'constant requires JVM linkage' "$work/deep.jsonl" "$work/deep.err"
 "$tool" harden "${selection[@]}" --allow-custom-invokedynamic --output "$work/native.jar" "$@" > "$work/build.jsonl"
 "$tool" verify "${selection[@]}" --allow-custom-invokedynamic --staged "$work/native.jar" > "$work/verify.jsonl"
 "$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED -jar "$work/native.jar" native > "$work/native"
 cmp "$work/expected" "$work/native"
 "$tool" harden "${selection[@]}" --allow-custom-invokedynamic --native-vm-seed 42 --native-vm-mode register \
     --native-vm-fallback native --output "$work/fallback.jar" "$@" > "$work/fallback.jsonl"
-test "$(grep -c '"result":"native-vm-fallback"' "$work/fallback.jsonl")" = 3
+test "$(grep -c '"result":"native-vm-fallback"' "$work/fallback.jsonl")" = 8
 if "$tool" verify "${selection[@]}" --allow-custom-invokedynamic --native-vm-seed 42 --native-vm-mode dual \
         --native-vm-fallback native --staged "$work/fallback.jar" > "$work/wrong-mode.jsonl"; then
     echo 'Staged verification unexpectedly accepted different VM options' >&2

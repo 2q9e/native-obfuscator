@@ -1,6 +1,7 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 
@@ -15,6 +16,7 @@ public final class GenerateDynamic implements Opcodes {
         addSite(writer, "calcSwitch", "(I)I", ILOAD, IRETURN);
         addSite(writer, "calcReference", "(Ljava/lang/String;)Ljava/lang/String;", ALOAD, ARETURN);
         addSite(writer, "calcFailure", "()I", -1, IRETURN);
+        addConstants(writer);
         var target = writer.visitMethod(ACC_PRIVATE | ACC_STATIC, "target", "(I)I", null, null);
         target.visitCode();
         target.visitVarInsn(ILOAD, 0);
@@ -35,6 +37,31 @@ public final class GenerateDynamic implements Opcodes {
         Path output = Path.of(args[0], OWNER + ".class");
         Files.createDirectories(output.getParent());
         Files.write(output, writer.toByteArray());
+    }
+
+    private static void addConstants(ClassWriter writer) {
+        var bootstrap = new Handle(H_INVOKESTATIC, "modern/VerifyDynamic", "constant",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)Ljava/lang/Object;", false);
+        var leaf = new ConstantDynamic("leaf", "I", bootstrap, 7);
+        var reference = new ConstantDynamic("reference", "Ljava/lang/String;", bootstrap, 7);
+        addConstant(writer, "calcConstantInt", leaf, IRETURN);
+        addConstant(writer, "calcConstantLong", new ConstantDynamic("wide", "J", bootstrap, leaf), LRETURN);
+        addConstant(writer, "calcConstantReference", reference, ARETURN);
+        addConstant(writer, "calcSharedReference", reference, ARETURN);
+        addConstant(writer, "calcConstantFailure", new ConstantDynamic("failure", "I", bootstrap, 7), IRETURN);
+        var tooDeep = leaf;
+        for (int index = 0; index < 8; index++)
+            tooDeep = new ConstantDynamic("chain" + index, "I", bootstrap, tooDeep);
+        addConstant(writer, "unsupportedConstantDepth", tooDeep, IRETURN);
+    }
+
+    private static void addConstant(ClassWriter writer, String name, ConstantDynamic value, int result) {
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, "()" + value.getDescriptor(), null, null);
+        method.visitCode();
+        method.visitLdcInsn(value);
+        method.visitInsn(result);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
     }
 
     private static void addSite(ClassWriter writer, String name, String descriptor, int load, int result) {
