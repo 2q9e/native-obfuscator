@@ -68,17 +68,18 @@ final class Protector {
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
-                    Integer branches, String target, Long nativeBytes, String origin) {
+                    Integer branches, String target, Long nativeBytes, String origin, BridgeFootprint jvmBridges) {
         Decision(String method, String result, String reason) {
-            this(method, result, reason, null, null, null, null, null);
+            this(method, result, reason, null, null, null, null, null, null);
         }
 
         Decision(String method, String result, String reason, MethodMetrics metrics) {
-            this(method, result, reason, metrics, null);
+            this(method, result, reason, metrics, null, null);
         }
 
-        Decision(String method, String result, String reason, MethodMetrics metrics, String origin) {
-            this(method, result, reason, metrics.instructions, metrics.branches, null, null, origin);
+        Decision(String method, String result, String reason, MethodMetrics metrics, String origin,
+                 BridgeFootprint jvmBridges) {
+            this(method, result, reason, metrics.instructions, metrics.branches, null, null, origin, jvmBridges);
         }
     }
 
@@ -215,7 +216,7 @@ final class Protector {
                         ordinal++;
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
-                            required ? "generated" : "input"));
+                            required ? "generated" : "input", BridgeFootprint.measure(compiled.bridges())));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",
@@ -331,7 +332,7 @@ final class Protector {
                 if (config.reportNativeSizes)
                     selectedSymbols.forEach((symbol, method) -> nativeSizes.add(new Decision(method, "native-size",
                         result.sizes().containsKey(symbol) ? "" : "no linked symbol",
-                        null, null, target.key, result.sizes().get(symbol), null)));
+                        null, null, target.key, result.sizes().get(symbol), null, null)));
                 byte[] binary = build.binary();
                 if (binding != null) {
                     try {

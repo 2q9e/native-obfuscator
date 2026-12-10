@@ -70,6 +70,22 @@ the stack at a branch target can require retention.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
+### Measure the generated JVM code
+
+The `eligible` and `selected` JSON records include a `jvmBridges` object.
+It counts generated bridge methods, executable JVM instructions, and operations
+such as method calls, field accesses, allocations, dynamic call sites, and
+exception-table entries. The instruction total includes loads, returns, and
+other instructions used to pass values. The operation counts call out sites that
+often reveal more about the original method than that plumbing does.
+
+Use the report to compare native candidates and to see where a method marked
+as native still delegates behavior to Java. These counts describe the
+translation plan before optional JVM passes. They do not include retained
+application methods, JNI operations with no Java bridge, registration metadata,
+or operations performed by other methods called from a bridge. The counts are
+static and do not estimate call frequency or reverse-engineering effort.
+
 Native methods can reuse successful JNI method and field lookups within the
 same invocation. Repeated references to the same directly resolved member
 share a slot, including across branches. Individual lookup sites inside a loop

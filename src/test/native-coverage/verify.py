@@ -65,6 +65,15 @@ utilities = {d["method"] for d in decisions if d.get("result") == "analysis-util
 selected = {d["method"].split("#")[1].split("(")[0] for d in decisions
             if d.get("result") == "selected" and d["method"] not in utilities}
 assert selected == expected, {"unexpected": sorted(selected - expected), "missing": sorted(expected - selected)}
+bridge_surface = {d["method"].split("#")[1].split("(")[0]: d["jvmBridges"] for d in decisions
+                  if d.get("result") == "selected" and d["method"] not in utilities}
+assert bridge_surface["covFields"] == {"methods": 0, "instructions": 0, "operations": {}}, bridge_surface["covFields"]
+assert bridge_surface["covExternalSystemField"] == {
+    "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
+assert bridge_surface["covArrayInitializer"]["operations"] == {
+    "allocations": 2, "constructorCalls": 1}, bridge_surface["covArrayInitializer"]
+assert bridge_surface["covConcat"]["operations"] == {"dynamicCalls": 1}, bridge_surface["covConcat"]
+assert bridge_surface["covCatchArray"]["operations"]["catchEntries"] > 0, bridge_surface["covCatchArray"]
 declarations = run([executable("javap"), "-p", "-classpath", protected, *owners]).stdout
 native_declarations = set(re.findall(r"\bnative\b[^;]*?\b(cov\w+)\(", declarations))
 assert native_declarations == expected, declarations
