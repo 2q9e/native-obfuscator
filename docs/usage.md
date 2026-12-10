@@ -376,6 +376,30 @@ Add `--class-map path/to/classes.map` when you have verified aliases for interna
 The same remapping checks apply as in `protect`. Apply the map before native translation if it changes
 any owners or descriptors used by JNI.
 
+### Keep only file entries needed for distribution
+
+Use `--strict-paths` on the unsigned input JAR before adding native code or
+metadata decoys. It drops explicit ZIP directory entries and compacts class
+constant pools after removing debug metadata. It also removes common build
+provenance fields from the manifest, including `Build-Path` and `Built-By`.
+It rejects opaque class
+attributes and nested JARs or ZIPs, where cleanup cannot reliably inspect or
+rewrite the original paths. This mode preserves real resources and JVM
+metadata used for loading, reflection, and Mixin integration. Use it only if
+your application can run without explicit directory entries.
+
+```sh
+"$tool" strip-metadata --input build.jar --output clean.jar --strict-paths \
+  --class-map classes.map --path-rules original-paths.txt
+```
+
+With `--path-rules`, a match in a remaining entry name, class constant, known
+text resource, or native library prevents the tool from writing the output.
+List one exact literal per line. Include slash-separated package names,
+dotted names, and original source filenames as appropriate. Use `clean.jar`
+as the input to `protect` or `harden` and select methods by the new names.
+Omit metadata decoys and padding when you want the smallest name surface.
+
 ## Native targets
 
 | Platform | x64 | ARM64 |

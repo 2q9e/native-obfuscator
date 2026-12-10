@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -7,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.Manifest;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -14,6 +17,10 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
 final class DebugMetadata {
+    private static final String MANIFEST_PATH = "META-INF/MANIFEST.MF";
+    private static final List<Attributes.Name> BUILD_PROVENANCE = List.of(
+        "Created-By", "Built-By", "Build-Jdk", "Build-Jdk-Spec", "Build-Path", "Build-Directory"
+    ).stream().map(Attributes.Name::new).toList();
     private static final String GRADLE_CACHE = "previous-compilation-data.bin";
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final String KOTLIN_SOURCE_MAP = "Lkotlin/jvm/internal/SourceDebugExtension;";
@@ -21,16 +28,43 @@ final class DebugMetadata {
     private DebugMetadata() {}
 
     static Map<String, byte[]> strip(Map<String, byte[]> files) throws IOException {
+        return strip(files, false);
+    }
+
+    static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths) throws IOException {
         var fabric = FabricExclusions.from(files);
         var result = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
             String name = file.getKey();
             if (isGradleCache(name)) continue;
             byte[] bytes = file.getValue();
-            if (name.endsWith(".class")) bytes = stripClass(name, bytes, fabric);
+            if (strictPaths) {
+                if (name.endsWith("/")) {
+                    if (bytes.length != 0) throw new IOException("Strict path cleanup found a directory entry with data");
+                    continue;
+                }
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".jar") || lower.endsWith(".zip"))
+                    throw new IOException("Strict path cleanup requires nested archives to be handled separately");
+                if (lower.startsWith("meta-inf/synthetic-decoy--") || lower.startsWith("meta-inf/native-obfuscator/"))
+                    throw new IOException("Run strict path cleanup on the input JAR before adding native libraries or decoys");
+                if (name.equalsIgnoreCase(MANIFEST_PATH)) bytes = stripManifestProvenance(bytes);
+            }
+            if (name.endsWith(".class")) bytes = stripClass(name, bytes, fabric, strictPaths);
             result.put(name, bytes);
         }
         return result;
+    }
+
+    private static byte[] stripManifestProvenance(byte[] bytes) throws IOException {
+        var manifest = new Manifest(new ByteArrayInputStream(bytes));
+        boolean removed = false;
+        for (Attributes.Name attribute : BUILD_PROVENANCE)
+            removed |= manifest.getMainAttributes().remove(attribute) != null;
+        if (!removed) return bytes;
+        var output = new ByteArrayOutputStream(bytes.length);
+        manifest.write(output);
+        return output.toByteArray();
     }
 
     static boolean isGradleCache(String name) {
@@ -39,17 +73,19 @@ final class DebugMetadata {
     }
 
     static byte[] stripClass(String name, byte[] bytes, Map<String, String> fabric) throws IOException {
-        try {
-            return stripClass(bytes, fabric);
-        } catch (IOException | RuntimeException failure) {
-            throw new IOException("Invalid class metadata in " + name, failure);
-        }
+        return stripClass(name, bytes, fabric, false);
     }
 
-    private static byte[] stripClass(byte[] bytes, Map<String, String> fabric) throws IOException {
-        var reader = new ClassReader(bytes);
+    private static byte[] stripClass(String name, byte[] bytes, Map<String, String> fabric, boolean strictPaths)
+            throws IOException {
+        ClassReader reader;
         var node = new ClassNode();
-        reader.accept(node, 0);
+        try {
+            reader = new ClassReader(bytes);
+            reader.accept(node, 0);
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid class metadata in " + name, failure);
+        }
         boolean mixin = fabric.getOrDefault(node.name, "").startsWith("Mixin")
             || hasMixinAnnotation(node.visibleAnnotations) || hasMixinAnnotation(node.invisibleAnnotations);
 
@@ -58,7 +94,14 @@ final class DebugMetadata {
         if (node.attrs != null || node.fields.stream().anyMatch(field -> field.attrs != null)
             || node.methods.stream().anyMatch(method -> method.attrs != null)
             || node.recordComponents != null && node.recordComponents.stream().anyMatch(component -> component.attrs != null)) {
-            return new AttributeFilter(reader, bytes, mixin).strip();
+            if (strictPaths)
+                throw new IOException("Strict path cleanup cannot compact the constant pool of class " + name
+                    + " because it contains a custom attribute");
+            try {
+                return new AttributeFilter(reader, bytes, mixin).strip();
+            } catch (IOException | RuntimeException failure) {
+                throw new IOException("Invalid class metadata in " + name, failure);
+            }
         }
 
         node.sourceFile = null;
@@ -72,9 +115,13 @@ final class DebugMetadata {
                     method.instructions.remove(instruction);
             }
         }
-        var writer = new ClassWriter(0);
-        node.accept(writer);
-        return writer.toByteArray();
+        try {
+            var writer = new ClassWriter(0);
+            node.accept(writer);
+            return writer.toByteArray();
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid class metadata in " + name, failure);
+        }
     }
 
     private static boolean hasMixinAnnotation(List<AnnotationNode> annotations) {

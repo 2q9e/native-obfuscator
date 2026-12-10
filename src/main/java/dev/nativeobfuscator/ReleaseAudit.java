@@ -53,10 +53,6 @@ final class ReleaseAudit {
     }
 
     static Result scan(Path jar, Path rules, boolean scanNative, boolean scanPaths) throws IOException {
-        var literals = readRules(rules);
-        var matcher = new LiteralMatcher(literals);
-        var nativeMatcher = scanNative ? new LiteralMatcher(literals,
-            StandardCharsets.UTF_8, StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE) : null;
         Map<String, byte[]> entries;
         try {
             if (!Files.isRegularFile(jar)) throw new IOException("Expected a regular JAR file");
@@ -67,6 +63,14 @@ final class ReleaseAudit {
             throw new IOException("Could not read JAR for release audit");
         }
 
+        return scan(entries, rules, scanNative, scanPaths);
+    }
+
+    static Result scan(Map<String, byte[]> entries, Path rules, boolean scanNative, boolean scanPaths) throws IOException {
+        var literals = readRules(rules);
+        var matcher = new LiteralMatcher(literals);
+        var nativeMatcher = scanNative ? new LiteralMatcher(literals,
+            StandardCharsets.UTF_8, StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE) : null;
         var findings = new ArrayList<Finding>();
         var unscannedText = new ArrayList<String>();
         int classFiles = 0;

@@ -59,7 +59,7 @@ public final class Main {
                   native-obfuscator verify --input IN.jar --staged STAGED.jar --include 'pkg/Class#method*'
                   native-obfuscator apply --input IN.jar --staged STAGED.jar --output RELEASE.jar --include 'pkg/Class#method*' --confirm-overwrite
                   native-obfuscator restore --output RELEASE.jar
-                  native-obfuscator strip-metadata --input IN.jar --output OUT.jar [--class-map PATH]
+                  native-obfuscator strip-metadata --input IN.jar --output OUT.jar [--class-map PATH] [--strict-paths [--path-rules PATH]]
 
                 --include GLOB        Select an owner#name(descriptor) signature. Repeatable.
                 --hierarchy-jar PATH  Read dependency class headers for JVM call bridges. Repeatable.
@@ -292,14 +292,11 @@ public final class Main {
     }
 
     private static int runStripMetadata(String[] arguments) throws IOException {
-        var options = new HashMap<String, String>();
-        for (int index = 1; index < arguments.length; index += 2) {
-            String key = arguments[index];
-            if (!Set.of("--input", "--output", "--class-map").contains(key))
-                throw new IllegalArgumentException("Unknown option " + key);
-            if (index + 1 == arguments.length || options.putIfAbsent(key, arguments[index + 1]) != null)
-                throw new IllegalArgumentException("Expected one value for " + key);
-        }
+        var options = fileOptions(arguments, Set.of("--input", "--output", "--class-map", "--path-rules"),
+            Set.of("--strict-paths"));
+        boolean strictPaths = options.containsKey("--strict-paths");
+        if (!strictPaths && options.containsKey("--path-rules"))
+            throw new IllegalArgumentException("--path-rules requires --strict-paths");
         Path input = path(options, "--input");
         Path output = path(options, "--output");
         if (input.equals(output) || Files.exists(output) && Files.isSameFile(input, output))
@@ -310,7 +307,20 @@ public final class Main {
             throw new IOException("Strip metadata on the loader template and runtime before signing and wrapping");
         if (options.containsKey("--class-map"))
             files = ClassPaths.remap(files, ClassPaths.read(path(options, "--class-map")));
-        Archive.write(DebugMetadata.strip(files), output, false, source.storedNestedJars());
+        var cleaned = DebugMetadata.strip(files, strictPaths);
+        if (options.containsKey("--path-rules")) {
+            Path rules = path(options, "--path-rules");
+            if (rules.equals(output) || Files.exists(output) && Files.isSameFile(rules, output))
+                throw new IOException("Path rules and output must be different files");
+            var audit = ReleaseAudit.scan(cleaned, rules, true, true);
+            if (!audit.findings().isEmpty()) {
+                var first = audit.findings().getFirst();
+                throw new IOException("Strict path cleanup matched rule line " + first.ruleLine() + " in " + first.entry());
+            }
+            if (!audit.unscannedTextEntries().isEmpty())
+                throw new IOException("Strict path cleanup could not audit " + audit.unscannedTextEntries().getFirst());
+        }
+        Archive.write(cleaned, output, false, source.storedNestedJars());
         return 0;
     }
 

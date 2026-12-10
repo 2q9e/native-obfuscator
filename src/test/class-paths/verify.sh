@@ -253,6 +253,53 @@ assert entry('unkept.jar', 'q7/A8.class') != stripped, 'unkept class must be tra
 assert entry('kept.jar', 'q7/A8$C6.class') != entry('cleaned.jar', 'q7/A8$C6.class'), 'nested class must still be transformed'
 PYTHON
 
+printf 'Build-Path: /private/workspace/build\nBuilt-By: build-fixture\n' > "$work/build-manifest"
+"$jdk/jar" --update --file "$work/input.jar" --manifest "$work/build-manifest"
+printf 'sensitive/engine/\nHiddenLogic.java\nLauncher.java\n/private/workspace/\nbuild-fixture\n' > "$work/strict.rules"
+"$tool" strip-metadata --strict-paths --path-rules "$work/strict.rules" --class-map "$work/cleanup.map" \
+    --input "$work/input.jar" --output "$work/strict.jar"
+"$jdk/java" -Xverify:all -jar "$work/strict.jar" C6 D4 > "$work/strict-output"
+cmp "$work/expected" "$work/strict-output"
+"$tool" audit-release --input "$work/strict.jar" --rules "$work/strict.rules" --scan-paths > "$work/strict-audit.json"
+python3 - "$work" <<'PYTHON'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+work = Path(sys.argv[1])
+with ZipFile(work / 'strict.jar') as jar:
+    assert all(not entry.is_dir() for entry in jar.infolist())
+    assert jar.read('resource.txt') == b'runtime resource'
+    assert 'fixture/Launcher.class' in jar.namelist()
+with ZipFile(work / 'nested-input.jar', 'w') as jar:
+    jar.write(work / 'strict.jar', 'dependencies/embedded.JAR')
+PYTHON
+cp "$work/strict.jar" "$work/strict-existing.jar"
+if "$tool" strip-metadata --strict-paths --path-rules "$work/strict.rules" \
+    --input "$work/input.jar" --output "$work/strict-existing.jar" > "$work/strict-rejected.log" 2>&1; then
+    echo 'Strict cleanup accepted an original path in a required class name' >&2
+    exit 1
+fi
+grep -q 'Strict path cleanup matched rule line 1' "$work/strict-rejected.log"
+cmp "$work/strict.jar" "$work/strict-existing.jar"
+if "$tool" strip-metadata --strict-paths --input "$work/nested-input.jar" \
+    --output "$work/strict-nested.jar" > "$work/strict-rejected.log" 2>&1; then
+    echo 'Strict cleanup accepted an unaudited nested archive' >&2
+    exit 1
+fi
+grep -q 'nested archives to be handled separately' "$work/strict-rejected.log"
+[[ ! -e "$work/strict-nested.jar" ]]
+
+"$tool" protect-jvm --input "$work/strict.jar" --output "$work/custom-attribute.jar" \
+    --metadata-decoy-seed 42 --metadata-decoy-count 0 > "$work/custom-attribute.jsonl"
+if "$tool" strip-metadata --strict-paths --input "$work/custom-attribute.jar" \
+    --output "$work/strict-custom.jar" > "$work/strict-rejected.log" 2>&1; then
+    echo 'Strict cleanup accepted a class with an opaque attribute' >&2
+    exit 1
+fi
+grep -q 'because it contains a custom attribute' "$work/strict-rejected.log"
+[[ ! -e "$work/strict-custom.jar" ]]
+
 if "$tool" strip-metadata --input "$work/input.jar" --output "$work/input.jar" > "$work/rejected.log" 2>&1; then
     echo 'In-place cleanup unexpectedly succeeded' >&2
     exit 1
