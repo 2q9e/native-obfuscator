@@ -42,7 +42,7 @@ final class Protector {
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
-                  Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed) {
+                  Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -56,7 +56,7 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null, null);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null, null, false);
         }
 
         Config withOutput(Path replacement) {
@@ -64,7 +64,7 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions, nativeVmSeed);
+                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -670,7 +670,7 @@ final class Protector {
 
     private static SerialVersionPolicy serialVersionPolicy(ClassNode node, ReferenceHierarchy hierarchy) {
         if ((node.access & (ACC_ENUM | ACC_RECORD)) != 0
-            || !hierarchy.provesSerializable(node.superName, node.interfaces))
+            || hierarchy.serialization(node.superName, node.interfaces) == ReferenceHierarchy.Serialization.NON_SERIALIZABLE)
             return SerialVersionPolicy.ANY_METHOD;
         var uidFields = node.fields.stream().filter(field -> field.name.equals("serialVersionUID")).toList();
         if (uidFields.size() == 1) {

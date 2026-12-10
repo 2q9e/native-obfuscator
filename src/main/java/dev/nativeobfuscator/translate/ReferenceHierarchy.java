@@ -54,22 +54,31 @@ public final class ReferenceHierarchy {
         digest.update(bytes);
     }
 
-    public boolean provesSerializable(String superName, List<String> interfaces) {
-        var pending = new ArrayDeque<String>();
+    public enum Serialization { SERIALIZABLE, NON_SERIALIZABLE, UNKNOWN }
+
+    public Serialization serialization(String superName, List<String> interfaces) {
+        var pending = new ArrayDeque<>(interfaces);
         var visited = new HashSet<String>();
-        List<String> ancestors = new ArrayList<>(interfaces);
-        if (superName != null) ancestors.addFirst(superName);
-        while (true) {
-            for (String ancestor : ancestors) {
-                if (ancestor.equals("java/io/Serializable") || ancestor.equals("java/io/Externalizable")) return true;
-                if (!ancestor.equals("java/lang/Object") && visited.size() < SERIALIZATION_ANCESTOR_LIMIT
-                    && visited.add(ancestor)) pending.addLast(ancestor);
+        if (superName != null) pending.addFirst(superName);
+        boolean incomplete = false;
+        while (!pending.isEmpty()) {
+            String ancestor = pending.removeFirst();
+            if (ancestor.equals("java/io/Serializable") || ancestor.equals("java/io/Externalizable"))
+                return Serialization.SERIALIZABLE;
+            if (ancestor.equals("java/lang/Object") || visited.contains(ancestor)) continue;
+            if (visited.size() >= SERIALIZATION_ANCESTOR_LIMIT) {
+                incomplete = true;
+                continue;
             }
-            if (pending.isEmpty()) return false;
-            String current = pending.removeFirst();
-            ancestors = parents.get(current);
-            if (ancestors == null) ancestors = platformParents(current, false);
+            visited.add(ancestor);
+            var supers = parents.get(ancestor);
+            if (supers == null) {
+                supers = platformParents(ancestor, false);
+                if (supers.isEmpty()) incomplete = true;
+            }
+            pending.addAll(supers);
         }
+        return incomplete ? Serialization.UNKNOWN : Serialization.NON_SERIALIZABLE;
     }
 
     private List<String> platformParents(String name, boolean referenceProof) {

@@ -34,8 +34,9 @@ Every JNI lookup or potentially throwing operation checks for a pending exceptio
 
 The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, custom `ConstantDynamic` bootstraps, and dynamic calls outside the supported bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
 
-For classes with a proven `Serializable` or `Externalizable` ancestor, native
-conversion follows the unsupported policy when it would change the default
+For classes with a `Serializable` or `Externalizable` ancestor, or when
+ancestry cannot be established, native conversion follows the unsupported
+policy when it could change the default
 `serialVersionUID`. The UID calculation includes the modifiers of non-private
 methods and the presence of a class initializer. A private method remains
 eligible when the class already has an initializer for native registration to

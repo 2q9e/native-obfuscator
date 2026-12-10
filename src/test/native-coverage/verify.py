@@ -167,7 +167,8 @@ for owner, method in (("Inherited", "rejectDefaultInherited"), ("PlatformInherit
                              "--unsupported", "retain", "--padding", "off"]
     unresolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options).stdout)
     resolved_serialization = json.loads(run(tool + ["analyze"] + serialization_options + split_linkage).stdout)
-    assert unresolved_serialization["result"] == "eligible", unresolved_serialization
+    assert unresolved_serialization["result"] == "retained", unresolved_serialization
+    assert unresolved_serialization["reason"] == retained[method], unresolved_serialization
     assert resolved_serialization["result"] == "retained", resolved_serialization
     assert resolved_serialization["reason"] == retained[method], resolved_serialization
 run(tool + ["harden", "--output", split_protected] + split_options + split_linkage + flags)
@@ -223,6 +224,20 @@ run_serialization(protected, "read", original_stream)
 run_serialization(protected, "write", protected_stream)
 run_serialization(original, "read", protected_stream)
 assert protected_stream.read_bytes() == original_stream.read_bytes(), "Cross-build serialization bytes differ"
+
+# Protect a class in the same archive without providing the serialization ancestors to the tool.
+# The manifest makes those ancestors available to the application at runtime.
+unknown_output = work / "serialization-unknown-ancestry.jar"
+unknown_options = ["--input", split_input, "--output", unknown_output, "--padding", "off",
+                   "--include", "Coverage#covHierarchyReceiver*",
+                   "--include", "SerializationCoverage$Inherited#rejectDefaultInherited()I",
+                   "--include", "SerializationCoverage$PlatformInherited#rejectDefaultPlatformIndirect()I"]
+run(tool + ["harden"] + unknown_options + ["--unsupported", "fail"] + flags, expected=1)
+assert not unknown_output.exists(), "A strict build wrote output despite unknown serialization ancestry"
+run(tool + ["harden"] + unknown_options + ["--unsupported", "retain"] + flags)
+run_serialization(unknown_output, "read", original_stream)
+run_serialization(unknown_output, "write", protected_stream)
+assert protected_stream.read_bytes() == original_stream.read_bytes(), "Unknown ancestry changed serialized bytes"
 summary = {"malformedOperandChecks": 13, "randomizedNativeCalls": 20000, "selectedMethods": len(selected), "retainedMethods": retained, "outcomesCompared": len(original_result.stdout.splitlines()), "result": "pass", "compilerArguments": flags}
 (work / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary, indent=2))
