@@ -22,6 +22,7 @@ import org.objectweb.asm.ConstantDynamic;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 
 import static org.objectweb.asm.Opcodes.*;
@@ -29,8 +30,8 @@ import static org.objectweb.asm.Opcodes.*;
 /** Compile with the installed distribution's libraries on the classpath, then run
  *  with a working directory argument followed by any native compiler flags. */
 public final class ArrayJoinTest {
-    private static final String NATIVE_METHODS = "abcdefghi";
-    private static final Map<String, String> RETAINED = Map.of("j", "constant requires JVM linkage");
+    private static final String NATIVE_METHODS = "abcdefghij";
+    private static final Map<String, String> RETAINED = Map.of("k", "constant requires JVM linkage");
 
     private static MethodVisitor start(ClassWriter writer, String name, String descriptor) {
         MethodVisitor method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, descriptor, null, null);
@@ -146,6 +147,12 @@ public final class ArrayJoinTest {
         var bootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "explicitCast",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;", false);
         method.visitLdcInsn(new ConstantDynamic("x", "I", bootstrap, 41));
+        finish(method, IRETURN);
+
+        method = start(writer, "k", "()I");
+        var getStaticFinal = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "getStaticFinal",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/Object;", false);
+        method.visitLdcInsn(new ConstantDynamic("MAX_VALUE", "I", getStaticFinal, Type.getType(Integer.class)));
         finish(method, IRETURN);
 
         writer.visitEnd();
@@ -340,6 +347,7 @@ public final class ArrayJoinTest {
             outcome(methods.get("i"), repeated, repeated.length);
             outcome(methods.get("i"), null, 0);
             outcome(methods.get("j"));
+            outcome(methods.get("k"));
         }
     }
 }

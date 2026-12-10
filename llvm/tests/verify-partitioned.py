@@ -27,6 +27,10 @@ def bodies(ir):
 
 
 def instructions(objdump, binary, symbol):
+    # 64-bit Mach-O uses an underscore on external C symbols in both objects and executables.
+    with binary.open("rb") as stream:
+        if stream.read(4) in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
+            symbol = "_" + symbol
     output, _ = run(objdump, "-d", f"--disassemble-symbols={symbol}", binary)
     # Keep the encoded instruction bytes and discard load addresses.
     values = [match.group(1).split("\t")[0].strip()
@@ -168,7 +172,7 @@ def test(args, work):
         for target in TARGETS:
             base_obj = object_file(original, f"original-{target}", target)
             transformed_obj = object_file(selected, f"partitioned-{target}", target)
-            symbol = ("_" if "apple" in target else "") + "method_partition_switch"
+            symbol = "method_partition_switch"
             assert instructions(tool("llvm-objdump"), base_obj, symbol) != instructions(
                 tool("llvm-objdump"), transformed_obj, symbol), target
             print(f"{target}: function object code changed")
