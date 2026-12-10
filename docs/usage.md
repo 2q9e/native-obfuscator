@@ -179,11 +179,13 @@ Class annotation selection still leaves initializers out.
 
 Use the experimental `--native-vm-seed 42` to virtualize explicitly selected static integer
 kernels. The seed controls the instruction encoding. The generated native
-function executes a custom instruction stream. This mode supports methods with only `int` parameters and an `int` result,
+function executes a custom instruction stream. This mode supports methods with `int` and `long` parameters and results,
 up to 256 executable instructions and 64 stack slots and local slots each.
-It handles integer conditional branches, backward jumps, and multiple returns.
-The compiler checks stack depth and local initialization across all reachable
-paths. Switch instructions and exception handlers remain unsupported.
+It handles conditional branches, backward jumps, dense and sparse switches,
+and multiple returns. The compiler checks stack types, depth, and local
+initialization across reachable paths. Some adjacent local loads share one
+dispatch, with the operand encoding selected by the seed. Calls and exception
+handlers remain unsupported.
 It handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and category-1 stack operations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.

@@ -40,9 +40,32 @@ public final class VirtualFixture {
         return acc;
     }
 
-    static int unsupportedSwitch(int x) {
+    static int vmPair(int a, int b) { return a - b; }
+
+    static int vmDense(int x) {
         return switch (x) { case 0 -> 5; case 1 -> 7; case 2 -> 9; default -> -1; };
     }
+
+    static int vmSparse(int x, int y) {
+        int sum = switch (x) {
+            case Integer.MIN_VALUE -> y;
+            case -1024 -> y * 3;
+            case 200_000 -> y ^ x;
+            case Integer.MAX_VALUE -> y - x;
+            default -> y + x;
+        };
+        return sum ^ x;
+    }
+
+    static long vmWide(long a, long b, int distance) {
+        long product = a * 0x1234abcd98765432L;
+        long shifted = (b >>> distance) ^ (product >> -distance) ^ (a << distance);
+        return a < b ? shifted + (int)a : -(shifted - distance);
+    }
+
+    static long vmWideDivide(long a, long b) { return a / b; }
+    static long vmWideRemainder(long a, long b) { return a % b; }
+    static int unsupportedCall(int x) { return Math.abs(x); }
 
     public static void main(String[] args) {
         boolean expectedNative = args.length == 1;
@@ -72,6 +95,7 @@ public final class VirtualFixture {
             checkNarrowingAndIncrement(a);
             for (int b : edges) {
                 checkDivision(a, b);
+                require(vmPair(a, b) == a - b, "fused local loads");
                 checksum = checksum * 31 + vmBranch(a, b);
                 checksum = checksum * 31 + vmLoop(a, b);
             }
@@ -82,6 +106,19 @@ public final class VirtualFixture {
             checkDivision(a, random.nextInt());
         }
 
+        for (int a : new int[]{Integer.MIN_VALUE, -1024, -1, 0, 1, 2, 3, 200_000, Integer.MAX_VALUE}) {
+            checksum = checksum * 31 + vmDense(a);
+            for (int b : edges) checksum = checksum * 31 + vmSparse(a, b);
+        }
+        for (int i = 0; i < 2048; i++) {
+            long a = random.nextLong(), b = random.nextLong();
+            int distance = random.nextInt();
+            checksum = checksum * 31 + vmWide(a, b, distance);
+            checkWideDivision(a, b);
+        }
+        for (long a : new long[]{Long.MIN_VALUE, Long.MAX_VALUE, 0, -1, 1})
+            for (long b : new long[]{Long.MIN_VALUE, Long.MAX_VALUE, 0, -1, 1})
+                checkWideDivision(a, b);
         System.out.println(checksum);
 
         long stackChecksum = 0;
@@ -99,6 +136,23 @@ public final class VirtualFixture {
             stackChecksum = stackChecksum * 31 + StackFixture.vmDup2X2(a, b, c, d);
         }
         System.out.println(stackChecksum);
+    }
+
+    private static void checkWideDivision(long a, long b) {
+        if (b != 0) {
+            require(vmWideDivide(a, b) == a / b, "ldiv");
+            require(vmWideRemainder(a, b) == a % b, "lrem");
+        } else {
+            for (var op : new java.util.function.LongBinaryOperator[]{
+                    VirtualFixture::vmWideDivide, VirtualFixture::vmWideRemainder}) {
+                try {
+                    op.applyAsLong(a, 0);
+                    throw new AssertionError("missing ArithmeticException");
+                } catch (ArithmeticException expected) {
+                    require("/ by zero".equals(expected.getMessage()), "long zero-divisor message");
+                }
+            }
+        }
     }
 
     private static void checkNarrowingAndIncrement(int a) {

@@ -67,7 +67,7 @@ public final class Main {
                 --native-optimization MODE  speed (default) or size.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
-                --native-vm-seed UINT64    Virtualize selected straight-line static int kernels.
+                --native-vm-seed UINT64    Virtualize selected static int and long kernels.
                 --native-layout MODE  separate (default) or bundle.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,

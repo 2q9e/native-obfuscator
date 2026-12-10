@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
@@ -19,8 +20,14 @@ import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.LineNumberNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.BasicValue;
+import org.objectweb.asm.tree.analysis.BasicVerifier;
 
 import static org.objectweb.asm.Opcodes.*;
 
@@ -39,7 +46,11 @@ public final class IntegerVm {
         NOP(0, 0), POP(1, 0), POP2(2, 0), SWAP(2, 2),
         DUP(1, 2), DUP_X1(2, 3), DUP_X2(3, 4), DUP2(2, 4), DUP2_X1(3, 5), DUP2_X2(4, 6),
         JUMP(0, 0), EQ_ZERO(1, 0), NE_ZERO(1, 0), LT_ZERO(1, 0), GE_ZERO(1, 0), GT_ZERO(1, 0), LE_ZERO(1, 0),
-        EQ(2, 0), NE(2, 0), LT(2, 0), GE(2, 0), GT(2, 0), LE(2, 0);
+        EQ(2, 0), NE(2, 0), LT(2, 0), GE(2, 0), GT(2, 0), LE(2, 0), SWITCH(1, 0), LOAD_PAIR(0, 2), LOAD_PAIR_REVERSED(0, 2),
+        LONG_CONSTANT(0, 1), LONG_LOAD(0, 1), LONG_STORE(1, 0), LONG_RETURN(1, 0),
+        LONG_ADD(2, 1), LONG_SUBTRACT(2, 1), LONG_MULTIPLY(2, 1), LONG_DIVIDE(2, 1), LONG_REMAINDER(2, 1),
+        LONG_AND(2, 1), LONG_OR(2, 1), LONG_XOR(2, 1), LONG_LEFT(2, 1), LONG_RIGHT(2, 1), LONG_UNSIGNED(2, 1),
+        LONG_NEGATE(1, 1), LONG_COMPARE(2, 1), INT_TO_LONG(1, 1), LONG_TO_INT(1, 1);
 
         final int pops;
         final int pushes;
@@ -48,9 +59,26 @@ public final class IntegerVm {
             this.pops = pops;
             this.pushes = pushes;
         }
+
+        boolean wide() {
+            return ordinal() >= LONG_CONSTANT.ordinal();
+        }
+
+        boolean stackPermutation() {
+            return ordinal() >= POP.ordinal() && ordinal() <= DUP2_X2.ordinal();
+        }
+
+        boolean jumps() {
+            return ordinal() >= JUMP.ordinal() && ordinal() <= LE.ordinal();
+        }
     }
 
     private record Instruction(Op op, int operand) {}
+    private record SwitchTable(int fallback, int[] keys, int[] targets) {}
+    private record Program(List<Instruction> instructions, List<SwitchTable> switches, List<Long> constants) {}
+    private record Signature(String arguments, char result, int localSlots) {
+        boolean wide() { return result == 'J' || arguments.indexOf('J') >= 0; }
+    }
     private record State(int depth, long initialized) {}
 
     private IntegerVm() {}
@@ -63,9 +91,9 @@ public final class IntegerVm {
         if (method.tryCatchBlocks != null && !method.tryCatchBlocks.isEmpty())
             throw new Unsupported("integer VM does not support exception handlers");
 
-        int parameters = parameterCount(method.desc);
+        Signature signature = signature(method.desc);
         if (method.instructions == null || method.maxStack < 0 || method.maxStack > MAX_STACK
-            || method.maxLocals < parameters || method.maxLocals > MAX_LOCALS)
+            || method.maxLocals < signature.localSlots() || method.maxLocals > MAX_LOCALS)
             throw new Unsupported("invalid or oversized integer VM method limits");
 
         var source = new ArrayList<AbstractInsnNode>();
@@ -81,14 +109,70 @@ public final class IntegerVm {
             }
         }
 
-        var program = new ArrayList<Instruction>(source.size());
-        for (var insn : source) program.add(decode(insn, method.maxLocals, labels, source.size()));
-        int peak = verify(program, source, parameters, method.maxStack);
-        return new Compilation(emit(symbol, seed, parameters, method.maxLocals, peak, program), List.of());
+        var instructions = new ArrayList<Instruction>(source.size());
+        var switches = new ArrayList<SwitchTable>();
+        var constants = new ArrayList<Long>();
+        int switchEntries = 0;
+        for (var insn : source) {
+            if (insn instanceof TableSwitchInsnNode || insn instanceof LookupSwitchInsnNode) {
+                SwitchTable table = switchTable(insn, labels, source.size());
+                switchEntries += table.keys().length;
+                if (switchEntries > MAX_TREE_NODES) throw new Unsupported("integer VM switch entry limit exceeded");
+                instructions.add(new Instruction(Op.SWITCH, switches.size()));
+                switches.add(table);
+            } else {
+                instructions.add(decode(insn, method.maxLocals, labels, source.size(), constants));
+            }
+        }
+        var program = new Program(instructions, switches, constants);
+        boolean wide = signature.wide() || instructions.stream().anyMatch(insn -> insn.op().wide());
+        int peak = wide ? verifyWide(owner, method, source, instructions, signature)
+            : verify(program, source, signature.localSlots(), method.maxStack);
+        Program optimized = fuse(program, seed ^ symbol.hashCode());
+        return new Compilation(emit(symbol, seed, signature, method.maxLocals, peak, wide, optimized), List.of());
     }
 
-    private static int verify(List<Instruction> program, List<AbstractInsnNode> source, int parameters, int maxStack)
+    private static int verifyWide(ClassNode owner, MethodNode method, List<AbstractInsnNode> source,
+                                  List<Instruction> instructions, Signature signature) throws Unsupported {
+        // Analyze JVM value categories before choosing the VM's one-cell-per-value representation.
+        try {
+            var frames = new Analyzer<>(new BasicVerifier()).analyze(owner.name, method);
+            int peak = 0;
+            boolean returned = false;
+            for (int pc = 0; pc < source.size(); pc++) {
+                var frame = frames[method.instructions.indexOf(source.get(pc))];
+                if (frame == null) throw new Unsupported("integer VM contains unreachable instructions");
+                Op op = instructions.get(pc).op();
+                int words = 0;
+                for (int i = 0; i < frame.getStackSize(); i++) {
+                    BasicValue value = frame.getStack(i);
+                    if (value != BasicValue.INT_VALUE && value != BasicValue.LONG_VALUE)
+                        throw new Unsupported("integer VM stack has incompatible types at control-flow join");
+                    words += value.getSize();
+                }
+                if (words > method.maxStack) throw new Unsupported("integer VM stack exceeds declared maxStack");
+                peak = Math.max(peak, frame.getStackSize());
+                if (op.stackPermutation()) {
+                    for (int i = frame.getStackSize() - op.pops; i < frame.getStackSize(); i++)
+                        if (i < 0 || frame.getStack(i) != BasicValue.INT_VALUE)
+                            throw new Unsupported("integer VM stack permutations require category-1 operands");
+                }
+                if (op == Op.RETURN || op == Op.LONG_RETURN) {
+                    if (frame.getStackSize() != 1 || (op == Op.LONG_RETURN) != (signature.result() == 'J'))
+                        throw new Unsupported("integer VM return does not match its signature");
+                    returned = true;
+                }
+            }
+            if (!returned) throw new Unsupported("integer VM requires a reachable return");
+            return peak;
+        } catch (AnalyzerException failure) {
+            throw new Unsupported("integer VM type verification failed: " + failure.getMessage());
+        }
+    }
+
+    private static int verify(Program vm, List<AbstractInsnNode> source, int parameters, int maxStack)
         throws Unsupported {
+        var program = vm.instructions();
         if (program.isEmpty()) throw new Unsupported("integer VM requires a reachable IRETURN");
         var states = new State[program.size()];
         var pending = new ArrayDeque<Integer>();
@@ -119,8 +203,14 @@ public final class IntegerVm {
                 continue;
             }
             var next = new State(depth, initialized);
-            if (op.ordinal() >= Op.JUMP.ordinal()) merge(states, pending, insn.operand(), next);
-            if (op != Op.JUMP) merge(states, pending, pc + 1, next);
+            if (op == Op.SWITCH) {
+                SwitchTable table = vm.switches().get(insn.operand());
+                merge(states, pending, table.fallback(), next);
+                for (int target : table.targets()) merge(states, pending, target, next);
+            } else {
+                if (op.jumps()) merge(states, pending, insn.operand(), next);
+                if (op != Op.JUMP) merge(states, pending, pc + 1, next);
+            }
         }
         if (!returned) throw new Unsupported("integer VM requires a reachable IRETURN");
         if (Arrays.stream(states).anyMatch(state -> state == null))
@@ -142,25 +232,112 @@ public final class IntegerVm {
         pending.addLast(pc);
     }
 
-    private static int parameterCount(String descriptor) throws Unsupported {
-        if (descriptor == null || !descriptor.startsWith("(") || !descriptor.endsWith(")I"))
-            throw new Unsupported("integer VM requires an (I...)I descriptor");
-        int parameters = descriptor.length() - 3;
-        if (parameters > MAX_LOCALS) throw new Unsupported("integer VM parameter limit exceeded");
-        for (int i = 1; i <= parameters; i++) {
-            if (descriptor.charAt(i) != 'I') throw new Unsupported("integer VM requires an (I...)I descriptor");
+    private static SwitchTable switchTable(AbstractInsnNode insn, Map<LabelNode, Integer> labels, int size)
+        throws Unsupported {
+        LabelNode fallback;
+        List<LabelNode> cases;
+        int[] keys;
+        if (insn instanceof TableSwitchInsnNode dense) {
+            long count = (long)dense.max - dense.min + 1;
+            if (count < 1 || count > MAX_TREE_NODES || count != dense.labels.size())
+                throw new Unsupported("invalid or oversized integer VM tableswitch");
+            fallback = dense.dflt;
+            cases = dense.labels;
+            keys = new int[(int)count];
+            for (int i = 0; i < keys.length; i++) keys[i] = dense.min + i;
+        } else {
+            var sparse = (LookupSwitchInsnNode)insn;
+            if (sparse.keys.size() > MAX_TREE_NODES || sparse.keys.size() != sparse.labels.size())
+                throw new Unsupported("invalid or oversized integer VM lookupswitch");
+            fallback = sparse.dflt;
+            cases = sparse.labels;
+            keys = new int[sparse.keys.size()];
+            for (int i = 0; i < keys.length; i++) {
+                keys[i] = sparse.keys.get(i);
+                if (i > 0 && keys[i] <= keys[i - 1])
+                    throw new Unsupported("integer VM lookupswitch keys must increase");
+            }
         }
-        return parameters;
+        int[] targets = new int[keys.length];
+        for (int i = 0; i < targets.length; i++) targets[i] = target(labels, cases.get(i), size);
+        return new SwitchTable(target(labels, fallback, size), keys, targets);
     }
 
-    private static Instruction decode(AbstractInsnNode insn, int locals, Map<LabelNode, Integer> labels, int size)
-        throws Unsupported {
+    private static int target(Map<LabelNode, Integer> labels, LabelNode label, int size) throws Unsupported {
+        Integer pc = labels.get(label);
+        if (pc == null || pc >= size) throw new Unsupported("invalid integer VM jump target");
+        return pc;
+    }
+
+    private static Program fuse(Program program, long seed) {
+        var source = program.instructions();
+        var entry = new BitSet(source.size());
+        for (var instruction : source)
+            if (instruction.op().jumps()) entry.set(instruction.operand());
+        for (var table : program.switches()) {
+            entry.set(table.fallback());
+            for (int target : table.targets()) entry.set(target);
+        }
+        var random = new SplittableRandom(seed);
+        int[] remap = new int[source.size()];
+        var fused = new ArrayList<Instruction>(source.size());
+        for (int i = 0; i < source.size(); i++) {
+            remap[i] = fused.size();
+            var first = source.get(i);
+            if (first.op() == Op.LOAD && i + 1 < source.size() && !entry.get(i + 1)
+                && source.get(i + 1).op() == Op.LOAD) {
+                int second = source.get(++i).operand();
+                boolean reverse = random.nextBoolean();
+                fused.add(reverse
+                    ? new Instruction(Op.LOAD_PAIR_REVERSED, second | (first.operand() << 8))
+                    : new Instruction(Op.LOAD_PAIR, first.operand() | (second << 8)));
+            } else {
+                fused.add(first);
+            }
+        }
+        fused.replaceAll(insn -> insn.op().jumps()
+            ? new Instruction(insn.op(), remap[insn.operand()]) : insn);
+        var tables = new ArrayList<SwitchTable>();
+        for (var table : program.switches()) {
+            int[] targets = Arrays.stream(table.targets()).map(pc -> remap[pc]).toArray();
+            tables.add(new SwitchTable(remap[table.fallback()], table.keys(), targets));
+        }
+        return new Program(fused, tables, program.constants());
+    }
+
+    private static Signature signature(String descriptor) throws Unsupported {
+        if (descriptor == null || descriptor.length() < 3 || descriptor.charAt(0) != '('
+            || descriptor.charAt(descriptor.length() - 2) != ')')
+            throw new Unsupported("integer VM requires an int or long signature");
+        char result = descriptor.charAt(descriptor.length() - 1);
+        if (result != 'I' && result != 'J') throw new Unsupported("integer VM requires an int or long result");
+        String arguments = descriptor.substring(1, descriptor.length() - 2);
+        int slots = 0;
+        for (int i = 0; i < arguments.length(); i++) {
+            char argument = arguments.charAt(i);
+            if (argument != 'I' && argument != 'J')
+                throw new Unsupported("integer VM requires int or long arguments");
+            slots += argument == 'J' ? 2 : 1;
+            if (slots > MAX_LOCALS) throw new Unsupported("integer VM parameter limit exceeded");
+        }
+        return new Signature(arguments, result, slots);
+    }
+
+    private static Instruction decode(AbstractInsnNode insn, int locals, Map<LabelNode, Integer> labels, int size,
+                                      List<Long> constants) throws Unsupported {
         int opcode = insn.getOpcode();
         return switch (opcode) {
-            case ILOAD, ISTORE -> {
-                if (!(insn instanceof VarInsnNode local) || local.var < 0 || local.var >= locals)
+            case ILOAD, ISTORE, LLOAD, LSTORE -> {
+                boolean wide = opcode == LLOAD || opcode == LSTORE;
+                if (!(insn instanceof VarInsnNode local) || local.var < 0 || local.var >= locals - (wide ? 1 : 0))
                     throw new Unsupported("invalid integer VM local index");
-                yield new Instruction(opcode == ILOAD ? Op.LOAD : Op.STORE, local.var);
+                Op op = switch (opcode) {
+                    case ILOAD -> Op.LOAD;
+                    case ISTORE -> Op.STORE;
+                    case LLOAD -> Op.LONG_LOAD;
+                    default -> Op.LONG_STORE;
+                };
+                yield new Instruction(op, local.var);
             }
             case IINC -> {
                 if (!(insn instanceof IincInsnNode increment) || increment.var < 0 || increment.var >= locals)
@@ -178,12 +355,34 @@ public final class IntegerVm {
                 yield new Instruction(Op.CONSTANT, immediate.operand);
             }
             case LDC -> {
-                if (!(insn instanceof LdcInsnNode literal) || !(literal.cst instanceof Integer value))
-                    throw new Unsupported("integer VM LDC requires an integer constant");
-                yield new Instruction(Op.CONSTANT, value);
+                if (insn instanceof LdcInsnNode literal) {
+                    if (literal.cst instanceof Integer value) yield new Instruction(Op.CONSTANT, value);
+                    if (literal.cst instanceof Long value) yield longConstant(constants, value);
+                }
+                throw new Unsupported("integer VM LDC requires an int or long constant");
             }
             case ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5 ->
                 simple(insn, Op.CONSTANT, opcode - ICONST_0);
+            case LCONST_0, LCONST_1 -> {
+                if (!(insn instanceof InsnNode)) throw new Unsupported("invalid integer VM long constant");
+                yield longConstant(constants, opcode - LCONST_0);
+            }
+            case LADD -> simple(insn, Op.LONG_ADD, 0);
+            case LSUB -> simple(insn, Op.LONG_SUBTRACT, 0);
+            case LMUL -> simple(insn, Op.LONG_MULTIPLY, 0);
+            case LDIV -> simple(insn, Op.LONG_DIVIDE, 0);
+            case LREM -> simple(insn, Op.LONG_REMAINDER, 0);
+            case LAND -> simple(insn, Op.LONG_AND, 0);
+            case LOR -> simple(insn, Op.LONG_OR, 0);
+            case LXOR -> simple(insn, Op.LONG_XOR, 0);
+            case LSHL -> simple(insn, Op.LONG_LEFT, 0);
+            case LSHR -> simple(insn, Op.LONG_RIGHT, 0);
+            case LUSHR -> simple(insn, Op.LONG_UNSIGNED, 0);
+            case LNEG -> simple(insn, Op.LONG_NEGATE, 0);
+            case LCMP -> simple(insn, Op.LONG_COMPARE, 0);
+            case I2L -> simple(insn, Op.INT_TO_LONG, 0);
+            case L2I -> simple(insn, Op.LONG_TO_INT, 0);
+            case LRETURN -> simple(insn, Op.LONG_RETURN, 0);
             case IADD -> simple(insn, Op.ADD, 0);
             case ISUB -> simple(insn, Op.SUBTRACT, 0);
             case IMUL -> simple(insn, Op.MULTIPLY, 0);
@@ -214,8 +413,7 @@ public final class IntegerVm {
                     IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT, IF_ICMPLE -> {
                 if (!(insn instanceof JumpInsnNode jump))
                     throw new Unsupported("invalid integer VM jump instruction");
-                Integer target = labels.get(jump.label);
-                if (target == null || target >= size) throw new Unsupported("invalid integer VM jump target");
+                int target = target(labels, jump.label, size);
                 Op op = switch (opcode) {
                     case GOTO -> Op.JUMP;
                     case IFEQ -> Op.EQ_ZERO;
@@ -238,6 +436,12 @@ public final class IntegerVm {
         };
     }
 
+    private static Instruction longConstant(List<Long> constants, long value) {
+        int index = constants.size();
+        constants.add(value);
+        return new Instruction(Op.LONG_CONSTANT, index);
+    }
+
     private static Instruction simple(AbstractInsnNode insn, Op op, int operand) throws Unsupported {
         if (!(insn instanceof InsnNode)) throw new Unsupported("invalid integer VM instruction at JVM opcode " + insn.getOpcode());
         return new Instruction(op, operand);
@@ -256,23 +460,38 @@ public final class IntegerVm {
         return tags;
     }
 
-    private static String emit(String symbol, long seed, int parameters, int locals, int stack,
-                               List<Instruction> instructions) {
+    private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide,
+                               Program program) {
         Op[] ops = Op.values();
         int[] tags = opcodeTags(ops.length, seed ^ symbol.hashCode());
-        var code = new StringBuilder("static jint JNICALL ").append(symbol).append("(JNIEnv *env, jclass self");
-        for (int i = 0; i < parameters; i++) code.append(", jint a").append(i);
+        String word = wide ? "uint64_t" : "uint32_t";
+        var code = new StringBuilder(signature.result() == 'J' ? "static jlong JNICALL " : "static jint JNICALL ")
+            .append(symbol).append("(JNIEnv *env, jclass self");
+        for (int i = 0; i < signature.arguments().length(); i++)
+            code.append(signature.arguments().charAt(i) == 'J' ? ", jlong a" : ", jint a").append(i);
         code.append(") {\n    (void)env; (void)self;\n")
             // Volatile reads preserve the interpreter dispatch under native optimization.
             .append("    static const volatile uint32_t program[][2] = {\n");
-        for (var instruction : instructions) {
+        for (var instruction : program.instructions()) {
             code.append("        {").append(tags[instruction.op().ordinal()]).append("U, UINT32_C(")
                 .append(Integer.toUnsignedString(instruction.operand())).append(")},\n");
         }
-        code.append("    };\n    uint32_t stack[").append(stack).append("], locals[")
+        code.append("    };\n");
+        emitSwitches(code, program.switches());
+        if (!program.constants().isEmpty()) {
+            code.append("    static const volatile uint64_t constants[] = {\n");
+            for (long value : program.constants())
+                code.append("        UINT64_C(").append(Long.toUnsignedString(value)).append("),\n");
+            code.append("    };\n");
+        }
+        code.append("    ").append(word).append(" stack[").append(stack).append("], locals[")
             .append(Math.max(1, locals)).append("];\n");
-        for (int i = 0; i < parameters; i++) {
-            code.append("    locals[").append(i).append("] = (uint32_t)a").append(i).append(";\n");
+        int slot = 0;
+        for (int i = 0; i < signature.arguments().length(); i++) {
+            boolean longArg = signature.arguments().charAt(i) == 'J';
+            code.append("    locals[").append(slot).append("] = (")
+                .append(longArg ? "uint64_t" : "uint32_t").append(")a").append(i).append(";\n");
+            slot += longArg ? 2 : 1;
         }
         code.append("""
                 unsigned sp = 0;
@@ -283,7 +502,9 @@ public final class IntegerVm {
                     switch (opcode) {
             """);
         for (var op : ops) {
-            code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(dispatch(op)).append('\n');
+            if ((!wide && op.wide()) || (op == Op.SWITCH && program.switches().isEmpty())
+                || (op == Op.LONG_CONSTANT && program.constants().isEmpty())) continue;
+            code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(dispatch(op, word)).append('\n');
         }
         return code.append("""
                     default: return 0;
@@ -295,12 +516,32 @@ public final class IntegerVm {
             """).toString();
     }
 
-    private static String dispatch(Op op) {
+    private static void emitSwitches(StringBuilder code, List<SwitchTable> switches) {
+        if (switches.isEmpty()) return;
+        code.append("    static const volatile uint32_t switches[][4] = {\n");
+        int offset = 0;
+        for (var table : switches) {
+            int count = table.keys().length;
+            boolean dense = count != 0 && (long)table.keys()[count - 1] - table.keys()[0] + 1 == count;
+            code.append("        {").append(offset).append(", ").append(table.keys().length)
+                .append(", ").append(table.fallback()).append(", ").append(dense ? 1 : 0).append("},\n");
+            offset += count;
+        }
+        code.append("    };\n    static const volatile uint32_t cases[][2] = {\n");
+        if (offset == 0) code.append("        {0, 0},\n");
+        for (var table : switches)
+            for (int i = 0; i < table.keys().length; i++)
+                code.append("        {UINT32_C(").append(Integer.toUnsignedString(table.keys()[i]))
+                    .append("), ").append(table.targets()[i]).append("},\n");
+        code.append("    };\n");
+    }
+
+    private static String dispatch(Op op, String word) {
         return switch (op) {
-            case LOAD -> "stack[sp++] = locals[operand]; break;";
-            case STORE -> "locals[operand] = stack[--sp]; break;";
+            case LOAD, LONG_LOAD -> "stack[sp++] = locals[operand]; break;";
+            case STORE, LONG_STORE -> "locals[operand] = stack[--sp]; break;";
             case CONSTANT -> "stack[sp++] = operand; break;";
-            case INCREMENT -> "locals[operand & 65535U] += sar_i(operand, 16U); break;";
+            case INCREMENT -> "locals[operand & 65535U] = (uint32_t)locals[operand & 65535U] + sar_i(operand, 16U); break;";
             case ADD -> binary("left + right");
             case SUBTRACT -> binary("left - right");
             case MULTIPLY -> binary("left * right");
@@ -312,16 +553,16 @@ public final class IntegerVm {
             case SHIFT_LEFT -> binary("left << (right & 31U)");
             case SHIFT_RIGHT -> binary("sar_i(left, right & 31U)");
             case SHIFT_UNSIGNED -> binary("left >> (right & 31U)");
-            case NEGATE -> "stack[sp - 1] = UINT32_C(0) - stack[sp - 1]; break;";
+            case NEGATE -> "stack[sp - 1] = UINT32_C(0) - (uint32_t)stack[sp - 1]; break;";
             case TO_BYTE -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 255U, 128U); break;";
             case TO_CHAR -> "stack[sp - 1] &= 65535U; break;";
             case TO_SHORT -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 65535U, 32768U); break;";
             case NOP -> "break;";
             case POP -> "sp--; break;";
             case POP2 -> "sp -= 2; break;";
-            case SWAP -> "{ uint32_t top = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = top; break; }";
-            case DUP, DUP_X1, DUP_X2 -> duplicate(1, op.pops);
-            case DUP2, DUP2_X1, DUP2_X2 -> duplicate(2, op.pops);
+            case SWAP -> "{ " + word + " top = stack[sp - 1]; stack[sp - 1] = stack[sp - 2]; stack[sp - 2] = top; break; }";
+            case DUP, DUP_X1, DUP_X2 -> duplicate(1, op.pops, word);
+            case DUP2, DUP2_X1, DUP2_X2 -> duplicate(2, op.pops, word);
             case RETURN -> "return bits_i(stack[sp - 1]);";
             case JUMP -> "pc = operand; break;";
             case EQ_ZERO -> branch("==", false);
@@ -336,6 +577,46 @@ public final class IntegerVm {
             case GE -> branch(">=", true);
             case GT -> branch(">", true);
             case LE -> branch("<=", true);
+            case LOAD_PAIR -> "stack[sp++] = locals[operand & 255U]; stack[sp++] = locals[operand >> 8]; break;";
+            case LOAD_PAIR_REVERSED -> "stack[sp++] = locals[operand >> 8]; stack[sp++] = locals[operand & 255U]; break;";
+            case LONG_CONSTANT -> "stack[sp++] = constants[operand]; break;";
+            case LONG_RETURN -> "return bits_j(stack[sp - 1]);";
+            case LONG_ADD -> longBinary("left + right");
+            case LONG_SUBTRACT -> longBinary("left - right");
+            case LONG_MULTIPLY -> longBinary("left * right");
+            case LONG_DIVIDE -> longDivision("/", "UINT64_C(9223372036854775808)");
+            case LONG_REMAINDER -> longDivision("%", "0");
+            case LONG_AND -> longBinary("left & right");
+            case LONG_OR -> longBinary("left | right");
+            case LONG_XOR -> longBinary("left ^ right");
+            case LONG_LEFT -> longBinary("left << (right & 63U)");
+            case LONG_RIGHT -> longBinary("sar_j(left, (unsigned)(right & 63U))");
+            case LONG_UNSIGNED -> longBinary("left >> (right & 63U)");
+            case LONG_NEGATE -> "stack[sp - 1] = UINT64_C(0) - stack[sp - 1]; break;";
+            case LONG_COMPARE -> longBinary("(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
+            case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
+            case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
+            case SWITCH -> """
+                {
+                    jint key = bits_i(stack[--sp]);
+                    unsigned low = switches[operand][0];
+                    unsigned count = switches[operand][1];
+                    pc = switches[operand][2];
+                    if (switches[operand][3]) {
+                        uint32_t index = (uint32_t)key - cases[low][0];
+                        if (index < count) pc = cases[low + index][1];
+                        break;
+                    }
+                    unsigned high = low + count;
+                    while (low < high) {
+                        unsigned mid = low + (high - low) / 2;
+                        jint candidate = bits_i(cases[mid][0]);
+                        if (candidate == key) { pc = cases[mid][1]; break; }
+                        if (candidate < key) low = mid + 1;
+                        else high = mid;
+                    }
+                    break;
+                }""";
         };
     }
 
@@ -357,9 +638,21 @@ public final class IntegerVm {
             + "stack[sp - 1] = (uint32_t)(left " + operator + " right); break; }";
     }
 
-    private static String duplicate(int count, int affected) {
+    private static String longBinary(String expression) {
+        return "{ uint64_t right = stack[--sp]; uint64_t left = stack[sp - 1]; stack[sp - 1] = "
+            + expression + "; break; }";
+    }
+
+    private static String longDivision(String operator, String overflow) {
+        return "{ jlong right = bits_j(stack[--sp]); jlong left = bits_j(stack[sp - 1]); "
+            + "if (right == 0) { arithmetic_error(env); return 0; } "
+            + "stack[sp - 1] = left == INT64_MIN && right == -1 ? " + overflow
+            + " : (uint64_t)(left " + operator + " right); break; }";
+    }
+
+    private static String duplicate(int count, int affected, String word) {
         // Shift the affected suffix up to make a gap, then copy the relocated top words into it.
-        return "{ uint32_t *start = stack + sp - " + affected + "; "
+        return "{ " + word + " *start = stack + sp - " + affected + "; "
             + "memmove(start + " + count + ", start, " + affected + " * sizeof *start); "
             + "memcpy(start, stack + sp, " + count + " * sizeof *start); sp += " + count + "; break; }";
     }

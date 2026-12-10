@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import static org.objectweb.asm.Opcodes.*;
@@ -34,6 +35,7 @@ public final class GenerateVmChecks {
         checkStackDepths();
         checkLimits();
         checkControlFlow();
+        checkTypedBytecode();
     }
 
     private static void stackMethod(ClassWriter writer, String name, int opcode, int inputs, int outputs) {
@@ -128,6 +130,28 @@ public final class GenerateVmChecks {
         merged.instructions.remove(store);
         load.var = 0;
         reject(merged, "inconsistent integer VM stack depth");
+    }
+
+    private static void checkTypedBytecode() throws Unsupported {
+        var badLookup = new MethodNode(ACC_STATIC, "switchTest", "(I)I", null, null);
+        badLookup.maxLocals = 1;
+        badLookup.maxStack = 1;
+        var end = new LabelNode();
+        badLookup.instructions.add(new VarInsnNode(ILOAD, 0));
+        badLookup.instructions.add(new LookupSwitchInsnNode(end, new int[]{4, -4}, new LabelNode[]{end, end}));
+        badLookup.instructions.add(end);
+        badLookup.instructions.add(new InsnNode(ICONST_0));
+        badLookup.instructions.add(new InsnNode(IRETURN));
+        reject(badLookup, "lookupswitch keys must increase");
+
+        var badWide = new MethodNode(ACC_STATIC, "wideTest", "(JI)J", null, null);
+        badWide.maxLocals = 3;
+        badWide.maxStack = 4;
+        badWide.instructions.add(new VarInsnNode(LLOAD, 0));
+        badWide.instructions.add(new VarInsnNode(ILOAD, 2));
+        badWide.instructions.add(new InsnNode(LADD));
+        badWide.instructions.add(new InsnNode(LRETURN));
+        reject(badWide, "type verification failed");
     }
 
     private static void checkLimits() throws Unsupported {
