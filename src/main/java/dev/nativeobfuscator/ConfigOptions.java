@@ -115,13 +115,15 @@ final class ConfigOptions {
 
         options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",
-            "max-jvm-bridge-instructions");
+            "max-jvm-bridge-instructions", "annotation-match");
         value("selection", Scope.CLASS_MAP, "class-map");
+        options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic");
 
         options("native", Kind.LIST, Scope.COVERAGE, "target");
-        value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed");
-        value("native", Scope.BUILD, "zig", "native-jobs", "native-optimization", "native-flow-seed",
-            "max-native-bytes", "native-timeout-seconds");
+        options("native", Kind.LIST, Scope.COVERAGE, "native-vm-include", "native-vm-exclude");
+        value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback");
+        value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
+            "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");
 
         value("llvm", Scope.CLANG, "clang");

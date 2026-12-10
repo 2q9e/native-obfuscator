@@ -1,13 +1,24 @@
 package dev.nativeobfuscator;
 
 import java.util.List;
+import java.util.Set;
+import javax.lang.model.SourceVersion;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
-record MethodSelection(String includeAnnotation, String excludeAnnotation) {
+record MethodSelection(String includeAnnotation, String excludeAnnotation, boolean simpleNames) {
     static final MethodSelection NONE = new MethodSelection(null, null);
+    private static final Set<String> RESTRICTED_TYPE_NAMES = Set.of("permits", "record", "sealed", "var", "yield");
+
+    MethodSelection {
+        if (includeAnnotation == null && excludeAnnotation == null) simpleNames = false;
+    }
+
+    MethodSelection(String includeAnnotation, String excludeAnnotation) {
+        this(includeAnnotation, excludeAnnotation, false);
+    }
 
     boolean includes(ClassNode owner, MethodNode method) {
         if (includeAnnotation == null) return false;
@@ -19,7 +30,9 @@ record MethodSelection(String includeAnnotation, String excludeAnnotation) {
     }
 
     boolean excludes(ClassNode owner, MethodNode method) {
-        return has(owner, method, excludeAnnotation);
+        return excludeAnnotation != null && (contains(owner.visibleAnnotations, excludeAnnotation)
+            || contains(owner.invisibleAnnotations, excludeAnnotation) || contains(method.visibleAnnotations, excludeAnnotation)
+            || contains(method.invisibleAnnotations, excludeAnnotation));
     }
 
     static String descriptor(String name) {
@@ -30,13 +43,30 @@ record MethodSelection(String includeAnnotation, String excludeAnnotation) {
         return "L" + internal + ";";
     }
 
-    private static boolean has(ClassNode owner, MethodNode method, String descriptor) {
-        return descriptor != null && (contains(owner.visibleAnnotations, descriptor)
-            || contains(owner.invisibleAnnotations, descriptor) || contains(method.visibleAnnotations, descriptor)
-            || contains(method.invisibleAnnotations, descriptor));
+    static String simpleName(String name) {
+        if (name == null) return null;
+        if (!SourceVersion.isIdentifier(name) || SourceVersion.isKeyword(name)
+                || RESTRICTED_TYPE_NAMES.contains(name) || name.codePoints().anyMatch(Character::isIdentifierIgnorable))
+            throw new IllegalArgumentException("Expected a simple Java type name for the selection annotation");
+        return name;
     }
 
-    private static boolean contains(List<AnnotationNode> annotations, String descriptor) {
-        return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.equals(descriptor));
+    private boolean contains(List<AnnotationNode> annotations, String name) {
+        return annotations != null && annotations.stream().anyMatch(annotation -> matches(annotation.desc, name));
+    }
+
+    private boolean matches(String descriptor, String name) {
+        if (!simpleNames) return name.equals(descriptor);
+        if (descriptor == null || descriptor.length() < 3 || descriptor.charAt(0) != 'L'
+                || descriptor.charAt(descriptor.length() - 1) != ';') return false;
+        int start = Math.max(1, descriptor.lastIndexOf('/') + 1);
+        return descriptor.length() - start - 1 == name.length() && descriptor.startsWith(name, start);
+    }
+
+    @Override
+    public String toString() {
+        // Full-name selections contribute this existing spelling to the runtime identity.
+        return "MethodSelection[includeAnnotation=" + includeAnnotation + ", excludeAnnotation=" + excludeAnnotation
+            + (simpleNames ? ", simpleNames=true]" : "]");
     }
 }

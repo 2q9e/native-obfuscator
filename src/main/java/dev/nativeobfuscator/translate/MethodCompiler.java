@@ -153,7 +153,15 @@ public final class MethodCompiler {
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
                                                  byte[] stringShare) throws Unsupported {
-        var bridges = new JvmBridges(owner, method);
+        return compileWithBridges(owner, method, symbol, methodAttribute, wrappingOperation, hierarchy, flowSeed,
+            stringSeed, stringShare, false);
+    }
+
+    public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
+                                                 String methodAttribute, WrappingOperation wrappingOperation,
+                                                 ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
+                                                 byte[] stringShare, boolean customDynamic) throws Unsupported {
+        var bridges = new JvmBridges(owner, method, customDynamic);
         return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed, stringShare);
     }
 
@@ -168,18 +176,25 @@ public final class MethodCompiler {
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
                                                     ReferenceHierarchy hierarchy, Long stringSeed) throws Unsupported {
+        return rebuildBridges(owner, method, hierarchy, stringSeed, false);
+    }
+
+    public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
+                                                    ReferenceHierarchy hierarchy, Long stringSeed,
+                                                    boolean customDynamic) throws Unsupported {
         if (method.name.equals(NativeInitializer.NAME)) {
             NativeInitializer.check(owner, method);
             return List.of();
         }
         // Use the same verified reachability and deterministic naming as native emission.
-        if (!method.tryCatchBlocks.isEmpty())
-            return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed).bridges();
+        boolean rebuild = !method.tryCatchBlocks.isEmpty();
         for (AbstractInsnNode instruction : method.instructions) {
-            if (JvmBridges.requiresBridge(owner, instruction))
-                return compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed).bridges();
+            if (rebuild) break;
+            rebuild = JvmBridges.requiresBridge(owner, instruction)
+                || customDynamic && instruction instanceof InvokeDynamicInsnNode;
         }
-        return List.of();
+        return rebuild ? compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed,
+            null, customDynamic).bridges() : List.of();
     }
 
     private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
@@ -661,7 +676,7 @@ public final class MethodCompiler {
             }
             case INVOKEDYNAMIC -> {
                 var dynamic = (InvokeDynamicInsnNode) insn;
-                if (bridges == null || !JvmBridges.supportsDynamic(dynamic))
+                if (bridges == null || !bridges.supportsInvokeDynamic(dynamic))
                     throw new Unsupported("dynamic call-site linkage is not verified for this bootstrap: "
                         + dynamic.bsm.getOwner() + "." + dynamic.bsm.getName()
                         + " with " + dynamic.bsmArgs.length + " static arguments");
@@ -940,7 +955,7 @@ public final class MethodCompiler {
                     frame.getStack(frame.getStackSize() - 1).getType())) produced++;
             }
             else if (instruction instanceof LdcInsnNode constant && JvmBridges.linkedConstantType(constant) != null) produced++;
-            else if (instruction instanceof InvokeDynamicInsnNode dynamic && JvmBridges.supportsDynamic(dynamic)) produced++;
+            else if (instruction instanceof InvokeDynamicInsnNode) produced++;
             else if (instruction instanceof FieldInsnNode member
                 && (member.getOpcode() == GETFIELD || member.getOpcode() == GETSTATIC)) {
                 Type type = Type.getType(member.desc);
@@ -1180,10 +1195,18 @@ public final class MethodCompiler {
                 parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
             String intrinsic = integerIntrinsic(insn, firstArgument);
+            String guard = null;
+            if (intrinsic == null) {
+                var lowering = PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1));
+                if (lowering != null) {
+                    intrinsic = lowering.code();
+                    guard = lowering.guard();
+                }
+            }
             String ready = intrinsic == null ? null : lookups.intrinsicSlot(instructionIndex);
             if (ready != null) {
-                line(code, "if (" + ready + ") {");
-                line(code, "    " + intrinsic);
+                line(code, "if (" + ready + (guard == null ? "" : " && " + guard) + ") {");
+                intrinsic.lines().forEach(statement -> line(code, "    " + statement));
                 line(code, "} else {");
             }
             // The first successful call at each loop site performs JVM linkage and class initialization.
@@ -1463,6 +1486,8 @@ public final class MethodCompiler {
             static inline jlong bits_j(uint64_t bits) { jlong value; memcpy(&value, &bits, sizeof value); return value; }
             static inline jfloat bits_f(uint32_t bits) { jfloat value; memcpy(&value, &bits, sizeof value); return value; }
             static inline jdouble bits_d(uint64_t bits) { jdouble value; memcpy(&value, &bits, sizeof value); return value; }
+            static inline uint32_t raw_f_bits(jfloat value) { uint32_t bits; memcpy(&bits, &value, sizeof bits); return bits; }
+            static inline uint64_t raw_d_bits(jdouble value) { uint64_t bits; memcpy(&bits, &value, sizeof bits); return bits; }
 
             static inline uint32_t rotl_i(uint32_t x, uint32_t n) {
                 return (x << (n & 31U)) | (x >> ((0U - n) & 31U));

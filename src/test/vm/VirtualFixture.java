@@ -41,6 +41,7 @@ public final class VirtualFixture {
     }
 
     static int vmPair(int a, int b) { return a - b; }
+    static int vmConstant() { return 0x719afa23; }
 
     static int vmDense(int x) {
         return switch (x) { case 0 -> 5; case 1 -> 7; case 2 -> 9; default -> -1; };
@@ -136,6 +137,30 @@ public final class VirtualFixture {
             stackChecksum = stackChecksum * 31 + StackFixture.vmDup2X2(a, b, c, d);
         }
         System.out.println(stackChecksum);
+        checkConcurrentCalls();
+    }
+
+    private static void checkConcurrentCalls() {
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Callable<Boolean>>();
+            for (int partition = 0; partition < 4; partition++) {
+                int first = partition * 500;
+                tasks.add(() -> {
+                    for (int value = first; value < first + 500; value++) {
+                        require(vmConstant() == 0x719afa23, "zero-argument VM result");
+                        require(vmPair(value, -value) == value * 2, "parallel VM result");
+                        checkDivision(value, 1 + value % 7);
+                    }
+                    return true;
+                });
+            }
+            for (var result : pool.invokeAll(tasks)) require(result.get(), "parallel VM result");
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("parallel VM fixture interrupted", failure);
+        } catch (java.util.concurrent.ExecutionException failure) {
+            throw new AssertionError("parallel VM fixture failed", failure.getCause());
+        }
     }
 
     private static void checkWideDivision(long a, long b) {

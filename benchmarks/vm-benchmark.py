@@ -20,6 +20,7 @@ FIXTURES = {
     "switch": "VmSwitchFixture#switches(II)I",
     "mixed-long": "VmLongFixture#mixedLong(JJI)J",
 }
+CANDIDATE_MODES = ("register", "dual")
 VM_SEED = 42
 INPUT_SEED = "6a09e667f3bcc909"
 PROBE_ITERATIONS = 4096
@@ -50,11 +51,13 @@ def distribution(runner, java, source, snapshot, revision):
                      "version": version.strip(), "jarSha256": {jar.name: digest(jar) for jar in jars}}
 
 
-def build_artifact(runner, command, source, directory, selector, vm_seed, zig):
+def build_artifact(runner, command, source, directory, selector, vm_seed, zig, vm_mode=None):
     artifact = directory / "protected.jar"
     build = [*command, "harden", "--input", source, "--output", artifact, "--include", selector, *BUILD_FLAGS]
     if vm_seed is not None:
         build.extend(("--native-vm-seed", str(vm_seed)))
+    if vm_mode is not None:
+        build.extend(("--native-vm-mode", vm_mode))
     if zig:
         build.extend(("--zig", zig))
     execution, stdout, _ = checked(runner.run(build, directory / "harden"))
@@ -63,6 +66,10 @@ def build_artifact(runner, command, source, directory, selector, vm_seed, zig):
     virtualized = {row["method"] for row in decisions if row.get("result") == "native-vm-selected"}
     require(selected == {selector} and virtualized == ({selector} if vm_seed is not None else set()),
             f"Unexpected native or VM selection for {selector}. See {directory / 'harden'}.*")
+    if vm_mode is not None:
+        require(any(row.get("result") == "native-vm-selected" and row.get("method") == selector
+                    and row.get("reason") == f"integer virtual machine ({vm_mode})" for row in decisions),
+                f"Build did not select {vm_mode} for {selector}. See {directory / 'harden'}.*")
     verification = final.get("verification", {})
     artifact_hash = digest(artifact)
     require(final.get("status") == "staged" and verification.get("structurallyValid") is True
@@ -70,8 +77,11 @@ def build_artifact(runner, command, source, directory, selector, vm_seed, zig):
             and verification.get("originalSha256") == digest(source)
             and verification.get("stagedSha256") == artifact_hash,
             f"Unexpected staged verification result. See {directory / 'harden'}.*")
-    return artifact, {"jarSha256": artifact_hash, "jarBytes": artifact.stat().st_size,
-                      "hardenMs": execution["elapsedMs"], "virtualized": sorted(virtualized)}
+    metadata = {"jarSha256": artifact_hash, "jarBytes": artifact.stat().st_size,
+                "hardenMs": execution["elapsedMs"], "virtualized": sorted(virtualized)}
+    if vm_mode is not None:
+        metadata["vmMode"] = vm_mode
+    return artifact, metadata
 
 
 def run_java(runner, java, jar, fixture, phase, arguments, log):
@@ -139,6 +149,13 @@ def sample_fixture(runner, java, fixture, directory, artifacts, sampling):
     ratios = [("direct-jni", "jvm"), ("new-vm", "direct-jni")]
     if "old-vm" in modes:
         ratios.extend((("old-vm", "direct-jni"), ("new-vm", "old-vm")))
+    for mode in CANDIDATE_MODES:
+        variant = f"{mode}-vm"
+        if variant in modes:
+            ratios.extend((variant, baseline) for baseline in ("jvm", "direct-jni", "new-vm", "old-vm")
+                          if baseline in modes)
+    if "dual-vm" in modes and "register-vm" in modes:
+        ratios.append(("dual-vm", "register-vm"))
     paired = {}
     for numerator, denominator in ratios:
         values = [lhs / rhs for lhs, rhs in zip(medians[numerator], medians[denominator])]
@@ -161,8 +178,10 @@ def run_benchmark(args, output, report):
     _, out, err = checked(runner.run([compiler, "version" if args.zig else "--version"], output / "compiler-version"))
     report["settings"]["compiler"] = {"path": str(compiler), "version": (out + err).strip(),
                                        "sha256": digest(compiler), "zig": args.zig is not None}
-    baseline, report["tools"]["baseline"] = distribution(
-        runner, java, args.baseline.resolve(), output / "tools" / "baseline", args.baseline_revision)
+    baseline = None
+    if args.baseline is not None:
+        baseline, report["tools"]["baseline"] = distribution(
+            runner, java, args.baseline.resolve(), output / "tools" / "baseline", args.baseline_revision)
     candidate, report["tools"]["candidate"] = distribution(
         runner, java, args.candidate.resolve(), output / "tools" / "candidate", args.candidate_revision)
 
@@ -179,33 +198,37 @@ def run_benchmark(args, output, report):
     for fixture in args.fixture or ["branch-loop"]:
         directory = output / fixture
         selector = FIXTURES[fixture]
-        builds = {"direct-jni": (candidate, None)}
-        if fixture == "branch-loop":
-            builds["old-vm"] = baseline, VM_SEED
-        builds["new-vm"] = candidate, VM_SEED
+        builds = {"direct-jni": (candidate, None, None)}
+        if fixture == "branch-loop" and baseline is not None:
+            builds["old-vm"] = baseline, VM_SEED, None
+        builds["new-vm"] = candidate, VM_SEED, None
+        for mode in args.candidate_mode or ():
+            builds[f"{mode}-vm"] = candidate, VM_SEED, mode
         (directory / "jvm").mkdir(parents=True)
         artifacts = {"jvm": source}
         metadata = {}
         report["fixtures"][fixture] = {"selector": selector, "builds": metadata}
         print(f"Running {fixture} ({', '.join(['jvm', *builds])})", flush=True)
-        for mode, (command, seed) in builds.items():
+        for mode, (command, seed, vm_mode) in builds.items():
             mode_dir = directory / mode
             mode_dir.mkdir()
             artifacts[mode], metadata[mode] = build_artifact(
-                runner, command, source, mode_dir, selector, seed, compiler if args.zig else None)
+                runner, command, source, mode_dir, selector, seed, compiler if args.zig else None, vm_mode)
         report["fixtures"][fixture].update(
             sample_fixture(runner, java, fixture, directory, artifacts, report["settings"]["sampling"]))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True, type=Path, help="Installed old distribution directory")
+    parser.add_argument("--baseline", type=Path, help="Optional installed old distribution directory for branch-loop")
     parser.add_argument("--candidate", required=True, type=Path, help="Installed new distribution directory")
     parser.add_argument("--baseline-revision", help="Record the source revision of the old distribution")
     parser.add_argument("--candidate-revision", help="Record the source revision of the new distribution")
     parser.add_argument("--output", required=True, type=Path, help="New directory for artifacts and summary.json")
     parser.add_argument("--fixture", choices=FIXTURES, action="append",
                         help="Repeat to select multiple fixtures. Defaults to branch-loop.")
+    parser.add_argument("--candidate-mode", choices=CANDIDATE_MODES, action="append",
+                        help="Add a candidate VM backend to the default stack comparison. Repeat to add both.")
     parser.add_argument("--smoke", action="store_true", help="Use one short fork per mode for validation")
     parser.add_argument("--timeout", type=int, default=300, help="Timeout per command in seconds")
     compilers = parser.add_mutually_exclusive_group()
@@ -216,6 +239,10 @@ def main():
         parser.error("--timeout must be positive")
     if args.fixture and len(args.fixture) != len(set(args.fixture)):
         parser.error("Each fixture may be selected once")
+    if args.candidate_mode and len(args.candidate_mode) != len(set(args.candidate_mode)):
+        parser.error("Each candidate VM mode may be selected once")
+    if args.baseline is None and args.baseline_revision is not None:
+        parser.error("--baseline-revision requires --baseline")
     output = args.output.resolve()
     try:
         output.mkdir(parents=True, exist_ok=False)
@@ -224,6 +251,8 @@ def main():
     settings = {"samplingMode": "smoke" if args.smoke else "full", "sampling": SMOKE if args.smoke else FULL,
                 "probeIterations": PROBE_ITERATIONS, "inputSeedHex": INPUT_SEED, "vmSeed": VM_SEED,
                 "javaFlags": JAVA_FLAGS, "buildFlags": BUILD_FLAGS, "timeoutSeconds": args.timeout}
+    if args.candidate_mode:
+        settings["candidateModes"] = args.candidate_mode
     report = {"schema": 1, "argv": sys.argv, "host": {"platform": platform.platform(), "machine": platform.machine()},
               "settings": settings, "runnerSha256": digest(Path(__file__)), "tools": {}, "fixtures": {}}
     report_file = output / "summary.json"

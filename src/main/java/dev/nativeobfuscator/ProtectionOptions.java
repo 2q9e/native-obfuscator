@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import dev.nativeobfuscator.translate.IntegerVm;
 import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,6 +27,8 @@ final class ProtectionOptions {
         var excludes = new ArrayList<Pattern>();
         var llvmIncludes = new ArrayList<Pattern>();
         var llvmExcludes = new ArrayList<Pattern>();
+        var vmIncludes = new ArrayList<Pattern>();
+        var vmExcludes = new ArrayList<Pattern>();
         var hierarchyJars = new ArrayList<Path>();
         var targets = new LinkedHashSet<NativeTarget>();
         for (var option : parsed.values()) {
@@ -37,6 +40,8 @@ final class ProtectionOptions {
                 case "--exclude-regex" -> excludes.add(Pattern.compile(value));
                 case "--llvm-include" -> llvmIncludes.add(ConfigOptions.glob(value));
                 case "--llvm-exclude" -> llvmExcludes.add(ConfigOptions.glob(value));
+                case "--native-vm-include" -> vmIncludes.add(ConfigOptions.glob(value));
+                case "--native-vm-exclude" -> vmExcludes.add(ConfigOptions.glob(value));
                 case "--hierarchy-jar" -> hierarchyJars.add(Path.of(value));
                 case "--target" -> {
                     if (value.equals("all")) targets.addAll(List.of(NativeTarget.values()));
@@ -45,8 +50,16 @@ final class ProtectionOptions {
                 default -> {}
             }
         }
-        var selection = new MethodSelection(MethodSelection.descriptor(options.get("--include-annotation")),
-            MethodSelection.descriptor(options.get("--exclude-annotation")));
+        String includeAnnotation = options.get("--include-annotation");
+        String excludeAnnotation = options.get("--exclude-annotation");
+        boolean simpleAnnotation = switch (options.getOrDefault("--annotation-match", "full")) {
+            case "full" -> false;
+            case "simple" -> true;
+            default -> throw new IllegalArgumentException("Expected --annotation-match full or simple");
+        };
+        var selection = simpleAnnotation
+            ? new MethodSelection(MethodSelection.simpleName(includeAnnotation), MethodSelection.simpleName(excludeAnnotation), true)
+            : new MethodSelection(MethodSelection.descriptor(includeAnnotation), MethodSelection.descriptor(excludeAnnotation));
         if (includes.isEmpty() && selection.includeAnnotation() == null)
             throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
         Path input = ConfigOptions.path(options, "--input");
@@ -107,25 +120,46 @@ final class ProtectionOptions {
             default -> throw new IllegalArgumentException("Expected --native-layout separate or bundle");
         };
         String zig = options.get("--zig");
-        if (zig == null && !analyze && !dryRun && !emitC)
-            zig = NativeTarget.discoverZig(targets);
+        boolean managedZig = options.containsKey("--managed-zig");
+        if (zig != null && managedZig) throw new IllegalArgumentException("Choose --zig or --managed-zig");
         if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")))
             throw new IllegalArgumentException("Native build options require JAR output");
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
-        if (vmSeed != null && (analysis.enabled() || flowSeed != null || stringSeed != null))
-            throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance, native flow, or native string masking");
+        if (vmSeed == null && (options.containsKey("--native-vm-mode") || options.containsKey("--native-vm-fallback")
+                || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
+            throw new IllegalArgumentException("VM mode, fallback and filters require --native-vm-seed");
+        var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
+            case "stack" -> IntegerVm.Mode.STACK;
+            case "register" -> IntegerVm.Mode.REGISTER;
+            case "dual" -> IntegerVm.Mode.DUAL;
+            default -> throw new IllegalArgumentException("Expected --native-vm-mode stack, register, or dual");
+        };
+        boolean vmFallback = switch (options.getOrDefault("--native-vm-fallback", "policy")) {
+            case "policy" -> false;
+            case "native" -> true;
+            default -> throw new IllegalArgumentException("Expected --native-vm-fallback policy or native");
+        };
+        if (vmSeed != null && analysis.enabled())
+            throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance");
+        if (vmSeed != null && vmIncludes.isEmpty() && vmExcludes.isEmpty() && (flowSeed != null || stringSeed != null))
+            throw new IllegalArgumentException("--native-vm-seed cannot be combined with native flow or native string masking without VM filters");
         boolean requireLlvmChange = options.containsKey("--require-llvm-change");
         if (requireLlvmChange && llvm.plugin == null)
             throw new IllegalArgumentException("--require-llvm-change needs an LLVM protection profile and toolchain");
+        if (zig == null && !analyze && !dryRun && !emitC) {
+            zig = managedZig ? ZigToolchain.install(ConfigOptions.path(options, "--managed-zig"), null).toString()
+                : NativeTarget.discoverZig(targets);
+        }
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             zig, skip, analyze || dryRun, emitC, llvm.clang, llvm.opt,
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange);
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback,
+            options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes));
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
@@ -223,11 +257,14 @@ final class ProtectionOptions {
     private static NativeTarget.Limits nativeLimits(Map<String, String> options, boolean noNativeBuild) {
         String size = options.get("--max-native-bytes");
         String timeout = options.get("--native-timeout-seconds");
-        if (noNativeBuild && (size != null || timeout != null))
+        String retries = options.get("--native-retries");
+        if (noNativeBuild && (size != null || timeout != null || retries != null))
             throw new IllegalArgumentException("Native build limits require JAR output");
+        if (retries != null && !retries.matches("[0-2]"))
+            throw new IllegalArgumentException("--native-retries requires 0, 1, or 2");
         return new NativeTarget.Limits(size == null ? 0 : positiveInteger(size, "--max-native-bytes"),
             timeout == null ? NativeTarget.Limits.DEFAULT.timeoutSeconds()
-                : positiveInteger(timeout, "--native-timeout-seconds"));
+                : positiveInteger(timeout, "--native-timeout-seconds"), retries == null ? 0 : Integer.parseInt(retries));
     }
 
     private static int positiveInteger(String value, String option) {

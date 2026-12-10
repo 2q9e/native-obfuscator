@@ -1,0 +1,237 @@
+package dev.nativeobfuscator;
+
+import dev.nativeobfuscator.runtime.AnalysisManifest;
+import dev.nativeobfuscator.runtime.NativeRuntime;
+import dev.nativeobfuscator.translate.NativeStrings;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.objectweb.asm.ClassReader;
+
+final class TargetArchives {
+    private static final String RUNTIME_PACKAGE = "dev/nativeobfuscator/runtime/";
+    private static final String RESOURCE_ROOT = "META-INF/native-obfuscator/";
+    private static final String CHECKSUM = ".sha256";
+    private static final Pattern RUNTIME = Pattern.compile("Runtime[0-9a-f]{32}");
+    private static final Pattern REGISTRATION = Pattern.compile("registration/(0|[1-9][0-9]{0,8})\\.bin");
+
+    private TargetArchives() {}
+
+    static Map<String, Path> split(Path input, Path outputDirectory) throws IOException {
+        Path destination = outputDirectory.toAbsolutePath().normalize();
+        requireUnused(destination);
+        Path parent = destination.getParent();
+        if (parent == null || !Files.isDirectory(parent))
+            throw new IOException("Split output parent must be an existing directory: " + parent);
+        if (!Files.isRegularFile(input)) throw new IOException("Split input must be a regular JAR: " + input);
+
+        var archive = Archive.readWithLayout(input);
+        var payloads = inspect(archive.entries());
+        Path staging = Files.createTempDirectory(parent, ".native-obfuscator-targets-");
+        try {
+            var outputs = new LinkedHashMap<String, Path>();
+            for (var item : payloads.libraries().entrySet()) {
+                NativeTarget target = item.getKey();
+                String filename = target.key + ".jar";
+                Archive.write(variant(archive.entries(), payloads, target), staging.resolve(filename), false,
+                    archive.storedNestedJars());
+                outputs.put(target.key, destination.resolve(filename));
+            }
+            requireUnused(destination);
+            Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE);
+            return Collections.unmodifiableMap(outputs);
+        } catch (IOException | RuntimeException failure) {
+            try {
+                try (var files = Files.newDirectoryStream(staging)) {
+                    for (Path path : files) Files.deleteIfExists(path);
+                }
+                Files.deleteIfExists(staging);
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private static void requireUnused(Path directory) throws IOException {
+        if (!Files.notExists(directory, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Split output directory already exists or cannot be checked: " + directory);
+    }
+
+    private record Payloads(String root, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries) {}
+    private record AnalysisResources(Set<String> paths, byte[] binding) {}
+
+    private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
+        String id = requireRuntime(entries);
+        String root = RESOURCE_ROOT + id + "/";
+        String loader = RUNTIME_PACKAGE + id;
+        var analysis = readAnalysis(entries, root, loader);
+
+        String bundlePath = root + NativeBundle.NAME;
+        boolean bundled = entries.containsKey(bundlePath);
+        Map<String, byte[]> bundledLibraries = bundled ? NativeBundle.read(entries.get(bundlePath)) : Map.of();
+        var libraries = new EnumMap<NativeTarget, byte[]>(NativeTarget.class);
+        var payloadEntries = new HashSet<String>();
+        if (bundled) payloadEntries.add(bundlePath);
+        byte[] stringShare = entries.get(root + NativeStrings.SHARE_RESOURCE);
+        if (stringShare != null && stringShare.length != NativeStrings.SHARE_BYTES)
+            throw new IOException("Invalid native string material in split input");
+
+        for (NativeTarget target : NativeTarget.values()) {
+            String relative = libraryPath(target);
+            String path = root + relative;
+            byte[] separateLibrary = entries.get(path);
+            if (bundled && separateLibrary != null)
+                throw new IOException("Split input combines bundled and separate native libraries");
+            byte[] library = bundled ? bundledLibraries.get(relative) : separateLibrary;
+            byte[] recorded = entries.get(path + CHECKSUM);
+            if (library == null && recorded == null) continue;
+            if (library == null || recorded == null)
+                throw new IOException("Native library or its SHA-256 sidecar is missing for " + target.key);
+            byte[] hash = HexFormat.of().formatHex(Archive.sha256().digest(library)).getBytes(StandardCharsets.US_ASCII);
+            if (!Arrays.equals(hash, recorded)) throw new IOException("Native library checksum mismatch for " + target.key);
+            libraries.put(target, library);
+            if (!bundled) payloadEntries.add(path);
+            payloadEntries.add(path + CHECKSUM);
+        }
+        if (libraries.isEmpty()) throw new IOException("No packaged native libraries to split");
+        var registrations = requireKnownResources(entries, root, payloadEntries, analysis.paths(), stringShare != null);
+        byte[] registrationBinding = analysis.binding() == null ? null : AnalysisBinding.registrationPayload(registrations);
+        for (var item : libraries.entrySet()) {
+            var target = item.getKey();
+            byte[] library = item.getValue();
+            try {
+                NativeImage.executableBytes(library, target);
+                if (registrationBinding == null) {
+                    NativeExports.requireFunction(library, target, Protector.registrationExport(loader, false));
+                } else {
+                    AnalysisBinding.require(library, target, analysis.binding(), loader);
+                    AnalysisBinding.requireRegistrations(library, target, registrationBinding);
+                }
+                if (stringShare != null)
+                    NativeExports.requireFunction(library, target, Protector.stringShareExport(loader));
+            } catch (IOException failure) {
+                throw new IOException("Invalid split input library for " + target.key + ": " + failure.getMessage(), failure);
+            }
+        }
+        return new Payloads(root, bundled, libraries, payloadEntries);
+    }
+
+    private static AnalysisResources readAnalysis(Map<String, byte[]> entries, String root, String loader) throws IOException {
+        String manifestPath = root + AnalysisManifest.PATH;
+        String manifestClass = AnalysisRuntime.manifestClass(loader);
+        byte[] rawClass = entries.get(manifestClass + ".class");
+        boolean hasResources = entries.keySet().stream().anyMatch(name -> name.startsWith(root + AnalysisManifest.PREFIX));
+        if (rawClass == null && !hasResources) return new AnalysisResources(Set.of(), null);
+        if (rawClass == null || !entries.containsKey(manifestPath))
+            throw new IOException("Incomplete analysis resources in split input");
+        requireClassName(rawClass, manifestClass);
+        var paths = new HashSet<String>();
+        paths.add(manifestPath);
+        byte[] digest = AnalysisManifest.validate(new ByteArrayInputStream(entries.get(manifestPath)), relative -> {
+            String path = root + relative;
+            byte[] content = entries.get(path);
+            paths.add(path);
+            return content == null ? null : new ByteArrayInputStream(content);
+        });
+        return new AnalysisResources(paths, AnalysisBinding.payload(digest));
+    }
+
+    private static String requireRuntime(Map<String, byte[]> entries) throws IOException {
+        String id = null;
+        for (String name : entries.keySet()) {
+            if (!name.startsWith(RUNTIME_PACKAGE) || !name.endsWith(".class")) continue;
+            String candidate = name.substring(RUNTIME_PACKAGE.length(), name.length() - ".class".length());
+            if (!RUNTIME.matcher(candidate).matches()) continue;
+            if (id != null) throw new IOException("Split input contains multiple generated native runtimes");
+            requireClassName(entries.get(name), RUNTIME_PACKAGE + candidate);
+            id = candidate;
+        }
+        if (id == null) throw new IOException("Split input has no generated native runtime");
+        return id;
+    }
+
+    private static void requireClassName(byte[] contents, String name) throws IOException {
+        try {
+            if (!name.equals(new ClassReader(contents).getClassName()))
+                throw new IOException("Generated native runtime has the wrong class name: " + name);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException failure) {
+            throw new IOException("Invalid split input runtime class: " + name, failure);
+        }
+    }
+
+    private static List<byte[]> requireKnownResources(Map<String, byte[]> entries, String root, Set<String> payloads,
+            Set<String> analysis, boolean masked) throws IOException {
+        var registration = new HashMap<Integer, byte[]>();
+        for (var entry : entries.entrySet()) {
+            String name = entry.getKey();
+            if (!name.startsWith(RESOURCE_ROOT) || name.endsWith("/")) continue;
+            if (!name.startsWith(root)) {
+                String afterPrefix = name.substring(RESOURCE_ROOT.length());
+                int slash = afterPrefix.indexOf('/');
+                if (slash > 0 && RUNTIME.matcher(afterPrefix.substring(0, slash)).matches())
+                    throw new IOException("Split input contains resources for another generated runtime");
+                continue;
+            }
+            String relative = name.substring(root.length());
+            if (relative.equals(Protector.VM_OPTIONS)) {
+                if (!new String(entry.getValue(), StandardCharsets.US_ASCII).matches("[0-9a-f]{64}"))
+                    throw new IOException("Invalid staged VM options in split input");
+                continue;
+            }
+            if (payloads.contains(name) || analysis.contains(name) || relative.equals("markers.txt")
+                    || relative.equals(NativeStrings.SHARE_RESOURCE)) continue;
+            var index = REGISTRATION.matcher(relative);
+            if (!index.matches()) throw new IOException("Unrecognized resource in generated runtime: " + relative);
+            byte[] metadata = entry.getValue();
+            if (metadata.length == 0 || metadata.length > NativeRuntime.MAX_REGISTRATION_BYTES
+                    || RegistrationMetadata.isMasked(metadata) != masked)
+                throw new IOException("Invalid native registration resource: " + relative);
+            registration.put(Integer.parseInt(index.group(1)), metadata);
+        }
+        if (registration.isEmpty()) throw new IOException("Split input contains no native registration resources");
+        var ordered = new ArrayList<byte[]>(registration.size());
+        for (int index = 0; index < registration.size(); index++) {
+            byte[] metadata = registration.get(index);
+            if (metadata == null) throw new IOException("Split input has missing native registration indices");
+            ordered.add(metadata);
+        }
+        return ordered;
+    }
+
+    private static Map<String, byte[]> variant(Map<String, byte[]> entries, Payloads payloads, NativeTarget target)
+            throws IOException {
+        var output = new LinkedHashMap<String, byte[]>();
+        String binary = payloads.root() + libraryPath(target);
+        String bundle = payloads.root() + NativeBundle.NAME;
+        for (var entry : entries.entrySet()) {
+            String name = entry.getKey();
+            if (payloads.bundled() && name.equals(bundle)) {
+                output.put(name, NativeBundle.write(Map.of(target, payloads.libraries().get(target))));
+            } else if (!payloads.entries().contains(name) || name.equals(binary) || name.equals(binary + CHECKSUM)) {
+                output.put(name, entry.getValue());
+            }
+        }
+        return output;
+    }
+
+    private static String libraryPath(NativeTarget target) {
+        return target.key + "/" + target.file;
+    }
+}

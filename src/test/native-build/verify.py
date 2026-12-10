@@ -66,6 +66,69 @@ def limits(tool, common, work, original, java):
             with zipfile.ZipFile(io.BytesIO(first)) as without_sizes:
                 assert with_sizes.read(library.filename) == without_sizes.read(library.filename)
 
+    timeout_retries(tool, common, work, output, original, java, wait_compiler)
+
+
+def timeout_retries(tool, common, work, output, original, java, wait_compiler):
+    compiler = work / "retry-compiler"
+    compiler.write_text("""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+log = Path(os.environ["RETRY_LOG"])
+first = not log.exists()
+args = sys.argv[1:]
+output = Path(args[args.index("-o") + 1])
+with log.open("a", encoding="utf-8") as record:
+    record.write(str(output) + "\\n")
+if os.environ.get("RETRY_FAIL"):
+    sys.exit(7)
+if first:
+    output.write_bytes(b"partial target")
+    (output.parent / "stale.txt").write_bytes(b"stale compiler output")
+    child = subprocess.Popen(["sleep", "30"])
+    Path(os.environ["RETRY_CHILD"]).write_text(str(child.pid), encoding="utf-8")
+    sys.exit(child.wait())
+assert not output.exists() and not (output.parent / "stale.txt").exists()
+actual = os.environ["RETRY_REAL_CC"]
+os.execvp(actual, [actual, *args])
+""", encoding="utf-8")
+    compiler.chmod(0o700)
+    log = work / "retry.log"
+    child_file = work / "retry-child.pid"
+    env = {**os.environ, "CC": str(compiler), "RETRY_LOG": str(log), "RETRY_CHILD": str(child_file),
+           "RETRY_REAL_CC": os.environ.get("CC", "cc")}
+    command = [tool, "protect", *common, "--output", output,
+               "--native-timeout-seconds", "2", "--native-retries", "1"]
+    previous = output.read_bytes()
+    result = run(command, env=env)
+    assert "retrying target" in result.stderr and "timed out after 2 seconds" in result.stderr
+    attempts = [Path(path) for path in log.read_text(encoding="utf-8").splitlines()]
+    assert len(attempts) == 2 and attempts[0].parent != attempts[1].parent, attempts
+    assert all(not path.exists() for path in attempts), attempts
+    child_pid = child_file.read_text(encoding="utf-8")
+    process = subprocess.run(["ps", "-o", "stat=", "-p", child_pid], capture_output=True, text=True, timeout=5)
+    assert not process.stdout.strip() or process.stdout.strip().startswith("Z"), process.stdout
+    assert execute(java, output) == original
+    assert output.read_bytes() == previous, "Retry changed the release artifact"
+
+    log.unlink()
+    permanent = run(command, expected=1, env={**env, "RETRY_FAIL": "1"})
+    assert "failed (exit 7)" in permanent.stderr and "retrying target" not in permanent.stderr
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1 and output.read_bytes() == previous
+
+    missing = run(command, expected=1, env={**env, "CC": str(work / "missing-compiler")})
+    assert "could not start" in missing.stderr and "retrying target" not in missing.stderr
+    assert output.read_bytes() == previous
+
+    exhausted = run(command, expected=1, env={**env, "CC": str(wait_compiler)})
+    assert exhausted.stderr.count("retrying target") == 1 and "timed out after 2 seconds" in exhausted.stderr
+    assert output.read_bytes() == previous
+    invalid = run([*command[:-1], "3"], expected=2, env=env)
+    assert "--native-retries requires 0, 1, or 2" in invalid.stderr and output.read_bytes() == previous
+
 
 def reject_mismatched_library(tool, common, staged, library_name, work):
     donor = work / "other-method.jar"

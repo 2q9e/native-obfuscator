@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.BitSet;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
@@ -37,6 +38,8 @@ public final class IntegerVm {
     private static final int MAX_INSTRUCTIONS = 256;
     private static final int MAX_STACK = 64;
     private static final int MAX_LOCALS = 64;
+
+    public enum Mode { STACK, REGISTER, DUAL }
 
     private enum Op {
         LOAD(0, 1), STORE(1, 0), CONSTANT(0, 1),
@@ -76,14 +79,22 @@ public final class IntegerVm {
     private record Instruction(Op op, int operand) {}
     private record SwitchTable(int fallback, int[] keys, int[] targets) {}
     private record Program(List<Instruction> instructions, List<SwitchTable> switches, List<Long> constants) {}
+    private record RegisterInstruction(Op op, int destination, int left, int right, int immediate) {}
+    private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches, List<Long> constants) {}
     private record Signature(String arguments, char result, int localSlots) {
         boolean wide() { return result == 'J' || arguments.indexOf('J') >= 0; }
     }
     private record State(int depth, long initialized) {}
+    private record Verification(int peak, int[] depths) {}
 
     private IntegerVm() {}
 
     public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed) throws Unsupported {
+        return compile(owner, method, symbol, seed, Mode.STACK);
+    }
+
+    public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode)
+            throws Unsupported {
         if (method == null || method.name == null || method.name.isEmpty() || method.name.startsWith("<")
             || (method.access & ACC_STATIC) == 0
             || (method.access & (ACC_ABSTRACT | ACC_NATIVE | ACC_SYNCHRONIZED)) != 0)
@@ -126,18 +137,31 @@ public final class IntegerVm {
         }
         var program = new Program(instructions, switches, constants);
         boolean wide = signature.wide() || instructions.stream().anyMatch(insn -> insn.op().wide());
-        int peak = wide ? verifyWide(owner, method, source, instructions, signature)
+        var verified = wide ? verifyWide(owner, method, source, instructions, signature)
             : verify(program, source, signature.localSlots(), method.maxStack);
+        int locals = method.maxLocals;
+        if (mode == Mode.REGISTER)
+            return new Compilation(emitRegister(symbol, seed, signature, locals + verified.peak() + 1, wide,
+                lowerRegisters(program, verified.depths(), locals, verified.peak())), List.of());
         Program optimized = fuse(program, seed ^ symbol.hashCode());
-        return new Compilation(emit(symbol, seed, signature, method.maxLocals, peak, wide, optimized), List.of());
+        if (mode == Mode.DUAL) {
+            String stack = symbol + "_vm_stack";
+            String registers = symbol + "_vm_register";
+            return new Compilation(emit(stack, seed, signature, locals, verified.peak(), wide, optimized)
+                + emitRegister(registers, seed, signature, locals + verified.peak() + 1, wide,
+                    lowerRegisters(program, verified.depths(), locals, verified.peak()))
+                + emitDual(symbol, stack, registers, signature), List.of());
+        }
+        return new Compilation(emit(symbol, seed, signature, locals, verified.peak(), wide, optimized), List.of());
     }
 
-    private static int verifyWide(ClassNode owner, MethodNode method, List<AbstractInsnNode> source,
+    private static Verification verifyWide(ClassNode owner, MethodNode method, List<AbstractInsnNode> source,
                                   List<Instruction> instructions, Signature signature) throws Unsupported {
         // Analyze JVM value categories before choosing the VM's one-cell-per-value representation.
         try {
             var frames = new Analyzer<>(new BasicVerifier()).analyze(owner.name, method);
             int peak = 0;
+            int[] depths = new int[source.size()];
             boolean returned = false;
             for (int pc = 0; pc < source.size(); pc++) {
                 var frame = frames[method.instructions.indexOf(source.get(pc))];
@@ -152,6 +176,7 @@ public final class IntegerVm {
                 }
                 if (words > method.maxStack) throw new Unsupported("integer VM stack exceeds declared maxStack");
                 peak = Math.max(peak, frame.getStackSize());
+                depths[pc] = frame.getStackSize();
                 if (op.stackPermutation()) {
                     for (int i = frame.getStackSize() - op.pops; i < frame.getStackSize(); i++)
                         if (i < 0 || frame.getStack(i) != BasicValue.INT_VALUE)
@@ -164,13 +189,13 @@ public final class IntegerVm {
                 }
             }
             if (!returned) throw new Unsupported("integer VM requires a reachable return");
-            return peak;
+            return new Verification(peak, depths);
         } catch (AnalyzerException failure) {
             throw new Unsupported("integer VM type verification failed: " + failure.getMessage());
         }
     }
 
-    private static int verify(Program vm, List<AbstractInsnNode> source, int parameters, int maxStack)
+    private static Verification verify(Program vm, List<AbstractInsnNode> source, int parameters, int maxStack)
         throws Unsupported {
         var program = vm.instructions();
         if (program.isEmpty()) throw new Unsupported("integer VM requires a reachable IRETURN");
@@ -215,7 +240,7 @@ public final class IntegerVm {
         if (!returned) throw new Unsupported("integer VM requires a reachable IRETURN");
         if (Arrays.stream(states).anyMatch(state -> state == null))
             throw new Unsupported("integer VM contains unreachable instructions");
-        return peak;
+        return new Verification(peak, Arrays.stream(states).mapToInt(State::depth).toArray());
     }
 
     private static void merge(State[] states, ArrayDeque<Integer> pending, int pc, State incoming) throws Unsupported {
@@ -269,15 +294,20 @@ public final class IntegerVm {
         return pc;
     }
 
-    private static Program fuse(Program program, long seed) {
-        var source = program.instructions();
-        var entry = new BitSet(source.size());
-        for (var instruction : source)
+    private static BitSet branchTargets(Program program) {
+        var entry = new BitSet(program.instructions().size());
+        for (var instruction : program.instructions())
             if (instruction.op().jumps()) entry.set(instruction.operand());
         for (var table : program.switches()) {
             entry.set(table.fallback());
             for (int target : table.targets()) entry.set(target);
         }
+        return entry;
+    }
+
+    private static Program fuse(Program program, long seed) {
+        var source = program.instructions();
+        var entry = branchTargets(program);
         var random = new SplittableRandom(seed);
         int[] remap = new int[source.size()];
         var fused = new ArrayList<Instruction>(source.size());
@@ -460,6 +490,149 @@ public final class IntegerVm {
         return tags;
     }
 
+    private static RegisterProgram lowerRegisters(Program program, int[] depths, int locals, int peak) {
+        var source = program.instructions();
+        var lowered = new ArrayList<RegisterInstruction>();
+        var entryTargets = branchTargets(program);
+        int[] entries = new int[source.size()];
+        for (int pc = 0; pc < source.size(); pc++) {
+            entries[pc] = lowered.size();
+            var instruction = source.get(pc);
+            int foldedLeft = -1, foldedRight = -1;
+            // A consumer can name a local directly if no branch can enter after its load.
+            if (localLoad(instruction.op()) && pc + 1 < source.size() && !entryTargets.get(pc + 1)) {
+                var next = source.get(pc + 1);
+                if (localLoad(next.op()) && pc + 2 < source.size() && !entryTargets.get(pc + 2)
+                        && source.get(pc + 2).op().pops == 2 && !source.get(pc + 2).op().stackPermutation()) {
+                    foldedLeft = instruction.operand();
+                    foldedRight = next.operand();
+                    pc += 2;
+                    instruction = source.get(pc);
+                } else if (next.op().pops > 0 && !next.op().stackPermutation()) {
+                    if (next.op().pops == 1) foldedLeft = instruction.operand();
+                    else foldedRight = instruction.operand();
+                    instruction = next;
+                    pc++;
+                }
+            }
+            Op op = instruction.op();
+            int top = locals + depths[pc];
+            int base = top - op.pops;
+            int left = foldedLeft >= 0 ? foldedLeft : op.pops > 0 ? base : 0;
+            int right = foldedRight >= 0 ? foldedRight : op.pops > 1 ? base + 1 : 0;
+            int operand = instruction.operand();
+            switch (op) {
+                case LOAD, LONG_LOAD -> move(lowered, top, operand);
+                case STORE, LONG_STORE -> move(lowered, operand, left);
+                case INCREMENT -> lowered.add(new RegisterInstruction(op, operand & 65535, 0, 0, (short)(operand >>> 16)));
+                case NOP, POP, POP2 -> { }
+                case SWAP -> {
+                    int scratch = locals + peak;
+                    move(lowered, scratch, base);
+                    move(lowered, base, base + 1);
+                    move(lowered, base + 1, scratch);
+                }
+                case DUP, DUP_X1, DUP_X2 -> duplicateRegisters(lowered, base, top, 1);
+                case DUP2, DUP2_X1, DUP2_X2 -> duplicateRegisters(lowered, base, top, 2);
+                default -> lowered.add(new RegisterInstruction(op, op.pushes == 0 ? 0 : base, left, right, operand));
+            }
+        }
+        // Some JVM instructions disappear and some expand to a sequence of register moves.
+        lowered.replaceAll(insn -> insn.op().jumps()
+            ? new RegisterInstruction(insn.op(), insn.destination(), insn.left(), insn.right(), entries[insn.immediate()])
+            : insn);
+        var switches = new ArrayList<SwitchTable>();
+        for (SwitchTable table : program.switches()) {
+            int[] targets = Arrays.stream(table.targets()).map(pc -> entries[pc]).toArray();
+            switches.add(new SwitchTable(entries[table.fallback()], table.keys(), targets));
+        }
+        return new RegisterProgram(lowered, switches, program.constants());
+    }
+
+    private static boolean localLoad(Op op) {
+        return op == Op.LOAD || op == Op.LONG_LOAD;
+    }
+
+    private static void move(List<RegisterInstruction> output, int destination, int source) {
+        output.add(new RegisterInstruction(Op.LOAD, destination, source, 0, 0));
+    }
+
+    private static void duplicateRegisters(List<RegisterInstruction> output, int base, int top, int count) {
+        for (int from = top - 1; from >= base; from--) move(output, from + count, from);
+        for (int i = 0; i < count; i++) move(output, base + i, top + i);
+    }
+
+    private static String emitRegister(String symbol, long seed, Signature signature, int capacity, boolean wide,
+                                       RegisterProgram program) {
+        int[] tags = opcodeTags(Op.values().length, seed ^ symbol.hashCode());
+        var code = new StringBuilder();
+        appendSignature(code, symbol, signature);
+        code.append(" {\n    (void)env; (void)self;\n    static const volatile uint32_t register_program[][2] = {\n");
+        var used = EnumSet.noneOf(Op.class);
+        for (var instruction : program.instructions()) {
+            used.add(instruction.op());
+            // The verified register bound fits in eight bits, including the scratch register.
+            int packed = tags[instruction.op().ordinal()] | instruction.destination() << 8
+                | instruction.left() << 16 | instruction.right() << 24;
+            code.append("        {UINT32_C(").append(Integer.toUnsignedString(packed)).append("), UINT32_C(")
+                .append(Integer.toUnsignedString(instruction.immediate())).append(")},\n");
+        }
+        code.append("    };\n");
+        emitSwitches(code, program.switches());
+        if (!program.constants().isEmpty()) {
+            code.append("    static const volatile uint64_t constants[] = {\n");
+            for (long value : program.constants())
+                code.append("        UINT64_C(").append(Long.toUnsignedString(value)).append("),\n");
+            code.append("    };\n");
+        }
+        code.append("    ").append(wide ? "uint64_t" : "uint32_t").append(" registers[").append(capacity).append("];\n");
+        int local = 0;
+        for (int i = 0; i < signature.arguments().length(); i++) {
+            boolean longArg = signature.arguments().charAt(i) == 'J';
+            code.append("    registers[").append(local).append("] = (")
+                .append(longArg ? "uint64_t" : "uint32_t").append(")a").append(i).append(";\n");
+            local += longArg ? 2 : 1;
+        }
+        code.append("""
+                for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
+                    const volatile uint32_t *instruction = register_program[pc++];
+                    uint32_t packed = instruction[0];
+                    uint32_t destination = (packed >> 8) & 255U, lhs = (packed >> 16) & 255U, rhs = packed >> 24;
+                    (void)destination; (void)lhs; (void)rhs;
+                    switch (packed & 255U) {
+            """);
+        for (Op op : used)
+            code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(registerDispatch(op)).append('\n');
+        return code.append("""
+                    default: return 0;
+                    }
+                }
+                return 0;
+            }
+
+            """).toString();
+    }
+
+    private static String emitDual(String symbol, String stack, String registers, Signature signature) {
+        var code = new StringBuilder("#include <stdatomic.h>\n");
+        appendSignature(code, symbol, signature);
+        var arguments = new StringBuilder("(env, self");
+        for (int i = 0; i < signature.arguments().length(); i++) arguments.append(", a").append(i);
+        arguments.append(')');
+        return code.append(" {\n    static _Atomic uint32_t calls = 0;\n")
+            .append("    if (atomic_fetch_add_explicit(&calls, 1U, memory_order_relaxed) & 1U) return ")
+            .append(registers).append(arguments).append(";\n    return ")
+            .append(stack).append(arguments).append(";\n}\n\n").toString();
+    }
+
+    private static void appendSignature(StringBuilder code, String symbol, Signature signature) {
+        code.append(signature.result() == 'J' ? "static jlong JNICALL " : "static jint JNICALL ")
+            .append(symbol).append("(JNIEnv *env, jclass self");
+        for (int i = 0; i < signature.arguments().length(); i++)
+            code.append(signature.arguments().charAt(i) == 'J' ? ", jlong a" : ", jint a").append(i);
+        code.append(')');
+    }
+
     private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide,
                                Program program) {
         Op[] ops = Op.values();
@@ -536,6 +709,107 @@ public final class IntegerVm {
         code.append("    };\n");
     }
 
+    private static String registerDispatch(Op op) {
+        return switch (op) {
+            case LOAD -> "registers[destination] = registers[lhs]; break;";
+            case CONSTANT -> "registers[destination] = instruction[1]; break;";
+            case LONG_CONSTANT -> "registers[destination] = constants[instruction[1]]; break;";
+            case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + instruction[1]; break;";
+            case ADD -> registerBinary("uint32_t", "left + right");
+            case SUBTRACT -> registerBinary("uint32_t", "left - right");
+            case MULTIPLY -> registerBinary("uint32_t", "left * right");
+            case AND -> registerBinary("uint32_t", "left & right");
+            case OR -> registerBinary("uint32_t", "left | right");
+            case XOR -> registerBinary("uint32_t", "left ^ right");
+            case SHIFT_LEFT -> registerBinary("uint32_t", "left << (right & 31U)");
+            case SHIFT_RIGHT -> registerBinary("uint32_t", "sar_i(left, right & 31U)");
+            case SHIFT_UNSIGNED -> registerBinary("uint32_t", "left >> (right & 31U)");
+            case LONG_ADD -> registerBinary("uint64_t", "left + right");
+            case LONG_SUBTRACT -> registerBinary("uint64_t", "left - right");
+            case LONG_MULTIPLY -> registerBinary("uint64_t", "left * right");
+            case LONG_AND -> registerBinary("uint64_t", "left & right");
+            case LONG_OR -> registerBinary("uint64_t", "left | right");
+            case LONG_XOR -> registerBinary("uint64_t", "left ^ right");
+            case LONG_LEFT -> registerBinary("uint64_t", "left << (right & 63U)");
+            case LONG_RIGHT -> registerBinary("uint64_t", "sar_j(left, (unsigned)(right & 63U))");
+            case LONG_UNSIGNED -> registerBinary("uint64_t", "left >> (right & 63U)");
+            case LONG_COMPARE -> registerBinary("uint64_t", "(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
+            case DIVIDE -> registerDivision("/", null);
+            case REMAINDER -> registerDivision("%", null);
+            case LONG_DIVIDE -> registerDivision("/", "UINT64_C(9223372036854775808)");
+            case LONG_REMAINDER -> registerDivision("%", "0");
+            case NEGATE -> "registers[destination] = UINT32_C(0) - (uint32_t)registers[lhs]; break;";
+            case LONG_NEGATE -> "registers[destination] = UINT64_C(0) - registers[lhs]; break;";
+            case TO_BYTE -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 255U, 128U); break;";
+            case TO_CHAR -> "registers[destination] = registers[lhs] & 65535U; break;";
+            case TO_SHORT -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 65535U, 32768U); break;";
+            case INT_TO_LONG -> "registers[destination] = (uint64_t)(int64_t)bits_i(registers[lhs]); break;";
+            case LONG_TO_INT -> "registers[destination] = (uint32_t)registers[lhs]; break;";
+            case RETURN -> "return bits_i(registers[lhs]);";
+            case LONG_RETURN -> "return bits_j(registers[lhs]);";
+            case JUMP -> "pc = instruction[1]; break;";
+            case EQ_ZERO -> registerBranch("==", false);
+            case NE_ZERO -> registerBranch("!=", false);
+            case LT_ZERO -> registerBranch("<", false);
+            case GE_ZERO -> registerBranch(">=", false);
+            case GT_ZERO -> registerBranch(">", false);
+            case LE_ZERO -> registerBranch("<=", false);
+            case EQ -> registerBranch("==", true);
+            case NE -> registerBranch("!=", true);
+            case LT -> registerBranch("<", true);
+            case GE -> registerBranch(">=", true);
+            case GT -> registerBranch(">", true);
+            case LE -> registerBranch("<=", true);
+            case SWITCH -> "{ uint32_t operand = instruction[1]; " + switchDispatch("registers[lhs]") + " }";
+            default -> throw new IllegalStateException("Stack instruction remained after register lowering: " + op);
+        };
+    }
+
+    private static String registerBinary(String type, String expression) {
+        return "{ " + type + " left = registers[lhs], right = registers[rhs]; registers[destination] = "
+            + expression + "; break; }";
+    }
+
+    private static String registerDivision(String operator, String overflow) {
+        boolean wide = overflow != null;
+        String type = wide ? "jlong" : "int64_t";
+        String bits = wide ? "bits_j" : "bits_i";
+        String limit = wide ? "left == INT64_MIN && right == -1 ? " + overflow + " : " : "";
+        String result = wide ? "uint64_t" : "uint32_t";
+        return "{ " + type + " left = " + bits + "(registers[lhs]), right = " + bits + "(registers[rhs]); "
+            + "if (right == 0) { arithmetic_error(env); return 0; } registers[destination] = "
+            + limit + "(" + result + ")(left " + operator + " right); break; }";
+    }
+
+    private static String registerBranch(String operator, boolean pair) {
+        return "if (bits_i(registers[lhs]) " + operator + " " + (pair ? "bits_i(registers[rhs])" : "0")
+            + ") pc = instruction[1]; break;";
+    }
+
+    private static String switchDispatch(String key) {
+        return """
+            {
+                jint key = bits_i(%s);
+                unsigned low = switches[operand][0];
+                unsigned count = switches[operand][1];
+                pc = switches[operand][2];
+                if (switches[operand][3]) {
+                    uint32_t index = (uint32_t)key - cases[low][0];
+                    if (index < count) pc = cases[low + index][1];
+                    break;
+                }
+                unsigned high = low + count;
+                while (low < high) {
+                    unsigned mid = low + (high - low) / 2;
+                    jint candidate = bits_i(cases[mid][0]);
+                    if (candidate == key) { pc = cases[mid][1]; break; }
+                    if (candidate < key) low = mid + 1;
+                    else high = mid;
+                }
+                break;
+            }""".formatted(key);
+    }
+
     private static String dispatch(Op op, String word) {
         return switch (op) {
             case LOAD, LONG_LOAD -> "stack[sp++] = locals[operand]; break;";
@@ -596,27 +870,7 @@ public final class IntegerVm {
             case LONG_COMPARE -> longBinary("(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
             case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
             case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
-            case SWITCH -> """
-                {
-                    jint key = bits_i(stack[--sp]);
-                    unsigned low = switches[operand][0];
-                    unsigned count = switches[operand][1];
-                    pc = switches[operand][2];
-                    if (switches[operand][3]) {
-                        uint32_t index = (uint32_t)key - cases[low][0];
-                        if (index < count) pc = cases[low + index][1];
-                        break;
-                    }
-                    unsigned high = low + count;
-                    while (low < high) {
-                        unsigned mid = low + (high - low) / 2;
-                        jint candidate = bits_i(cases[mid][0]);
-                        if (candidate == key) { pc = cases[mid][1]; break; }
-                        if (candidate < key) low = mid + 1;
-                        else high = mid;
-                    }
-                    break;
-                }""";
+            case SWITCH -> switchDispatch("stack[--sp]");
         };
     }
 

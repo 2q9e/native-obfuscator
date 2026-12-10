@@ -24,6 +24,10 @@ record LlvmScope(List<Pattern> includes, List<Pattern> excludes) {
         return !includes.isEmpty() || !excludes.isEmpty();
     }
 
+    boolean includesMethod(String method) {
+        return (includes.isEmpty() || matches(includes, method)) && !matches(excludes, method);
+    }
+
     String preset(String pipeline) {
         return enabled() ? pipeline.replace(";prefix=method_>", ";prefix=method_;functions-file=" + SELECTION_FILE + ">")
             : pipeline;
@@ -33,7 +37,7 @@ record LlvmScope(List<Pattern> includes, List<Pattern> excludes) {
         if (!enabled()) return;
         var selection = new StringBuilder();
         symbols.forEach((symbol, method) -> {
-            if ((includes.isEmpty() || matches(includes, method)) && !matches(excludes, method))
+            if (includesMethod(method))
                 selection.append(symbol).append('\n');
         });
         Files.writeString(workspace.resolve(SELECTION_FILE), selection, StandardCharsets.US_ASCII);

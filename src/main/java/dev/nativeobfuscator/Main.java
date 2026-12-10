@@ -33,6 +33,8 @@ public final class Main {
                   native-obfuscator --version
                   native-obfuscator --help-config [COMMAND]
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
+                  native-obfuscator install-zig --cache-directory DIR [--archive PINNED_ARCHIVE]
                   native-obfuscator read-watermark --input RELEASE.jar
                   native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' [--include GLOB] --seed UINT64 [--style absurd] [--relocate-packages]
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
@@ -65,9 +67,11 @@ public final class Main {
                 --exclude-regex REGEX  Exclude a full signature. Repeatable.
                 --include-annotation CLASS  Select annotated classes or methods.
                 --exclude-annotation CLASS  Exclude annotated classes or methods.
+                --annotation-match MODE    full (default) or simple binary annotation names.
                 --exclude GLOB        Retain a matching signature in Java. Repeatable.
                 --min-instructions N  Skip compatible methods under N JVM instructions (default 0).
                 --max-jvm-bridge-instructions N  Limit generated Java bridge code per selected input method.
+                --allow-custom-invokedynamic  Keep eligible third-party call-site linkage in JVM bridges.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
 
@@ -77,14 +81,19 @@ public final class Main {
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
                 --native-vm-seed UINT64    Virtualize selected static int and long kernels.
+                --native-vm-mode MODE      stack (default), register, or dual.
+                --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
+                --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
                 --native-layout MODE  separate (default) or bundle.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,
                                       x86_64-macos, aarch64-macos, or all.
                 --zig PATH            Override the Zig executable found via NATIVE_OBFUSCATOR_ZIG or PATH.
+                --managed-zig DIR     Install or reuse the pinned Zig toolchain in this cache directory.
                 --report-native-sizes Report exact Linux function sizes as JSON records.
                 --max-native-bytes N  Cap each packaged native library in bytes.
                 --native-timeout-seconds N  Cap each compiler process (default 180 seconds).
+                --native-retries N          Retry timed-out target builds up to twice (default 0).
                 --emit-c              Write generated C to --output for inspection.
 
                 LLVM
@@ -146,6 +155,23 @@ public final class Main {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
             if (arguments[0].equals("generate-class-map")) return runClassMapPlan(arguments);
             var gson = new Gson();
+            if (arguments[0].equals("install-zig")) {
+                var options = fileOptions(arguments, Set.of("--cache-directory", "--archive"));
+                Path executable = ZigToolchain.install(ConfigOptions.path(options, "--cache-directory"),
+                    optionalPath(options, "--archive"));
+                System.out.println(gson.toJson(Map.of("status", "zig-ready", "version", ZigToolchain.VERSION,
+                    "executable", executable.toString())));
+                return 0;
+            }
+            if (arguments[0].equals("split-native")) {
+                var options = fileOptions(arguments, Set.of("--input", "--output-directory"));
+                var outputs = TargetArchives.split(ConfigOptions.path(options, "--input"),
+                    ConfigOptions.path(options, "--output-directory"));
+                var paths = new java.util.TreeMap<String, String>();
+                outputs.forEach((target, path) -> paths.put(target, path.toString()));
+                System.out.println(gson.toJson(Map.of("status", "split", "targets", paths)));
+                return 0;
+            }
             if (arguments[0].equals("read-watermark")) {
                 var options = fileOptions(arguments, Set.of("--input"));
                 var files = Archive.readLibrary(ConfigOptions.path(options, "--input"));
@@ -465,7 +491,7 @@ public final class Main {
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
                 config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-                config.nativeStringSeed());
+                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -553,7 +579,7 @@ public final class Main {
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
             config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-                config.nativeStringSeed());
+                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)

@@ -229,3 +229,10 @@ fixture compares its verified Java probe and all timed checksums before
 reporting medians. The switch and mixed-width fixtures omit the baseline VM
 because that release cannot virtualize them. Measurements include the
 fixture's timing harness and do not measure startup in isolation.
+
+Add `--candidate-mode register --candidate-mode dual` to compare the new
+backends with the candidate's stack interpreter. These modes share the same
+method selection, input checksum checks, and paired samples. The report keeps
+`new-vm` as the stack result and adds `register-vm` and `dual-vm`. Each entry
+includes JAR size and ratios to stack, direct JNI, and Java. Omit `--baseline`
+to run only the candidate modes and their references.

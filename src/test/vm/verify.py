@@ -30,12 +30,18 @@ def vm_methods(result):
     return {decision["method"] for decision in decisions if decision.get("result") == "native-vm-selected"}
 
 
-def instruction_tables(path):
+def instruction_tables(path, mode="stack"):
     source = path.read_text(encoding="utf-8")
-    programs = re.findall(r"static const volatile uint32_t program\[\]\[2\] = \{(.*?)\};", source, re.S)
+    if mode == "register":
+        table_pattern = r"static const volatile uint32_t register_program\[\]\[2\] = \{(.*?)\};"
+        row_pattern = r"\{UINT32_C\((\d+)\), UINT32_C\((\d+)\)\}"
+    else:
+        table_pattern = r"static const volatile uint32_t program\[\]\[2\] = \{(.*?)\};"
+        row_pattern = r"\{(\d+)U, UINT32_C\((\d+)\)\}"
+    programs = re.findall(table_pattern, source, re.S)
     tables = []
     for program in programs:
-        words = [int(word) for pair in re.findall(r"\{(\d+)U, UINT32_C\((\d+)\)\}", program) for word in pair]
+        words = [int(word) for row in re.findall(row_pattern, program) for word in row]
         assert len(words) >= 4, "VM instruction table is missing its instructions"
         tables.append(struct.pack(f"<{len(words)}I", *words))
     return tables
@@ -51,7 +57,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         "-C", work, "VirtualFixture.class", "-C", work, "StackFixture.class")
     selected = {
         "VirtualFixture#kernel(III)I", "VirtualFixture#vmBranch(II)I", "VirtualFixture#vmLoop(II)I",
-        "VirtualFixture#vmPair(II)I", "VirtualFixture#vmDense(I)I", "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
+        "VirtualFixture#vmPair(II)I", "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
+        "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
         "VirtualFixture#vmWideDivide(JJ)J", "VirtualFixture#vmWideRemainder(JJ)J", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
         *(f"VirtualFixture#vm{name}(I)I" for name in ("Byte", "Char", "Short", "Increment")),
         *(f"StackFixture#vm{name}(IIII)I" for name in
@@ -99,6 +106,35 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     assert stage.read_bytes() != replica.read_bytes()
     reseeded = run(jdk / "java", *native_opts, "-jar", replica, "native")
     assert reseeded.stdout == baseline and "WARNING in native method" not in reseeded.stderr
+    for mode in ("register", "dual"):
+        options = [*common, "--native-vm-mode", mode]
+        staged_mode = work / f"{mode}.jar"
+        assert vm_methods(run(tool, "harden", *options, "--output", staged_mode)) == selected
+        run(tool, "verify", *options, "--staged", staged_mode)
+        run(tool, "protect", *options, "--output", replica)
+        assert staged_mode.read_bytes() == replica.read_bytes()
+        run(tool, "protect", *options, "--native-vm-seed", "17", "--output", replica)
+        assert staged_mode.read_bytes() != replica.read_bytes()
+        for artifact in (staged_mode, replica):
+            result = run(jdk / "java", *native_opts, "-jar", artifact, "native")
+            assert result.stdout == baseline and "WARNING in native method" not in result.stderr
+        if platform.system() == "Linux":
+            run(*emit, "--native-vm-seed", seed, "--native-vm-mode", mode)
+            register_tables = instruction_tables(emitted, "register")
+            assert len(register_tables) == len(selected)
+            assert len(instruction_tables(emitted)) == (len(selected) if mode == "dual" else 0)
+            source = emitted.read_text(encoding="utf-8")
+            assert ("unsigned sp =" in source) == (mode == "dual")
+            assert ("atomic_fetch_add_explicit" in source) == (mode == "dual")
+            with ZipFile(staged_mode) as jar:
+                library, = (name for name in jar.namelist() if name.endswith(".so"))
+                image = jar.read(library)
+                assert all(table in image for table in register_tables), "linked library lost a register instruction table"
+    if platform.system() == "Linux":
+        run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmPair(II)I",
+            "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
+        pair, = instruction_tables(emitted, "register")
+        assert len(pair) == 2 * 2 * 4, "register arithmetic should name both input locals directly"
     rejected = work / "rejected.jar"
     failed = run(tool, "harden", *common, "--include", "VirtualFixture#unsupportedCall(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout
@@ -106,4 +142,4 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     run(tool, "protect", *common, "--native-flow-seed", "1", "--output", rejected, expected=2)
     assert not rejected.exists()
 
-print("Integer VM matched JVM behavior for 25 kernels across two seeds and reproduced its staged JAR.")
+print(f"Stack, register and dual VMs matched {len(selected)} kernels across two seeds and reproduced their staged JARs.")

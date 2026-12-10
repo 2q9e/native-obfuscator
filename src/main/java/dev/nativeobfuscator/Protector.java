@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -35,6 +36,7 @@ import static org.objectweb.asm.Opcodes.*;
 final class Protector {
     private static final String RUNTIME = Type.getInternalName(NativeRuntime.class);
     private static final String RESOURCE = "META-INF/native-obfuscator/";
+    static final String VM_OPTIONS = "vm-options.sha256";
 
     record Config(Path input, Path output, List<Pattern> includes, List<Pattern> excludes,
                   List<NativeTarget> targets, String zig, boolean skipUnsupported,
@@ -43,7 +45,8 @@ final class Protector {
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
-                  Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange) {
+                  Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
+                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, boolean customDynamic, LlvmScope nativeVmScope) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -57,7 +60,8 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null, null, false);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, false, LlvmScope.ALL);
         }
 
         Config withOutput(Path replacement) {
@@ -65,7 +69,27 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange);
+                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, customDynamic, nativeVmScope);
+        }
+
+        byte[] vmPolicy() {
+            if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback && !nativeVmScope.enabled())
+                return null;
+            var digest = Archive.sha256();
+            digest.update(("integer VM options v1\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback)
+                .getBytes(StandardCharsets.US_ASCII));
+            updatePatterns(digest, nativeVmScope.includes());
+            updatePatterns(digest, nativeVmScope.excludes());
+            return HexFormat.of().formatHex(digest.digest()).getBytes(StandardCharsets.US_ASCII);
+        }
+
+        private static void updatePatterns(java.security.MessageDigest digest, List<Pattern> patterns) {
+            digest.update(ByteBuffer.allocate(4).putInt(patterns.size()).array());
+            for (Pattern pattern : patterns) {
+                byte[] text = pattern.pattern().getBytes(StandardCharsets.UTF_8);
+                digest.update(ByteBuffer.allocate(4).putInt(text.length).array());
+                digest.update(text);
+            }
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -141,7 +165,8 @@ final class Protector {
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
-            config.paddingCount == 0 ? Set.of() : paddingReferencePlan(files, config, exclusions, versioned, hierarchy), hierarchy);
+            config.paddingCount == 0 ? Set.of() : paddingReferencePlan(files, config, exclusions, versioned, hierarchy),
+            hierarchy, config.customDynamic);
         var layout = config.analysis.enabled() ? AnalysisNames.from(files, config.analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(files, config.analysis.decoyMethods(), config.analysis.seed(),
             generated.classes().keySet(), layout);
@@ -196,10 +221,20 @@ final class Protector {
                     String symbol = GeneratedNames.nativeFunction(id, name);
                     try {
                         var site = nativePlan != null && !required ? nativePlan.prepare(method, symbol, name) : null;
-                        boolean virtualized = !required && config.nativeVmSeed != null;
-                        var compiled = virtualized ? IntegerVm.compile(node, method, symbol, config.nativeVmSeed)
-                            : compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
-                                config.nativeFlowSeed, config.nativeStringSeed, stringShare);
+                        boolean virtualized = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
+                        String fallback = null;
+                        MethodCompiler.Compilation compiled = null;
+                        if (virtualized) {
+                            try {
+                                compiled = IntegerVm.compile(node, method, symbol, config.nativeVmSeed, config.nativeVmMode);
+                            } catch (MethodCompiler.Unsupported rejected) {
+                                if (!config.nativeVmFallback) throw rejected;
+                                fallback = rejected.getMessage();
+                            }
+                        }
+                        if (compiled == null)
+                            compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
+                                config.nativeFlowSeed, config.nativeStringSeed, stringShare, config.customDynamic);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -235,9 +270,12 @@ final class Protector {
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
                             required ? "generated" : "input", footprint));
-                        if (virtualized)
+                        if (fallback != null)
+                            report.accept(new Decision(name, "native-vm-fallback", fallback));
+                        else if (virtualized)
                             report.accept(new Decision(name, config.analyze ? "native-vm-eligible" : "native-vm-selected",
-                                "integer virtual machine"));
+                                config.nativeVmMode == IntegerVm.Mode.STACK ? "integer virtual machine"
+                                    : "integer virtual machine (" + config.nativeVmMode.name().toLowerCase(Locale.ROOT) + ")"));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",
@@ -347,6 +385,8 @@ final class Protector {
             var jvmReport = config.jvmTransforms.applyTo(packaged, jvmCandidates);
             if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
             packaged.putAll(metadataDecoys);
+            byte[] vmPolicy = config.vmPolicy();
+            if (vmPolicy != null) packaged.put(RESOURCE + id + "/" + VM_OPTIONS, vmPolicy);
             if (!metadataDecoys.isEmpty())
                 Archive.preflight(packaged, 0, config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
             var nativeSizes = new ArrayList<Decision>();
@@ -519,6 +559,10 @@ final class Protector {
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
             digest.update(("integer VM v1 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
+        byte[] vmPolicy = config.vmPolicy();
+        if (vmPolicy != null) digest.update(vmPolicy);
+        if (config.customDynamic)
+            digest.update("custom invokedynamic JVM linkage v1".getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));
@@ -567,7 +611,7 @@ final class Protector {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
-                    compile(node, method, "reference_plan", null, null, hierarchy, null, null, null);
+                    compile(node, method, "reference_plan", null, null, hierarchy, null, null, null, config.customDynamic);
                     if (measure(method).instructions < config.minInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                     serialization.requireCompatible(method);
@@ -696,13 +740,16 @@ final class Protector {
     }
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
-                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed, byte[] stringShare)
+                AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
+                byte[] stringShare, boolean customDynamic)
             throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed, stringShare);
-        if (site == null || !site.enabled()) return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed, stringShare);
-        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy, flowSeed, stringSeed, stringShare);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed, stringShare, customDynamic);
+        if (site == null || !site.enabled())
+            return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed, stringShare, customDynamic);
+        return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy,
+            flowSeed, stringSeed, stringShare, customDynamic);
     }
 
     private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
@@ -773,6 +820,12 @@ final class Protector {
 
     static byte[] rewriteExpected(byte[] original, String loader, int index,
                                   Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed) throws IOException {
+        return rewriteExpected(original, loader, index, methodSignatures, hierarchy, stringSeed, false);
+    }
+
+    static byte[] rewriteExpected(byte[] original, String loader, int index,
+                                  Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed,
+                                  boolean customDynamic) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(original).accept(node, 0);
         var serialization = serialVersionPolicy(node, hierarchy);
@@ -781,7 +834,7 @@ final class Protector {
             if (!methodSignatures.contains(method.name + method.desc)) continue;
             try {
                 serialization.requireCompatible(method);
-                bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy, stringSeed)));
+                bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy, stringSeed, customDynamic)));
             } catch (MethodCompiler.Unsupported failure) {
                 throw new IOException("Cannot reconstruct native rewrite for " + node.name + "#" + method.name + method.desc, failure);
             }

@@ -121,6 +121,13 @@ site use native rotations, byte reversal, bit counts, zero counts, or
 and uses the existing bounded lookup budget. These methods still report a
 bridge because the first call needs it.
 
+Additional exact intrinsic sites cover selected integral operations and
+floating-point comparisons, classification, bit conversion, and sign handling
+in `Math`, `StrictMath`, `Integer`, `Long`, `Float`, and `Double`. The compiler
+matches the JVM owner, method and descriptor. Later loop iterations can use
+the native operation after the JVM call site succeeds. Floating-point values
+whose NaN payload behavior depends on the JVM follow the original Java call.
+
 The standard JDK record and switch bootstraps used by supported record methods,
 type switches, and enum switches execute in generated JVM bridges. The JVM
 retains ownership of bootstrap lookup, result caching, and linkage errors.

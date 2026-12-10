@@ -2,11 +2,13 @@ package dev.nativeobfuscator;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -101,8 +103,22 @@ enum NativeTarget {
     record LinkedMethod(String method, String status, ElfFunctionSizes.Body baseline,
                         ElfFunctionSizes.Body output) {}
 
-    record Limits(int maxLibraryBytes, int timeoutSeconds) {
+    record Limits(int maxLibraryBytes, int timeoutSeconds, int retries) {
         static final Limits DEFAULT = new Limits(0, 180);
+
+        Limits(int maxLibraryBytes, int timeoutSeconds) {
+            this(maxLibraryBytes, timeoutSeconds, 0);
+        }
+
+        Limits {
+            if (retries < 0 || retries > 2) throw new IllegalArgumentException("Native retries must be between 0 and 2");
+        }
+    }
+
+    private static final class CompilationTimeout extends IOException {
+        CompilationTimeout(String stage, int timeout) {
+            super(stage + " timed out after " + timeout + (timeout == 1 ? " second" : " seconds"));
+        }
     }
 
     record LlvmPassReport(String pass, long candidates, long eligible, long transformed,
@@ -121,7 +137,39 @@ enum NativeTarget {
     Build compile(Path workspace, Path source, Protector.Config config,
                    Map<String, String> selectedSymbols, Consumer<Map<String, Long>> sizes)
             throws IOException, InterruptedException {
-        Path output = linkedLibrary(workspace);
+        Path canonicalOutput = linkedLibrary(workspace);
+        int retries = config.nativeLimits().retries();
+        for (int retry = 0;; retry++) {
+            // A new attempt never reads files produced by the timed-out process.
+            Path output = retry == 0 ? canonicalOutput : workspace.resolve("." + key + "-retry-" + retry).resolve(file);
+            Build build;
+            try {
+                build = compileOnce(workspace, source, output, config, selectedSymbols, sizes);
+            } catch (CompilationTimeout timeout) {
+                try {
+                    discardAttempt(output.getParent());
+                } catch (IOException | UncheckedIOException cleanupFailure) {
+                    timeout.addSuppressed(cleanupFailure);
+                    throw new IOException(timeout.getMessage() + "; could not discard the partial target build", timeout);
+                }
+                if (retry == retries) throw timeout;
+                System.err.printf(Locale.ROOT, "%s; retrying target %s (%d/%d)%n", timeout.getMessage(), key, retry + 1, retries);
+                continue;
+            }
+            if (retry != 0) Files.move(output.getParent(), canonicalOutput.getParent());
+            return build;
+        }
+    }
+
+    private static void discardAttempt(Path directory) throws IOException {
+        try (var files = Files.walk(directory)) {
+            for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        }
+    }
+
+    private Build compileOnce(Path workspace, Path source, Path output, Protector.Config config,
+                              Map<String, String> selectedSymbols, Consumer<Map<String, Long>> sizes)
+            throws IOException, InterruptedException {
         Files.createDirectory(output.getParent());
         Path headers = Path.of(System.getProperty("java.home"), "include");
         if (!Files.isRegularFile(headers.resolve("jni.h")))
@@ -437,12 +485,19 @@ enum NativeTarget {
         ProcessBuilder builder = new ProcessBuilder(command).inheritIO();
         if (directory != null) builder.directory(directory.toFile());
         if (errorLog != null) builder.redirectError(errorLog.toFile());
+        Throwable failure = null;
         try {
             execute(builder, stage, timeout);
+        } catch (IOException | InterruptedException problem) {
+            failure = problem;
+            throw problem;
         } finally {
             if (errorLog != null && Files.exists(errorLog)) {
                 try (var lines = Files.lines(errorLog)) {
                     lines.forEach(diagnostic);
+                } catch (IOException | UncheckedIOException diagnosticFailure) {
+                    if (failure == null) throw diagnosticFailure;
+                    failure.addSuppressed(diagnosticFailure);
                 }
             }
         }
@@ -457,15 +512,23 @@ enum NativeTarget {
             throw new IOException(stage + " could not start " + builder.command().getFirst(), failure);
         }
         try {
-            if (!compiler.waitFor(timeout, TimeUnit.SECONDS))
-                throw new IOException(stage + " timed out after " + timeout + (timeout == 1 ? " second" : " seconds"));
+            if (!compiler.waitFor(timeout, TimeUnit.SECONDS)) {
+                var timedOut = new CompilationTimeout(stage, timeout);
+                terminate(compiler);
+                if (!compiler.waitFor(5, TimeUnit.SECONDS))
+                    throw new IOException(timedOut.getMessage() + "; compiler could not be stopped", timedOut);
+                throw timedOut;
+            }
             if (compiler.exitValue() != 0)
                 throw new IOException(stage + " failed (exit " + compiler.exitValue() + ")");
         } finally {
-            if (compiler.isAlive()) {
-                compiler.descendants().forEach(ProcessHandle::destroyForcibly);
-                compiler.destroyForcibly();
-            }
+            if (compiler.isAlive()) terminate(compiler);
         }
+    }
+
+    private static void terminate(Process compiler) {
+        var descendants = compiler.descendants().toList();
+        compiler.destroyForcibly();
+        for (ProcessHandle child : descendants.reversed()) child.destroyForcibly();
     }
 }

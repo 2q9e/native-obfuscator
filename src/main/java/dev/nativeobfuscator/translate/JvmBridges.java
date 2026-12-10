@@ -55,12 +55,18 @@ final class JvmBridges {
 
     private final ClassNode owner;
     private final MethodNode caller;
+    private final boolean customDynamic;
     private final List<MethodNode> methods = new ArrayList<>();
     private String prefix;
 
     JvmBridges(ClassNode owner, MethodNode caller) {
+        this(owner, caller, false);
+    }
+
+    JvmBridges(ClassNode owner, MethodNode caller, boolean customDynamic) {
         this.owner = owner;
         this.caller = caller;
+        this.customDynamic = customDynamic;
     }
 
     static boolean supportsCall(MethodInsnNode call) {
@@ -275,6 +281,27 @@ final class JvmBridges {
             case "java/lang/invoke/LambdaMetafactory" -> lambdaFactory(dynamic, bootstrap);
             case "java/lang/runtime/ObjectMethods" -> recordMethods(dynamic, bootstrap);
             case "java/lang/runtime/SwitchBootstraps" -> switchBootstrap(dynamic, bootstrap);
+            default -> false;
+        };
+    }
+
+    boolean supportsInvokeDynamic(InvokeDynamicInsnNode dynamic) {
+        if (supportsDynamic(dynamic)) return true;
+        if (!customDynamic) return false;
+        Handle bootstrap = dynamic.bsm;
+        // Keep third-party linkage in the caller's JVM. Known platform factories
+        // continue to use their specific shape checks above.
+        if (bootstrap.getTag() != H_INVOKESTATIC || bootstrap.getName().startsWith("<")
+                || bootstrap.getOwner().startsWith("java/") || bootstrap.getOwner().startsWith("jdk/")
+                || bootstrap.getOwner().startsWith("sun/") || dynamic.bsmArgs.length > 251)
+            return false;
+        Type[] arguments = Type.getArgumentTypes(bootstrap.getDesc());
+        if (arguments.length < 3 || !arguments[0].getDescriptor().equals("Ljava/lang/invoke/MethodHandles$Lookup;")
+                || !arguments[1].getDescriptor().equals("Ljava/lang/String;")
+                || !arguments[2].getDescriptor().equals("Ljava/lang/invoke/MethodType;")) return false;
+        return switch (Type.getReturnType(bootstrap.getDesc()).getDescriptor()) {
+            case "Ljava/lang/invoke/CallSite;", "Ljava/lang/invoke/ConstantCallSite;",
+                 "Ljava/lang/invoke/MutableCallSite;", "Ljava/lang/invoke/VolatileCallSite;" -> true;
             default -> false;
         };
     }

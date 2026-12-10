@@ -109,6 +109,11 @@ the file when you only use it with one command.
   its concrete Java methods and leaves initializers alone. Loader exclusions
   and the unsupported method policy still apply. JSON keys are
   `includeAnnotation` and `excludeAnnotation`.
+- Set `--annotation-match simple` to match the final segment of the annotation's
+  binary name across packages. An annotation `a.Mark` and an annotation `b.Mark`
+  both match `Mark`. For a nested annotation use a spelling such as `Outer$Mark`.
+  The default `full` match compares the complete class name. The grouped JSON
+  key is `selection.annotationMatch`.
 - `--native-jobs 2` builds up to two targets concurrently and packages the
   results in the same order as a serial build. The default is one job.
   `--native-optimization size` optimizes the generated C for size. The default is
@@ -202,9 +207,36 @@ the selected declarations, archive structure, and native registrations.
 Benchmark representative callers before enabling the mode on hot paths.
 
 Unsupported VM input follows the normal unsupported policy. The mode
-cannot be combined with analysis resistance, native branch dispatch, or
-native string masking. The normal native backend is available by leaving
-the VM option out.
+uses a stack interpreter by default. Set `--native-vm-mode register` for an
+interpreter with explicit source and destination registers. It can fold local
+loads into adjacent instructions when no other branch can enter between them.
+With `--native-vm-mode dual`, each method has both implementations and alternates
+between them using a thread-safe counter. Measure size and throughput on your
+own workload before choosing a mode.
+
+`--native-vm-include` and `--native-vm-exclude` are repeatable signature globs
+that narrow virtualization within the normal method selection. Exclusions
+override VM inclusions. Other selected methods use ordinary JNI. Set
+`--native-vm-fallback native` to try ordinary JNI if a method in the VM scope
+uses an unsupported operation. Its report includes the VM rejection reason.
+With VM filters, native branch dispatch and string masking can apply to the
+ordinary JNI methods in the same build. Analysis resistance remains a separate
+native mode. Repeat the VM settings for `verify` and `apply`. The grouped
+JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
+`native.vmExclude`.
+
+## Custom dynamic call sites
+
+Use `--allow-custom-invokedynamic` (`selection.allowCustomInvokedynamic`) to
+convert methods with eligible third-party `invokedynamic` calls. The bootstrap
+must be a static method taking a lookup, name, and method type at the start of
+its signature, and declaring a supported call-site return type. The compiler
+keeps the call site in a bridge in the original caller class. Java still owns
+bootstrap execution, access checks, linkage failures, and mutable call-site
+updates. The bridge counts toward `--max-jvm-bridge-instructions` and can appear
+in stack traces. Custom bootstrap bodies run when the application links the
+site. Repeat the option in staged verification. Constructor-expression bridges
+and the integer VM keep their existing call-site eligibility rules.
 
 ## Optional file padding
 
@@ -653,12 +685,27 @@ A default build targets the host OS and the architecture of the JVM running the 
 
 For a Zig build targeting macOS with `--analysis-resistance` enabled, install LLVM's `ld64.lld` and make it available on `PATH` or set `LD64_LLD` to its executable path. The linker preserves the executable sections and read-only binding data checked during staging and verification.
 
+Use `--managed-zig DIR` (`native.managedZig`) to install and reuse the pinned
+host compiler from a cache you control. The first install uses `curl` and `tar`.
+It checks the exact archive size and SHA-256 before extraction. POSIX cache
+directories require mode `0700`. Use `install-zig --cache-directory DIR`
+to install explicitly, or supply `--archive PATH` to that command to install
+the same pinned release without a network connection. `--zig` and `--managed-zig`
+are mutually exclusive.
+
 ```sh
 "$tool" protect --input input.jar --output protected.jar \
   --include 'my/mod/Math#mix(II)I' --target all --zig /path/to/zig
 ```
 
 Packaged Linux and macOS libraries omit local symbols. Windows builds suppress PDB references. The loader selects the library for the current OS and JVM architecture and checks its checksum. For example, an x64 JVM running through Rosetta loads the x64 macOS library. JNI registration names and descriptors are stored with the Java-side registration data. They remain visible in the JAR's Java declarations. End users need a compatible JVM. On Java 25, enable native access with `--enable-native-access=ALL-UNNAMED` for classpath launches or name the module containing the loader for modular launches.
+
+`split-native --input protected.jar --output-directory NEW_DIR` produces a JAR
+for each packaged target without recompiling. It checks checksums and native
+registration bindings before publishing the new directory. Each result keeps
+the selected library's original bytes and layout. Use an unsigned build as input,
+verify each result with its target and original build settings, and sign the
+derived releases separately.
 
 ## LLVM obfuscation
 
@@ -689,6 +736,11 @@ layout and relocation effects. The report identifies unchanged method bodies
 and does not estimate the effort needed to reconstruct them.
 
 `--max-growth` caps executable code growth relative to the LLVM baseline. `--max-native-bytes` caps each packaged native library, including its headers and non-executable sections. `--native-timeout-seconds` sets the timeout for each compiler, linker, or LLVM process. The default is 180 seconds. A violated limit fails the build before it replaces the output. For repeatable comparisons of build time, runtime, memory, and conversion coverage, see the [benchmark runner](../benchmarks/README.md).
+
+`--native-retries 1` or `2` retries a target build after a tool process times out.
+Each attempt uses fresh output files. An ordinary compiler error, startup
+failure, or size limit stops the build. The default is zero retries. The
+grouped JSON key is `native.retries`.
 
 ## Verify your build
 

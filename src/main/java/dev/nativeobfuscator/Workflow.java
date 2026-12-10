@@ -143,6 +143,17 @@ final class Workflow {
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
                                      JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed)
             throws IOException, InterruptedException {
+        return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
+            markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, nativeBundle,
+            nativeStringSeed, false, null);
+    }
+
+    static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
+                                     Set<String> expectedTargets, int paddingCount, long paddingSeed,
+                                     int markers, long markerSeed, AnalysisConfig analysis, String clang,
+                                     List<Path> hierarchyJars, Map<String, String> classPaths,
+                                     JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed,
+                                     boolean customDynamic, byte[] vmPolicy) throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
         Path staged = verificationFile(stagedJar, "Staged JAR");
@@ -222,7 +233,8 @@ final class Workflow {
                 errors.add("Unexpected compression method for nested JAR " + name);
         }
 
-        var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy);
+        var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy,
+            customDynamic);
         var layout = analysis.enabled() ? AnalysisNames.from(originalEntries, analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),
             generation.classes().keySet(), layout);
@@ -410,6 +422,9 @@ final class Workflow {
                     registrationResources, nativeStringSeed, errors);
             }
             String resourceRoot = "META-INF/native-obfuscator/" + runtimeId + "/";
+            String vmOptionsPath = resourceRoot + Protector.VM_OPTIONS;
+            if (!Arrays.equals(stagedEntries.get(vmOptionsPath), vmPolicy))
+                errors.add("Missing, unexpected or mismatched staged VM options");
             String sharePath = resourceRoot + NativeStrings.SHARE_RESOURCE;
             if (nativeStringSeed != null && !Arrays.equals(stagedEntries.get(sharePath),
                     NativeStrings.archiveShare(runtimeId, nativeStringSeed)))
@@ -448,7 +463,8 @@ final class Workflow {
                 if (actual == null) continue;
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
-                        "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy, nativeStringSeed);
+                        "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy,
+                        nativeStringSeed, customDynamic);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
                     if (jvmCandidates.entries().contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass, jvmCandidates.archiveNames()).bytes();
                     if (!sameClass(expectedClass, actual))
@@ -470,6 +486,7 @@ final class Workflow {
                         && NATIVE_LIBRARY.matcher(name.substring(0, name.length() - 7)).matches()
                     || nativeBundle && name.equals(resourceRoot + NativeBundle.NAME)
                     || nativeStringSeed != null && name.equals(sharePath)
+                    || vmPolicy != null && name.equals(vmOptionsPath)
                     || markers > 0 && name.equals(markerPath)
                     || allowedAnalysisResources.contains(name);
                 if (!name.startsWith(resourceRoot) || !knownResource)
