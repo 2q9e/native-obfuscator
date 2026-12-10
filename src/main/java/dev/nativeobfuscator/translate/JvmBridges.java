@@ -539,7 +539,12 @@ final class JvmBridges {
     }
 
     private MethodNode newMethod(String site, String descriptor) {
-        if (prefix == null) prefix = "$$native$link$" + owner.methods.indexOf(caller) + "$";
+        if (prefix == null) {
+            int methodIndex = owner.methods.indexOf(caller);
+            String identity = methodIndex >= 0 ? Integer.toString(methodIndex)
+                : "synthetic-" + java.util.HexFormat.of().formatHex(caller.desc.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            prefix = "$$native$link$" + identity + "$";
+        }
         String name = prefix + site;
         while (hasMethod(name, descriptor)) name += "$";
         var bridge = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, name, descriptor, null, null);

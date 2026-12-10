@@ -6,10 +6,12 @@ import dev.nativeobfuscator.translate.NativeStrings;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -20,6 +22,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
@@ -32,6 +35,98 @@ final class TargetArchives {
     private static final Pattern REGISTRATION = Pattern.compile("registration/(0|[1-9][0-9]{0,8})\\.bin");
 
     private TargetArchives() {}
+
+    static Path repack(Path input, Path output, Map<NativeTarget, Path> replacements) throws IOException {
+        Path destination = output.toAbsolutePath().normalize();
+        if (destination.equals(input.toAbsolutePath().normalize()))
+            throw new IOException("Repack output must differ from the input JAR");
+        if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Repack output already exists or cannot be checked: " + destination);
+        Path parent = destination.getParent();
+        if (parent == null || !Files.isDirectory(parent))
+            throw new IOException("Repack output parent must be an existing directory: " + parent);
+        if (replacements.isEmpty()) throw new IOException("Repack requires at least one replacement native library");
+        if (!Files.isRegularFile(input)) throw new IOException("Repack input must be a regular JAR: " + input);
+
+        var archive = Archive.readWithLayout(input);
+        var original = inspect(archive.entries());
+        var attributes = checkReplacementSizes(archive.entries(), original, replacements);
+        var libraries = new EnumMap<>(original.libraries());
+        var outputEntries = new LinkedHashMap<>(archive.entries());
+        boolean changed = false;
+        for (var replacement : replacements.entrySet()) {
+            NativeTarget target = replacement.getKey();
+            byte[] binary;
+            try {
+                binary = readReplacement(replacement.getValue(), attributes.get(target));
+                verifyLibrary(binary, target, original.requirements());
+            } catch (IOException invalid) {
+                throw new IOException("Invalid replacement library for " + target.key + ": " + invalid.getMessage(), invalid);
+            }
+            if (Arrays.equals(libraries.get(target), binary)) continue;
+            changed = true;
+            libraries.put(target, binary);
+            String path = original.root() + libraryPath(target);
+            outputEntries.put(path + CHECKSUM, checksum(binary));
+            if (!original.bundled()) outputEntries.put(path, binary);
+        }
+        if (changed && original.bundled()) outputEntries.put(original.root() + NativeBundle.NAME, NativeBundle.write(libraries));
+
+        Path staging = Files.createTempFile(parent, ".native-obfuscator-repack-", ".jar");
+        try {
+            Archive.write(outputEntries, staging, false, archive.storedNestedJars());
+            // Publishing a link fails if the destination appears after the initial availability check.
+            Files.createLink(destination, staging);
+            return destination;
+        } catch (FileAlreadyExistsException failure) {
+            throw new IOException("Repack output already exists: " + destination, failure);
+        } catch (UnsupportedOperationException failure) {
+            throw new IOException("Repack output filesystem does not support publication with a hard link", failure);
+        } finally {
+            Files.deleteIfExists(staging);
+        }
+    }
+
+    private static Map<NativeTarget, BasicFileAttributes> checkReplacementSizes(Map<String, byte[]> entries,
+            Payloads original, Map<NativeTarget, Path> replacements) throws IOException {
+        var attributes = new EnumMap<NativeTarget, BasicFileAttributes>(NativeTarget.class);
+        long nativeBytes = original.libraries().values().stream().mapToLong(binary -> binary.length).sum();
+        long originalNativeBytes = nativeBytes;
+        for (var entry : replacements.entrySet()) {
+            NativeTarget target = entry.getKey();
+            byte[] prior = original.libraries().get(target);
+            if (prior == null) throw new IOException("Repack input does not contain target " + target.key);
+            Path path = entry.getValue();
+            var input = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!input.isRegularFile() || input.size() == 0)
+                throw new IOException("Replacement must be a nonempty regular file: " + path);
+            Archive.checkExpandedSize(path.toString(), input.size(), 0);
+            attributes.put(target, input);
+            nativeBytes += input.size() - prior.length;
+        }
+        long expanded = entries.values().stream().mapToLong(bytes -> bytes.length).sum();
+        if (original.bundled()) {
+            String bundle = original.root() + NativeBundle.NAME;
+            // The ZIP writer checks layout overhead after the payload sizes are known.
+            Archive.checkExpandedSize(bundle, nativeBytes, expanded - entries.get(bundle).length);
+        } else {
+            Archive.checkExpandedSize("repacked native archive", 0, expanded - originalNativeBytes + nativeBytes);
+        }
+        return attributes;
+    }
+
+    private static byte[] readReplacement(Path path, BasicFileAttributes before) throws IOException {
+        byte[] binary;
+        try (var stream = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            binary = stream.readNBytes((int) before.size() + 1);
+        }
+        var after = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!after.isRegularFile() || binary.length != before.size() || after.size() != before.size()
+                || !before.lastModifiedTime().equals(after.lastModifiedTime())
+                || !Objects.equals(before.fileKey(), after.fileKey()))
+            throw new IOException("Replacement library changed while reading: " + path);
+        return binary;
+    }
 
     static Map<String, Path> split(Path input, Path outputDirectory) throws IOException {
         Path destination = outputDirectory.toAbsolutePath().normalize();
@@ -74,8 +169,10 @@ final class TargetArchives {
             throw new IOException("Split output directory already exists or cannot be checked: " + directory);
     }
 
-    private record Payloads(String root, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries) {}
+    private record Payloads(String root, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries,
+            LibraryRequirements requirements) {}
     private record AnalysisResources(Set<String> paths, byte[] binding) {}
+    private record LibraryRequirements(String loader, boolean stringShare, byte[] analysisBinding, byte[] registrationBinding) {}
 
     private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
         String id = requireRuntime(entries);
@@ -104,8 +201,7 @@ final class TargetArchives {
             if (library == null && recorded == null) continue;
             if (library == null || recorded == null)
                 throw new IOException("Native library or its SHA-256 sidecar is missing for " + target.key);
-            byte[] hash = HexFormat.of().formatHex(Archive.sha256().digest(library)).getBytes(StandardCharsets.US_ASCII);
-            if (!Arrays.equals(hash, recorded)) throw new IOException("Native library checksum mismatch for " + target.key);
+            if (!Arrays.equals(checksum(library), recorded)) throw new IOException("Native library checksum mismatch for " + target.key);
             libraries.put(target, library);
             if (!bundled) payloadEntries.add(path);
             payloadEntries.add(path + CHECKSUM);
@@ -113,24 +209,32 @@ final class TargetArchives {
         if (libraries.isEmpty()) throw new IOException("No packaged native libraries to split");
         var registrations = requireKnownResources(entries, root, payloadEntries, analysis.paths(), stringShare != null);
         byte[] registrationBinding = analysis.binding() == null ? null : AnalysisBinding.registrationPayload(registrations);
+        var requirements = new LibraryRequirements(loader, stringShare != null, analysis.binding(), registrationBinding);
         for (var item : libraries.entrySet()) {
             var target = item.getKey();
-            byte[] library = item.getValue();
             try {
-                NativeImage.executableBytes(library, target);
-                if (registrationBinding == null) {
-                    NativeExports.requireFunction(library, target, Protector.registrationExport(loader, false));
-                } else {
-                    AnalysisBinding.require(library, target, analysis.binding(), loader);
-                    AnalysisBinding.requireRegistrations(library, target, registrationBinding);
-                }
-                if (stringShare != null)
-                    NativeExports.requireFunction(library, target, Protector.stringShareExport(loader));
+                verifyLibrary(item.getValue(), target, requirements);
             } catch (IOException failure) {
                 throw new IOException("Invalid split input library for " + target.key + ": " + failure.getMessage(), failure);
             }
         }
-        return new Payloads(root, bundled, libraries, payloadEntries);
+        return new Payloads(root, bundled, libraries, payloadEntries, requirements);
+    }
+
+    private static byte[] checksum(byte[] library) {
+        return HexFormat.of().formatHex(Archive.sha256().digest(library)).getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static void verifyLibrary(byte[] library, NativeTarget target, LibraryRequirements requirements) throws IOException {
+        NativeImage.executableBytes(library, target);
+        if (requirements.analysisBinding() == null) {
+            NativeExports.requireFunction(library, target, Protector.registrationExport(requirements.loader(), false));
+        } else {
+            AnalysisBinding.require(library, target, requirements.analysisBinding(), requirements.loader());
+            AnalysisBinding.requireRegistrations(library, target, requirements.registrationBinding());
+        }
+        if (requirements.stringShare())
+            NativeExports.requireFunction(library, target, Protector.stringShareExport(requirements.loader()));
     }
 
     private static AnalysisResources readAnalysis(Map<String, byte[]> entries, String root, String loader) throws IOException {
@@ -190,9 +294,9 @@ final class TargetArchives {
                 continue;
             }
             String relative = name.substring(root.length());
-            if (relative.equals(Protector.VM_OPTIONS)) {
+            if (relative.equals(Protector.VM_OPTIONS) || relative.equals(Protector.INTRINSIC_OPTIONS)) {
                 if (!new String(entry.getValue(), StandardCharsets.US_ASCII).matches("[0-9a-f]{64}"))
-                    throw new IOException("Invalid staged VM options in split input");
+                    throw new IOException("Invalid staged options digest in native archive: " + relative);
                 continue;
             }
             if (payloads.contains(name) || analysis.contains(name) || relative.equals("markers.txt")

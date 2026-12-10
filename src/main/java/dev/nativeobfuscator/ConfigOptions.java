@@ -117,11 +117,12 @@ final class ConfigOptions {
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",
             "max-jvm-bridge-instructions", "annotation-match");
         value("selection", Scope.CLASS_MAP, "class-map");
-        options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic");
+        options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic", "outline-constructors");
 
         options("native", Kind.LIST, Scope.COVERAGE, "target");
         options("native", Kind.LIST, Scope.COVERAGE, "native-vm-include", "native-vm-exclude");
-        value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback");
+        value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback",
+            "native-intrinsics");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
             "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");

@@ -189,9 +189,9 @@ Class annotation selection still leaves initializers out.
 
 ## Optional integer VM
 
-Use the experimental `--native-vm-seed 42` to virtualize explicitly selected static integer
+Use the experimental `--native-vm-seed 42` to virtualize explicitly selected static numeric
 kernels. The seed controls the instruction encoding. The generated native
-function executes a custom instruction stream. This mode supports methods with `int` and `long` parameters and results,
+function executes a custom instruction stream. This mode supports primitive numeric parameters and results,
 up to 256 executable instructions and 64 stack slots and local slots each.
 It handles conditional branches, backward jumps, dense and sparse switches,
 and multiple returns. The compiler checks stack types, depth, and local
@@ -214,6 +214,12 @@ With `--native-vm-mode dual`, each method has both implementations and alternate
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.
 
+The verified VM subset also handles float and double arithmetic, comparisons,
+negation, primitive numeric conversions, and float/double returns. This remains
+a restricted bytecode subset; unsupported calls and exception handlers follow
+the configured unsupported or VM-fallback policy. Float and double behavior is
+checked against the JVM using edge values, NaNs, infinities, and seeded inputs.
+
 `--native-vm-include` and `--native-vm-exclude` are repeatable signature globs
 that narrow virtualization within the normal method selection. Exclusions
 override VM inclusions. Other selected methods use ordinary JNI. Set
@@ -224,6 +230,50 @@ ordinary JNI methods in the same build. Analysis resistance remains a separate
 native mode. Repeat the VM settings for `verify` and `apply`. The grouped
 JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
 `native.vmExclude`.
+
+## Outlining constructor suffixes
+
+`--outline-constructors` opts eligible constructors into native suffix
+translation. The JVM keeps the receiver initialization call and final-field
+assignments. A native helper receives the initialized object and constructor
+arguments, then runs the eligible suffix. This preserves Java's requirement
+that superclass or delegated construction and final-field writes happen in the
+constructor. `harden`, `verify`, and `apply` must use the same option.
+
+The retained prefix is deliberately limited to straight-line setup with direct
+argument loads and primitive constants. Branches or exception handlers that
+cross the split, local-variable changes before the split, monitors, unsupported
+constructor-call arguments, and suffixes that cannot be verified remain on the
+JVM or fail according to `--unsupported`. Use `analyze --outline-constructors`
+to see which constructors are eligible before building.
+
+## Custom C intrinsics
+
+`--native-intrinsics PATH` loads a local JSON manifest and its sibling C source.
+The manifest maps exact static primitive method signatures to C function names:
+
+```json
+{
+  "source": "intrinsics.c",
+  "mappings": {
+    "example/MathOps#mix(II)I": "native_mix"
+  }
+}
+```
+
+The C function must use the matching JNI primitive signature, such as
+`static jint native_mix(jint left, jint right)`. The CLI checks the ABI at C
+compile time, limits manifest and source sizes, and binds both files to staged
+verification with a SHA-256 fingerprint. The source must be self-contained;
+preprocessor directives and includes are rejected. Only exact `INVOKESTATIC`
+calls with a mapped owner, name, and descriptor use the intrinsic. Java keeps
+class initialization and the first call through a bridge, preserving normal
+linkage and initialization behavior.
+
+Keep the manifest and source beside each other, and provide the same files and
+`--native-intrinsics` option to `harden`, `verify`, and `apply`. Treat the C
+source as trusted build input. The intrinsic implementation is native code
+compiled into the generated library; it is not sandboxed.
 
 ## Custom dynamic call sites
 

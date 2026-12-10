@@ -3,9 +3,11 @@ package dev.nativeobfuscator;
 import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
 import dev.nativeobfuscator.translate.IntegerVm;
+import dev.nativeobfuscator.translate.CustomIntrinsics;
 import dev.nativeobfuscator.translate.MethodCompiler;
 import dev.nativeobfuscator.translate.NativeStrings;
 import dev.nativeobfuscator.translate.NativeInitializer;
+import dev.nativeobfuscator.translate.NativeConstructor;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +39,7 @@ final class Protector {
     private static final String RUNTIME = Type.getInternalName(NativeRuntime.class);
     private static final String RESOURCE = "META-INF/native-obfuscator/";
     static final String VM_OPTIONS = "vm-options.sha256";
+    static final String INTRINSIC_OPTIONS = "intrinsics-options.sha256";
 
     record Config(Path input, Path output, List<Pattern> includes, List<Pattern> excludes,
                   List<NativeTarget> targets, String zig, boolean skipUnsupported,
@@ -46,7 +49,8 @@ final class Protector {
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
-                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, boolean customDynamic, LlvmScope nativeVmScope) {
+                  IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, boolean customDynamic, LlvmScope nativeVmScope,
+                  boolean outlineConstructors, CustomIntrinsics intrinsics) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -61,7 +65,7 @@ final class Protector {
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
-                null, null, null, null, false, IntegerVm.Mode.STACK, false, false, LlvmScope.ALL);
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
         }
 
         Config withOutput(Path replacement) {
@@ -69,7 +73,13 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, customDynamic, nativeVmScope);
+                maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, customDynamic, nativeVmScope,
+                outlineConstructors, intrinsics);
+        }
+
+        byte[] intrinsicPolicy() {
+            byte[] fingerprint = intrinsics.fingerprint();
+            return fingerprint == null ? null : HexFormat.of().formatHex(fingerprint).getBytes(StandardCharsets.US_ASCII);
         }
 
         byte[] vmPolicy() {
@@ -139,7 +149,13 @@ final class Protector {
                             NativeTarget.LinkedComparison llvmComparison, List<NativeTarget.LlvmPassReport> llvmPasses) {}
 
     private record MethodMetrics(int instructions, int branches) {}
-    private record Binding(MethodNode method, String symbol, String c, List<MethodNode> bridges) {}
+    private record Binding(MethodNode method, String symbol, String c, List<MethodNode> bridges,
+                           NativeConstructor.Plan constructor) {
+        String registeredName() {
+            if (constructor != null) return NativeConstructor.HELPER;
+            return method.name.equals(NativeInitializer.NAME) ? NativeInitializer.HELPER : method.name;
+        }
+    }
 
     private static void reportJvmPass(Consumer<Decision> report, String pass, Integer updated, int candidates) {
         if (updated != null)
@@ -166,7 +182,7 @@ final class Protector {
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
             config.paddingCount == 0 ? Set.of() : paddingReferencePlan(files, config, exclusions, versioned, hierarchy),
-            hierarchy, config.customDynamic);
+            hierarchy, config.customDynamic, config.outlineConstructors);
         var layout = config.analysis.enabled() ? AnalysisNames.from(files, config.analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(files, config.analysis.decoyMethods(), config.analysis.seed(),
             generated.classes().keySet(), layout);
@@ -188,7 +204,7 @@ final class Protector {
         if (maskRegistration && files.containsKey(sharePath))
             throw new IOException("Native string material path collides with input");
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
-            .append(registrationSupport(maskRegistration));
+            .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -220,21 +236,23 @@ final class Protector {
                 } else {
                     String symbol = GeneratedNames.nativeFunction(id, name);
                     try {
-                        var site = nativePlan != null && !required ? nativePlan.prepare(method, symbol, name) : null;
+                        var constructor = constructorPlan(node, method, config.outlineConstructors);
+                        MethodNode body = constructor == null ? method : constructor.body();
+                        var site = nativePlan != null && !required && constructor == null ? nativePlan.prepare(method, symbol, name) : null;
                         boolean virtualized = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
                         String fallback = null;
                         MethodCompiler.Compilation compiled = null;
                         if (virtualized) {
                             try {
-                                compiled = IntegerVm.compile(node, method, symbol, config.nativeVmSeed, config.nativeVmMode);
+                                compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, config.nativeVmMode);
                             } catch (MethodCompiler.Unsupported rejected) {
                                 if (!config.nativeVmFallback) throw rejected;
                                 fallback = rejected.getMessage();
                             }
                         }
                         if (compiled == null)
-                            compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
-                                config.nativeFlowSeed, config.nativeStringSeed, stringShare, config.customDynamic);
+                            compiled = compile(node, body, symbol, site, utilitySections.get(name), hierarchy,
+                                config.nativeFlowSeed, config.nativeStringSeed, stringShare, config.customDynamic, config.intrinsics);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -252,7 +270,7 @@ final class Protector {
                         }
                         if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                         serialization.requireCompatible(method);
-                        int addedMethods = compiled.bridges().size() + (method.name.equals(NativeInitializer.NAME) ? 1 : 0);
+                        int addedMethods = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
                         if (node.methods.size() + bridgeCount + addedMethods > 65535)
                             throw new MethodCompiler.Unsupported("generated methods exceed the class method limit");
                         if (site != null) {
@@ -260,7 +278,7 @@ final class Protector {
                             report.accept(new Decision(name, site.enabled() ? "native-helper-planned" : "native-helper-skipped",
                                 site.enabled() ? site.helperCount() + " helpers for a wrapping operation in the return value" : site.reason(), metrics));
                         }
-                        bindings.add(new Binding(method, symbol, compiled.code(), compiled.bridges()));
+                        bindings.add(new Binding(method, symbol, compiled.code(), compiled.bridges(), constructor));
                         bridgeCount += addedMethods;
                         if (!config.analyze && config.llvmPlugin == null)
                             System.err.println("native-obfuscator: method=" + name + " function=" + symbol
@@ -270,6 +288,8 @@ final class Protector {
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
                             required ? "generated" : "input", footprint));
+                        if (constructor != null) report.accept(new Decision(name, "native-constructor",
+                            "constructor suffix outlined after receiver initialization and final field writes"));
                         if (fallback != null)
                             report.accept(new Decision(name, "native-vm-fallback", fallback));
                         else if (virtualized)
@@ -294,8 +314,7 @@ final class Protector {
                 throw new IOException("Generated class has zero converted methods: " + owner);
             if (!bindings.isEmpty() && !config.analyze) {
                 int index = outputs.size();
-                var methods = bindings.stream().map(binding -> new RegistrationMetadata.Method(
-                    binding.method.name.equals(NativeInitializer.NAME) ? NativeInitializer.HELPER : binding.method.name,
+                var methods = bindings.stream().map(binding -> new RegistrationMetadata.Method(binding.registeredName(),
                     binding.method.desc)).toList();
                 var metadata = RegistrationMetadata.encode(methods, id, index, config.nativeStringSeed);
                 appendRegistrations(source, registrations, bindings, index, metadata, analysisPlan != null);
@@ -387,6 +406,8 @@ final class Protector {
             packaged.putAll(metadataDecoys);
             byte[] vmPolicy = config.vmPolicy();
             if (vmPolicy != null) packaged.put(RESOURCE + id + "/" + VM_OPTIONS, vmPolicy);
+            byte[] intrinsicPolicy = config.intrinsicPolicy();
+            if (intrinsicPolicy != null) packaged.put(RESOURCE + id + "/" + INTRINSIC_OPTIONS, intrinsicPolicy);
             if (!metadataDecoys.isEmpty())
                 Archive.preflight(packaged, 0, config.targets.size() * 2 + (config.markers > 0 ? 1 : 0));
             var nativeSizes = new ArrayList<Decision>();
@@ -563,6 +584,12 @@ final class Protector {
         if (vmPolicy != null) digest.update(vmPolicy);
         if (config.customDynamic)
             digest.update("custom invokedynamic JVM linkage v1".getBytes(StandardCharsets.US_ASCII));
+        if (config.outlineConstructors) digest.update("constructor suffix v1".getBytes(StandardCharsets.US_ASCII));
+        byte[] intrinsicPolicy = config.intrinsicPolicy();
+        if (intrinsicPolicy != null) {
+            digest.update("custom intrinsic policy v1".getBytes(StandardCharsets.US_ASCII));
+            digest.update(intrinsicPolicy);
+        }
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));
@@ -611,7 +638,9 @@ final class Protector {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
-                    compile(node, method, "reference_plan", null, null, hierarchy, null, null, null, config.customDynamic);
+                    var constructor = constructorPlan(node, method, config.outlineConstructors);
+                    compile(node, constructor == null ? method : constructor.body(), "reference_plan", null, null, hierarchy,
+                        null, null, null, config.customDynamic, config.intrinsics);
                     if (measure(method).instructions < config.minInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                     serialization.requireCompatible(method);
@@ -741,15 +770,22 @@ final class Protector {
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
                 AnalysisNative.Selection site, String utilitySection, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
-                byte[] stringShare, boolean customDynamic)
+                byte[] stringShare, boolean customDynamic, CustomIntrinsics intrinsics)
             throws MethodCompiler.Unsupported {
         if (utilitySection != null)
             return MethodCompiler.compileWithBridges(node, method, symbol,
-                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed, stringShare, customDynamic);
+                "__attribute__((section(NATIVE_CODE_SECTION(\"" + utilitySection + "\")))) ", null, hierarchy, flowSeed, stringSeed, stringShare,
+                customDynamic, intrinsics);
         if (site == null || !site.enabled())
-            return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed, stringShare, customDynamic);
+            return MethodCompiler.compileWithBridges(node, method, symbol, "", null, hierarchy, flowSeed, stringSeed, stringShare,
+                customDynamic, intrinsics);
         return MethodCompiler.compileWithBridges(node, method, symbol, site.rootAttribute(), site::lower, hierarchy,
-            flowSeed, stringSeed, stringShare, customDynamic);
+            flowSeed, stringSeed, stringShare, customDynamic, intrinsics);
+    }
+
+    private static NativeConstructor.Plan constructorPlan(ClassNode owner, MethodNode method, boolean enabled)
+            throws MethodCompiler.Unsupported {
+        return enabled && method.name.equals(NativeConstructor.NAME) ? NativeConstructor.plan(owner, method) : null;
     }
 
     private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
@@ -772,6 +808,11 @@ final class Protector {
     private static byte[] rewrite(ClassNode node, String loader, int id, List<Binding> bindings) {
         for (Binding binding : bindings) {
             MethodNode method = binding.method;
+            if (binding.constructor != null) {
+                binding.constructor.rewrite(node, method);
+                node.methods.addAll(binding.bridges);
+                continue;
+            }
             boolean initializer = method.name.equals(NativeInitializer.NAME);
             if (!initializer) method.access |= ACC_NATIVE;
             method.instructions.clear();
@@ -826,6 +867,12 @@ final class Protector {
     static byte[] rewriteExpected(byte[] original, String loader, int index,
                                   Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed,
                                   boolean customDynamic) throws IOException {
+        return rewriteExpected(original, loader, index, methodSignatures, hierarchy, stringSeed, customDynamic, false);
+    }
+
+    static byte[] rewriteExpected(byte[] original, String loader, int index,
+                                  Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed,
+                                  boolean customDynamic, boolean outlineConstructors) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(original).accept(node, 0);
         var serialization = serialVersionPolicy(node, hierarchy);
@@ -834,7 +881,10 @@ final class Protector {
             if (!methodSignatures.contains(method.name + method.desc)) continue;
             try {
                 serialization.requireCompatible(method);
-                bindings.add(new Binding(method, "", "", MethodCompiler.rebuildBridges(node, method, hierarchy, stringSeed, customDynamic)));
+                var constructor = constructorPlan(node, method, outlineConstructors);
+                var bridges = MethodCompiler.rebuildBridges(node, constructor == null ? method : constructor.body(),
+                    hierarchy, stringSeed, customDynamic);
+                bindings.add(new Binding(method, "", "", bridges, constructor));
             } catch (MethodCompiler.Unsupported failure) {
                 throw new IOException("Cannot reconstruct native rewrite for " + node.name + "#" + method.name + method.desc, failure);
             }

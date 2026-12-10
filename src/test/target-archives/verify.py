@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise per-target delivery through the normal CLI and native runtime."""
+"""Exercise per-target delivery and native repacking through the normal CLI."""
 
 import argparse
 import hashlib
@@ -80,6 +80,93 @@ def check_variant(combined, split, target, layout):
         assert archive.getinfo("deps/compressed.jar").compress_type == ZIP_DEFLATED
 
 
+def check_repacked(combined, output, replacements, layout):
+    original, repacked = read(combined), read(output)
+    both = native_contents(original, layout)
+    assert set(original) == set(repacked)
+    excluded = {name for name in original if BUNDLE.fullmatch(name)}
+    for target, binary in replacements.items():
+        path, _ = both[target]
+        both[target] = path, binary
+        excluded.update((path, path + ".sha256"))
+        assert repacked[path + ".sha256"] == hashlib.sha256(binary).hexdigest().encode("ascii")
+    assert native_contents(repacked, layout) == both
+    assert all(repacked[name] == contents for name, contents in original.items() if name not in excluded)
+    with ZipFile(output) as archive:
+        assert archive.getinfo("deps/nested.jar").compress_type == ZIP_STORED
+        assert archive.getinfo("deps/compressed.jar").compress_type == ZIP_DEFLATED
+
+
+def repack_checks(tool, java, combined, original_options, work, host, layout):
+    before = combined.read_bytes()
+    target, library = native_contents(read(combined), layout)[host]
+    runtime = target.split("/")[2]
+    replacement = work / "instrumented-native.bin"
+    # ELF ignores appended bytes. Keep bytes unchanged here on platforms whose loaders may reject an overlay.
+    added = library + b"external-tool-fixture" if platform.system() == "Linux" else library
+    replacement.write_bytes(added)
+    output = work / f"repacked-{layout}.jar"
+
+    def repack(source, dest, binary=replacement, platform_key=host, expected=0):
+        return run(tool, "repack-native", "--input", source, "--output", dest,
+                   "--library", f"{platform_key}={binary}", expected=expected)
+
+    repack(combined, output)
+    check_repacked(combined, output, {host: added}, layout)
+    assert before == combined.read_bytes()
+    common_targets = native_contents(read(combined), layout)
+    target_args = [arg for key in common_targets for arg in ("--target", key)]
+    verified = run(tool, "verify", *original_options, *target_args, "--staged", output)
+    assert json.loads(verified.stdout.splitlines()[-1])["verification"]["structurallyValid"], verified.stdout
+    assert run(java, "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+               "-jar", output).stdout == "split fixture value\n"
+
+    # Repacking even one library must never replace an existing output or the input archive.
+    previous = output.read_bytes()
+    assert "already exists" in repack(combined, output, expected=1).stderr
+    assert "must differ" in repack(combined, combined, expected=1).stderr
+    assert previous == output.read_bytes() and before == combined.read_bytes()
+
+    rejected = work / "rejected-repack.jar"
+    raw = work / "broken-native.bin"
+    raw.write_bytes(b"invalid binary")
+    assert "Invalid replacement library for" in repack(combined, rejected, raw, expected=1).stderr
+    export = f"Java_dev_nativeobfuscator_runtime_{runtime}_register0".encode("ascii")
+    assert export in library
+    raw.write_bytes(library.replace(export, export[:-1] + b"9"))
+    assert "export" in repack(combined, rejected, raw, expected=1).stderr
+    share = f"Java_dev_nativeobfuscator_runtime_{runtime}_installStringShare0".encode("ascii")
+    assert share in library
+    raw.write_bytes(library.replace(share, share[:-1] + b"9"))
+    assert "export" in repack(combined, rejected, raw, expected=1).stderr
+    other_target = next((key for key in common_targets if key != host), None)
+    if other_target is not None:
+        raw.write_bytes(common_targets[other_target][1])
+        assert "Invalid replacement library for" in repack(combined, rejected, raw, expected=1).stderr
+        other_library = common_targets[other_target][1] + b"second-external-tool-fixture"
+        raw.write_bytes(other_library)
+        multiple = work / f"repacked-multiple-{layout}.jar"
+        run(tool, "repack-native", "--input", combined, "--output", multiple,
+            "--library", f"{host}={replacement}", "--library", f"{other_target}={raw}")
+        check_repacked(combined, multiple, {host: added, other_target: other_library}, layout)
+    else:
+        absent = "x86_64-linux" if host != "x86_64-linux" else "aarch64-linux"
+        assert "does not contain target" in repack(combined, rejected, platform_key=absent, expected=1).stderr
+    signed = work / "repack-signed.jar"
+    write_change(combined, signed, {"META-INF/TRUSTED.SF": b"signature"})
+    assert "Signed input JAR" in repack(signed, rejected, expected=1).stderr
+    assert not rejected.exists() and not list(work.glob(".native-obfuscator-repack-*"))
+    if layout == "separate":
+        concurrent = work / "repacked-concurrent.jar"
+        command = (tool, "repack-native", "--input", combined, "--output", concurrent, "--library", f"{host}={replacement}")
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first, \
+                subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as second:
+            results = [(process, process.communicate(timeout=30)) for process in (first, second)]
+        assert sorted(process.returncode for process, _ in results) == [0, 1], results
+        assert concurrent.read_bytes() == output.read_bytes()
+        assert not list(work.glob(".native-obfuscator-repack-*"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tool", type=Path)
@@ -148,6 +235,7 @@ final class SplitFixture {
                        "-jar", destination / f"{host}.jar").stdout == "split fixture value\n"
             assert "already exists" in split(combined, destination, expected=1).stderr
             assert combined.read_bytes() == before
+            repack_checks(tool, java, combined, common, work, host, layout)
             if layout == "separate":
                 concurrent = work / "concurrent"
                 command = (tool, "split-native", "--input", combined, "--output-directory", concurrent)
@@ -189,11 +277,34 @@ final class SplitFixture {
                    "-jar", host_analysis).stdout == "split fixture value\n"
         manifest_entries = read(analysis)
         resource = next(name for name in manifest_entries if "/analysis/" in name and not name.endswith("/manifest.bin"))
-        registration = next(name for name in manifest_entries if "/registration/" in name)
+        registration = next(name for name in manifest_entries if name.endswith("/registration/0.bin"))
         for name, diagnostic in ((resource, "Analysis resource checksum mismatch"),
                                  (registration, "Invalid native registration digest table")):
             data = manifest_entries[name]
             reject(analysis, {name: data[:-1] + bytes([data[-1] ^ 1])}, diagnostic)
+
+        bound_library = native_contents(manifest_entries, "bundle")[host][1]
+        local_transform = work / "analysis-native.bin"
+        transformed = bound_library + b"external-tool-analysis" if platform.system() == "Linux" else bound_library
+        local_transform.write_bytes(transformed)
+        analysis_repacked = work / "repacked-analysis.jar"
+        run(tool, "repack-native", "--input", analysis, "--output", analysis_repacked,
+            "--library", f"{host}={local_transform}")
+        check_repacked(analysis, analysis_repacked, {host: transformed}, "bundle")
+        verified_repacked = run(tool, "verify", *analysis_options, "--target", host, "--staged", analysis_repacked)
+        assert json.loads(verified_repacked.stdout.splitlines()[-1])["verification"]["analysis"]["resourcesVerified"]
+        assert run(java, "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+                   "-jar", analysis_repacked).stdout == "split fixture value\n"
+
+        registration_digest = hashlib.sha256(manifest_entries[registration]).digest()
+        registration_count = sum("/registration/" in name for name in manifest_entries)
+        anchor = b"NOAR\x01" + registration_count.to_bytes(4, "big") + registration_digest
+        assert anchor in bound_library
+        local_transform.write_bytes(bound_library.replace(anchor, anchor[:-1] + bytes([anchor[-1] ^ 1])))
+        rejected_analysis = work / "rejected-analysis-repack.jar"
+        failure = run(tool, "repack-native", "--input", analysis, "--output", rejected_analysis,
+                      "--library", f"{host}={local_transform}", expected=1)
+        assert "Invalid native registration digest table" in failure.stderr and not rejected_analysis.exists()
 
         assert "no generated native runtime" in split(original, work / "empty", expected=1).stderr
         assert not (work / "empty").exists()

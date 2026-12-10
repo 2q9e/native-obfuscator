@@ -42,7 +42,7 @@ def instruction_tables(path, mode="stack"):
     tables = []
     for program in programs:
         words = [int(word) for row in re.findall(row_pattern, program) for word in row]
-        assert len(words) >= 4, "VM instruction table is missing its instructions"
+        assert len(words) >= 2, "VM instruction table is missing its instructions"
         tables.append(struct.pack(f"<{len(words)}I", *words))
     return tables
 
@@ -63,6 +63,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         *(f"VirtualFixture#vm{name}(I)I" for name in ("Byte", "Char", "Short", "Increment")),
         *(f"StackFixture#vm{name}(IIII)I" for name in
           ("Nop", "Pop", "Pop2", "Swap", "Dup", "DupX1", "DupX2", "Dup2", "Dup2X1", "Dup2X2")),
+        "StackFixture#vmRawReturnZ(I)Z", "StackFixture#vmRawReturnB(I)B",
+        "StackFixture#vmRawReturnC(I)C", "StackFixture#vmRawReturnS(I)S",
     }
     config = work / "vm.json"
     config.write_text(json.dumps({
@@ -142,4 +144,39 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     run(tool, "protect", *common, "--native-flow-seed", "1", "--output", rejected, expected=2)
     assert not rejected.exists()
 
-print(f"Stack, register and dual VMs matched {len(selected)} kernels across two seeds and reproduced their staged JARs.")
+    # Exercise the float and double opcodes and conversions on edge and seeded random values.
+    numeric = work / "numeric-original.jar"
+    numeric_methods = {
+        "NumericFixture#vmFloatArithmetic(FFI)F", "NumericFixture#vmDoubleArithmetic(DDI)D",
+        "NumericFixture#vmFloatOrder(FF)I", "NumericFixture#vmDoubleOrder(DD)I",
+        "NumericFixture#vmIntToFloat(I)F", "NumericFixture#vmIntToDouble(I)D",
+        "NumericFixture#vmLongToFloat(J)F", "NumericFixture#vmLongToDouble(J)D",
+        "NumericFixture#vmFloatToInt(F)I", "NumericFixture#vmFloatToLong(F)J",
+        "NumericFixture#vmDoubleToInt(D)I", "NumericFixture#vmDoubleToLong(D)J",
+        "NumericFixture#vmFloatToDouble(F)D", "NumericFixture#vmDoubleToFloat(D)F",
+        "NumericFixture#vmInternalFloat(I)I", "NumericFixture#vmInternalDouble(J)J",
+        "StackFixture#vmRawReturnZ(I)Z", "StackFixture#vmRawReturnB(I)B",
+        "StackFixture#vmRawReturnC(I)C", "StackFixture#vmRawReturnS(I)S",
+    }
+    run(jdk / "javac", "--release", "21", "-cp", work, "-d", work, fixtures / "NumericFixture.java")
+    run(jdk / "jar", "--create", "--file", numeric, "--main-class", "NumericFixture",
+        "-C", work, "NumericFixture.class", "-C", work, "StackFixture.class")
+    numeric_config = work / "numeric-vm.json"
+    numeric_config.write_text(json.dumps({
+        "files": {"input": str(numeric)},
+        "selection": {"include": sorted(numeric_methods), "maxJvmBridgeInstructions": 0},
+        "native": {"vmSeed": seed},
+        "padding": {"count": 0},
+    }), encoding="utf-8")
+    numeric_baseline = run(jdk / "java", "-Xverify:all", "-jar", numeric).stdout
+    numeric_common = ["--config", numeric_config]
+    for mode in ("stack", "register", "dual"):
+        options = [*numeric_common, "--native-vm-mode", mode]
+        staged_numeric = work / f"numeric-{mode}.jar"
+        result = run(tool, "harden", *options, "--output", staged_numeric)
+        assert vm_methods(result) == numeric_methods
+        run(tool, "verify", *options, "--staged", staged_numeric)
+        actual = run(jdk / "java", *native_opts, "-jar", staged_numeric).stdout
+        assert actual == numeric_baseline, (mode, actual, numeric_baseline)
+
+print(f"Stack, register and dual VMs matched {len(selected)} integer kernels and {len(numeric_methods)} numeric kernels across two seeds.")

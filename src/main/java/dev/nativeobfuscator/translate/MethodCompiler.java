@@ -123,7 +123,8 @@ public final class MethodCompiler {
 
     public static String compile(ClassNode owner, MethodNode method, String symbol,
                                  String methodAttribute, WrappingOperation wrappingOperation) throws Unsupported {
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null, null).code();
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, null, ReferenceHierarchy.EMPTY, null, null,
+            null, CustomIntrinsics.EMPTY).code();
     }
 
     public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
@@ -161,8 +162,18 @@ public final class MethodCompiler {
                                                  String methodAttribute, WrappingOperation wrappingOperation,
                                                  ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
                                                  byte[] stringShare, boolean customDynamic) throws Unsupported {
+        return compileWithBridges(owner, method, symbol, methodAttribute, wrappingOperation, hierarchy, flowSeed,
+            stringSeed, stringShare, customDynamic, CustomIntrinsics.EMPTY);
+    }
+
+    public static Compilation compileWithBridges(ClassNode owner, MethodNode method, String symbol,
+                                                 String methodAttribute, WrappingOperation wrappingOperation,
+                                                 ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
+                                                 byte[] stringShare, boolean customDynamic,
+                                                 CustomIntrinsics customIntrinsics) throws Unsupported {
         var bridges = new JvmBridges(owner, method, customDynamic);
-        return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed, stringShare);
+        return compile(owner, method, symbol, methodAttribute, wrappingOperation, bridges, hierarchy, flowSeed, stringSeed,
+            stringShare, customIntrinsics);
     }
 
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method) throws Unsupported {
@@ -199,7 +210,8 @@ public final class MethodCompiler {
 
     private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
-                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed, byte[] stringShare) throws Unsupported {
+                                  JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
+                                  byte[] stringShare, CustomIntrinsics customIntrinsics) throws Unsupported {
         if (method.name.equals(NativeInitializer.NAME)) NativeInitializer.check(owner, method);
         else if (method.name.startsWith("<") || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("initializer, abstract method, or already native");
@@ -325,7 +337,8 @@ public final class MethodCompiler {
                             for (int argument = i + 2; argument < end; argument++)
                                 emit(code, owner, method, insns[argument], frames[argument], facts == null ? null : facts[argument],
                                     type.getReturnType(), argument,
-                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer, stringSeed, stringShare, symbol);
+                                    wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer,
+                                    stringSeed, stringShare, symbol, customIntrinsics);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
                                 false, lookups.slot(i), -2);
                         } else {
@@ -338,8 +351,8 @@ public final class MethodCompiler {
                         i = end;
                     } else {
                         emit(code, owner, method, insn, frames[i], facts == null ? null : facts[i], type.getReturnType(), i,
-                            wrappingOperation, bridges,
-                            failure, references, lookups, transfer, stringSeed, stringShare, symbol);
+                            wrappingOperation, bridges, failure, references, lookups, transfer, stringSeed, stringShare,
+                            symbol, customIntrinsics);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -416,7 +429,8 @@ public final class MethodCompiler {
                              Frame<BasicValue> frame, Frame<BasicValue> facts, Type result, int instructionIndex,
                              WrappingOperation wrappingOperation, JvmBridges bridges,
                              Supplier<String> failure, ReferenceResult references, CallLookups lookups,
-                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed, byte[] stringShare, String symbol) throws Unsupported {
+                             java.util.function.Function<LabelNode, String> transfer, Long stringSeed, byte[] stringShare,
+                             String symbol, CustomIntrinsics customIntrinsics) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -500,7 +514,8 @@ public final class MethodCompiler {
             case GETFIELD, PUTFIELD, GETSTATIC, PUTSTATIC ->
                 fieldAccess(code, owner, method, (FieldInsnNode)insn, frame, facts, failure, instructionIndex, bridges, references, lookups);
             case INVOKESTATIC, INVOKEVIRTUAL, INVOKESPECIAL, INVOKEINTERFACE ->
-                methodCall(code, owner, method, (MethodInsnNode)insn, frame, facts, failure, instructionIndex, bridges, references, lookups);
+                methodCall(code, owner, method, (MethodInsnNode)insn, frame, facts, failure, instructionIndex, bridges,
+                    references, lookups, customIntrinsics);
             case IADD, ISUB, IMUL, IAND, IOR, IXOR, LADD, LSUB, LMUL, LAND, LOR, LXOR -> {
                 boolean wide = op == LADD || op == LSUB || op == LMUL || op == LAND || op == LOR || op == LXOR;
                 String f = wide ? ".j" : ".i";
@@ -1143,7 +1158,7 @@ public final class MethodCompiler {
     private static void methodCall(StringBuilder code, ClassNode owner, MethodNode method, MethodInsnNode insn,
                                    Frame<BasicValue> frame, Frame<BasicValue> facts, Supplier<String> failure,
                                    int instructionIndex, JvmBridges bridges,
-                                    ReferenceResult references, CallLookups lookups) throws Unsupported {
+                                    ReferenceResult references, CallLookups lookups, CustomIntrinsics customIntrinsics) throws Unsupported {
         if (insn.name.startsWith("<")) throw new Unsupported("constructor calls require uninitialized-object tracking");
         if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
             && (insn.name.equals("length") && insn.desc.equals("()I")
@@ -1194,7 +1209,9 @@ public final class MethodCompiler {
             for (int i = 0; i < parameters.length; i++)
                 parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
-            String intrinsic = integerIntrinsic(insn, firstArgument);
+            String customFunction = insn.owner.equals(owner.name) ? null : customIntrinsics.function(insn);
+            String intrinsic = customFunction == null ? integerIntrinsic(insn, firstArgument)
+                : customIntrinsic(customFunction, firstArgument, parameters, Type.getReturnType(insn.desc));
             String guard = null;
             if (intrinsic == null) {
                 var lowering = PrimitiveIntrinsics.lower(insn, stack(firstArgument), stack(firstArgument + 1));
@@ -1229,6 +1246,17 @@ public final class MethodCompiler {
         emitCall(code, owner, method, insn.name, insn.desc, frame, failure, references, statik,
             !statik && (declaration.access & ACC_PRIVATE) != 0,
             lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
+    }
+
+    private static String customIntrinsic(String function, int firstArgument, Type[] parameters, Type result) {
+        var call = new StringBuilder(function).append('(');
+        for (int i = 0; i < parameters.length; i++) {
+            if (i > 0) call.append(", ");
+            Type type = parameters[i];
+            call.append(narrowed(type, stack(firstArgument + i) + "." + field(type)));
+        }
+        call.append(')');
+        return stack(firstArgument) + "." + field(result) + " = " + narrowed(result, call.toString()) + ";";
     }
 
     private static String integerIntrinsic(MethodInsnNode call, int firstArgument) {
@@ -1405,7 +1433,7 @@ public final class MethodCompiler {
         code.append("    ").append(statement).append('\n');
     }
 
-    private static String jni(Type type) {
+    static String jni(Type type) {
         return switch (type.getSort()) {
             case Type.VOID -> "void";
             case Type.BOOLEAN -> "jboolean";

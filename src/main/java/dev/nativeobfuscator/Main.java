@@ -34,6 +34,7 @@ public final class Main {
                   native-obfuscator --help-config [COMMAND]
                   native-obfuscator inspect-jar --input IN.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
+                  native-obfuscator repack-native --input PROTECTED.jar --output NEW.jar --library TARGET=PATH
                   native-obfuscator install-zig --cache-directory DIR [--archive PINNED_ARCHIVE]
                   native-obfuscator read-watermark --input RELEASE.jar
                   native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' [--include GLOB] --seed UINT64 [--style absurd] [--relocate-packages]
@@ -72,6 +73,7 @@ public final class Main {
                 --min-instructions N  Skip compatible methods under N JVM instructions (default 0).
                 --max-jvm-bridge-instructions N  Limit generated Java bridge code per selected input method.
                 --allow-custom-invokedynamic  Keep eligible third-party call-site linkage in JVM bridges.
+                --outline-constructors        Convert eligible constructor suffixes to native helpers.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
 
@@ -80,7 +82,7 @@ public final class Main {
                 --native-optimization MODE  speed (default) or size.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
-                --native-vm-seed UINT64    Virtualize selected static int and long kernels.
+                --native-vm-seed UINT64    Virtualize selected static numeric kernels.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
                 --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
@@ -90,6 +92,7 @@ public final class Main {
                                       x86_64-macos, aarch64-macos, or all.
                 --zig PATH            Override the Zig executable found via NATIVE_OBFUSCATOR_ZIG or PATH.
                 --managed-zig DIR     Install or reuse the pinned Zig toolchain in this cache directory.
+                --native-intrinsics PATH  Load a trusted local custom C intrinsic manifest.
                 --report-native-sizes Report exact Linux function sizes as JSON records.
                 --max-native-bytes N  Cap each packaged native library in bytes.
                 --native-timeout-seconds N  Cap each compiler process (default 180 seconds).
@@ -155,6 +158,7 @@ public final class Main {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
             if (arguments[0].equals("generate-class-map")) return runClassMapPlan(arguments);
             var gson = new Gson();
+            if (arguments[0].equals("repack-native")) return runNativeRepack(arguments, gson);
             if (arguments[0].equals("install-zig")) {
                 var options = fileOptions(arguments, Set.of("--cache-directory", "--archive"));
                 Path executable = ZigToolchain.install(ConfigOptions.path(options, "--cache-directory"),
@@ -283,6 +287,31 @@ public final class Main {
 
     private static Path optionalPath(Map<String, String> options, String option) {
         return options.containsKey(option) ? ConfigOptions.path(options, option) : null;
+    }
+
+    private static int runNativeRepack(String[] arguments, Gson gson) throws IOException {
+        var libraries = new java.util.EnumMap<NativeTarget, Path>(NativeTarget.class);
+        var remaining = new ArrayList<>(List.of(arguments[0]));
+        for (int index = 1; index < arguments.length; index += 2) {
+            String option = arguments[index];
+            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            String value = arguments[index + 1];
+            if (!option.equals("--library")) {
+                remaining.addAll(List.of(option, value));
+                continue;
+            }
+            int equals = value.indexOf('=');
+            if (equals <= 0 || equals + 1 == value.length()) throw new IllegalArgumentException("Expected --library TARGET=PATH");
+            var target = NativeTarget.parse(value.substring(0, equals));
+            if (libraries.putIfAbsent(target, Path.of(value.substring(equals + 1))) != null)
+                throw new IllegalArgumentException("Duplicate replacement target " + target.key);
+        }
+        if (libraries.isEmpty()) throw new IllegalArgumentException("At least one --library is required");
+        var options = fileOptions(remaining.toArray(String[]::new), Set.of("--input", "--output"));
+        Path output = TargetArchives.repack(ConfigOptions.path(options, "--input"), ConfigOptions.path(options, "--output"), libraries);
+        System.out.println(gson.toJson(Map.of("status", "native-libraries-repacked", "output", output.toString(),
+            "targets", libraries.keySet().stream().map(target -> target.key).toList())));
+        return 0;
     }
 
     private static int integrityInterval(String value) {
@@ -491,7 +520,7 @@ public final class Main {
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
                 config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy());
+                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(), config.intrinsicPolicy());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -579,7 +608,7 @@ public final class Main {
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
             config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy());
+            config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(), config.intrinsicPolicy());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)

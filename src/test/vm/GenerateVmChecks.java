@@ -28,6 +28,10 @@ public final class GenerateVmChecks {
         stackMethod(writer, "vmDup2", DUP2, 2, 4);
         stackMethod(writer, "vmDup2X1", DUP2_X1, 3, 5);
         stackMethod(writer, "vmDup2X2", DUP2_X2, 4, 6);
+        rawReturn(writer, "vmRawReturnZ", "(I)Z");
+        rawReturn(writer, "vmRawReturnB", "(I)B");
+        rawReturn(writer, "vmRawReturnC", "(I)C");
+        rawReturn(writer, "vmRawReturnS", "(I)S");
         writer.visitEnd();
         Files.write(Path.of(args[0], "StackFixture.class"), writer.toByteArray());
 
@@ -50,6 +54,15 @@ public final class GenerateVmChecks {
             method.visitInsn(IMUL);
             method.visitInsn(IADD);
         }
+        method.visitInsn(IRETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+    }
+
+    private static void rawReturn(ClassWriter writer, String name, String descriptor) {
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, descriptor, null, null);
+        method.visitCode();
+        method.visitVarInsn(ILOAD, 0);
         method.visitInsn(IRETURN);
         method.visitMaxs(0, 0);
         method.visitEnd();

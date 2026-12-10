@@ -13,7 +13,7 @@ The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64
 
 ## Benchmarks
 
-### Integer VM
+### Integer VM benchmark
 
 The optional VM runs static `int` and `long` kernels with branches, loops, and
 switches. The benchmark uses separate fixtures for a branch-heavy loop, switch

@@ -1,0 +1,101 @@
+# JVMTP and Native Obfuscator
+
+**Scope.** Public JVMTP material reviewed December 10, 2026, compared with Native Obfuscator at `a452d2368407b494912fa83b8a6622e1de549f88`. JVMTP entries below describe vendor documentation or vendor tests. Native Obfuscator entries describe the reviewed checkout and its existing test records. An undocumented feature is unknown. No JVMTP binary was run for this report.
+
+## Summary
+
+- **JVMTP has the broader publicly documented VM and dynamic call support.** It advertises encrypted stack and register interpreters, dual execution, and a test on a JAR processed by Zelix KlassMaster (ZKM). Our experimental interpreter covers bounded static `int` and `long` kernels. Our ordinary JNI backend handles a wider set of Java operations than that VM does, including selected standard dynamic sites. (JVMTP, n.d.-a, n.d.-b.) [Vendor features][features] · [Vendor benchmarks][benchmarks] · [Our VM](usage.md#optional-integer-vm) · [Our JNI coverage](native-coverage.md)
+- **We already overlap in native obfuscation.** Both projects document literal protection, arithmetic rewriting and control-flow changes. JVMTP also describes a general call-concealment option and computed jumps. We have a documented LLVM pass pipeline, linked-code change reports, and explicit growth and eligibility limits. Those reports can establish that machine code changed. Measuring reconstruction difficulty requires a separate experiment. (JVMTP, n.d.-b.) [Vendor features][features] · [Our LLVM passes](../llvm/README.md) · [Our verification report](verification.md)
+- **Our distinctive documented features are in release integrity, build verification, and JVM transformations.** The checkout verifies signed inventories and publisher certificates, supports a signature threshold and persistent rollback policy, offers JVM-only protection, and reads Minecraft loader metadata. The JVMTP public material reviewed emphasizes protecting selected native code and integrating with other tools. (JVMTP, n.d.-b, n.d.-c.) [Vendor features][features] · [Vendor overview][docs] · [Our usage guide](usage.md)
+
+## Translation, compatibility, and build workflow
+
+| Area | JVMTP documents | Native Obfuscator at the reviewed revision |
+| --- | --- | --- |
+| Native pipeline | Method-level Java bytecode to C++ and JNI. The injected loader binds selected native methods. The vendor cites HotSpot's Zero interpreter and JIT as design sources. | Java bytecode to C and JNI. ASM frame and hierarchy analysis checks eligibility. Java bridges preserve caller-sensitive semantics such as linkage, access, and initialization. Both products still need a JVM. |
+| Method selection | Annotation simple names and path globs, with inclusion and exclusion modes. The home page describes an exclude-first default. | Full-signature globs and regular expressions, fully qualified annotation names, explicit exclusions, minimum instruction counts, bridge budgets, and an eligibility preview. The default unsupported policy fails the build, with retention available. |
+| Constructors and initializers | Extracts constructor and class-initializer bodies into synthetic entries with selectable naming schemes. | Constructor-expression support covers bounded allocation and argument computations in converted methods. Selected `<clinit>` methods can invoke a private native helper for limited primitive work. These facilities have narrower scope than the documented extraction option. |
+| Built-in intrinsics | Advertises families including `Math`, `StrictMath`, integral and floating-point wrappers, and `Unsafe`. | Documented optimizations include exact string and class queries and selected `Integer` and `Long` operations at eligible repeated call sites. No comparable breadth across those listed API families appears in the inspected code or docs. |
+| User-defined intrinsics | `intrinsics.conf` maps a JVM member signature to a C++ implementation. | No public mapping interface found. Current intrinsic logic is implemented in the translator. |
+| JNI lookup reuse | Resolves a class's member IDs together on first use through `compiler.batch-resolve`. | Bounded, invocation-local reuse of successful eligible lookups. Java bridge paths preserve their own lazy resolution and failure behavior. |
+| Dynamic calls and constants | Reports support for obfuscator-generated `invokedynamic` dispatch and direct native calls for some resolved method-handle shapes. | Ordinary JNI supports selected standard bootstraps for lambdas, concat, switches, records, and dynamic constants, commonly through JVM bridges. Custom bootstraps can require retention. The integer VM excludes calls. |
+| Already-obfuscated input | Advertises compatibility with ZKM and qProtect 2.0, with a published ZKM benchmark. Positioning also includes chaining with external protectors. | Handles the supported bytecode shapes and can explain which methods were retained. The reviewed records contain no matched run of the vendor's obfuscated input. |
+| Packaging | Generates a combined JAR plus one JAR for each selected target in a build. Can group native resources in a compressed bundle. | Supports combined JARs, repeatable target selection and single-target builds. Native resources can be separate entries or a bundle. One command that emits both the combined and per-target JARs was not found. |
+| Compiler setup and resilience | Downloads Zig at first use. Advertises parallel file compilation, time limits, and retry of transient stalls. | Uses a host compiler where supported and a separately configured Zig for cross-builds. Parallelism is per target, with deterministic packaging order, timeout and size checks. No equivalent automatic acquisition and retry workflow was found. |
+| External native protectors | Publicly documents VMProtect SDK markers and a repackaging command. Themida is mentioned as a companion tool. | Provides a configurable LLVM plugin and build pipeline. No dedicated VMProtect SDK marker and repack workflow was found. |
+| SDK | The documentation index lists a Gradle plugin, native hooks, and custom native operations. The pages available here establish those headings. | Gradle integration is demonstrated by a Fabric project task invoking the CLI. No equivalent public extension SDK was found in this checkout. Full JVMTP SDK behavior is unverified. |
+
+Vendor evidence for this table comes from the home page, feature list, documentation and benchmark page. (JVMTP, n.d.-a, n.d.-b, n.d.-c, n.d.-d.) [Home][home] · [Features][features] · [Documentation][docs] · [Benchmarks][benchmarks] · [Our selection and build options](usage.md#method-selection-and-native-build-options) · [Our JNI coverage](native-coverage.md) · [Fabric example](../examples/fabric/README.md)
+
+## Virtualization and obfuscation
+
+JVMTP describes native obfuscation as opt-in, with global and per-module filters. Its [public feature list][features] names `obfuscation.constants.mba`, `obfuscation.jumps`, `vm.harden-interpreter`, `vm.lazy-decrypt`, `antidebug.enable`, `compiler.safe-env` and `resources.compress`. (JVMTP, n.d.-b.)
+
+| Protection | JVMTP documents | Native Obfuscator at the reviewed revision |
+| --- | --- | --- |
+| VM instruction coverage | Optional encrypted stack VM. The vendor claims broad instruction coverage, including `invokedynamic`, with ordinary native lowering for VM-ineligible methods. | Experimental static `int` and `long` VM with branches, loops, switches and multiple returns. It caps instructions, locals and stack usage. Calls and handlers are outside its subset. Ineligible methods follow the explicit unsupported policy. The VM option also has composition limits with our other native modes. |
+| Register and dual modes | `vm.register` and `vm.dual` add register execution and optional dual representations. | One stack-style interpreter path. No register backend, dual wrapper, or cross-backend selection was found. |
+| Instruction diversity | Describes variable opcode mappings, operand encodings, handler changes, fragmentation, fusion and inserted instructions. | We already permute opcode tags per seeded method and fuse some local loads. The generated program uses static instruction and constant tables. The remaining diversity mechanisms are distinct capabilities. |
+| Interpreter coverage and protection | Advertises a hardened interpreter, deferred decryption of instruction chunks, and dispatch tables that change during execution. | Maintains a fixed dispatch mapping for an emitted method. No encrypted VM instruction chunks or runtime dispatch mutation were found. |
+| Native strings | Protects Java literals and selected intrinsic identifier strings, with reconstruction at first use. | Direct native literals and selected registration data use optional ChaCha20 with split material. The loader checks the archive share and the decoder clears the temporary plaintext buffer. JVM string masking is separate. We report retained literals and bridge exposure. The vendor pages reviewed do not establish its cipher, key model or per-literal authentication. |
+| Constants and arithmetic | Hides native literals and advertises mixed Boolean arithmetic (MBA) and arithmetic/bitwise rewrites. | JVM integer and long masking, LLVM integer substitutions including `native-mix`, and selected native constant splitting in the analysis profiles. The scopes differ. The linked baseline is needed to judge what survived optimization. |
+| Control flow | Opaque predicates and flattening, plus an optional register-target transfer mode. | Seeded branch routing in C, LLVM comparison splitting and integer routing, and bounded LLVM dispatch flattening. The LLVM dispatcher has block, instruction and switch limits. No general counterpart to the vendor's computed-jump option was found. |
+| Native call targets | Optional call indirection with several scopes and dispatcher forms. | JNI registration and normal JNI dispatch provide indirection of their own. The analysis profile can also outline selected computations and the verifier inspects linked helper edges. No general encrypted call-target pass covering ordinary calls was found. |
+| Active runtime checks | Advertises debugger and agent detection, JNI anti-hook behavior, repeated checks and a delayed response. | Our documented runtime checks target artifact authenticity and integrity. They cover archive contents, registration data, staged filesystem state, and optionally Linux read-time integrity. These checks cover different threats. |
+
+The vendor feature page documents the presence and advertised behavior of these options. Its claims about optimizer resistance, tracing difficulty or coverage are not independent measurements. (JVMTP, n.d.-b.) [Vendor features][features] · [Our integer VM](usage.md#optional-integer-vm) · [VM emitter and tables](../src/main/java/dev/nativeobfuscator/translate/IntegerVm.java) · [LLVM protection](../llvm/README.md) · [Analysis profiles](analysis-resistance.md)
+
+## Features we have that the reviewed JVMTP pages do not establish
+
+| Area | What this checkout provides |
+| --- | --- |
+| Release identity and rollback | Ed25519 detached attestations, exact-byte pins, signed classpath inventories, trusted certificate fingerprints for standard signed JAR entries, multiple signing keys, an approval threshold, signed sequence minimums and a persistent sequence plus inventory digest. |
+| Verified launch and native extraction | Private copies of authenticated classpath members, directory membership and metadata checks, periodic and exit verification, JSON failure reports, native library rereads, and workspace cleanup after forced child termination. Optional Linux kernel integrity applies to staged files and newly extracted native libraries. |
+| JVM-only protection | A standalone JVM workflow for layout, string and integer masking, private method and static field renaming, branch inversion, class path remapping and relocation, metadata cleanup and keep rules. Eligible Kotlin interface bodies have dedicated string-mask coverage. |
+| Minecraft loader awareness | Reads Fabric, Quilt, Forge and NeoForge metadata, including known entrypoints, Mixins and access descriptors. The checkout contains a Fabric smoke fixture. Metadata-aware protection still requires testing under the target loader. |
+| Build and release diagnostics | Eligibility and retention reasons, JVM bridge counts and limits, native payload and executable growth budgets, linked baselines and Linux per-method size/hash reports, reproducibility checks, staged verification, promotion and restore. |
+| Archive audits and provenance | Known-literal scans across supported JAR paths, class constants and native payloads, plus a reproducible release watermark. Optional analysis profiles bind auxiliary resources and registration metadata to native code. |
+
+This table describes checked-in capabilities. It does not infer that JVMTP lacks undocumented equivalents. [Verified launch](usage.md#launch-an-authenticated-release) · [JVM transforms](usage.md#optional-jvm-layout-changes) · [Minecraft compatibility](usage.md#minecraft-mods) · [Release workflow](usage.md#staged-release-workflow) · [Build reports](usage.md#llvm-obfuscation)
+
+## Platforms and distribution
+
+Both list x64 and ARM64 targets for Linux, Windows and macOS. In the reviewed JVMTP feature snapshot, Linux ARM64 and Intel macOS are marked experimental, while its pricing FAQ calls all six stable. Native Obfuscator's CI workflow has a runtime job for each of these six target combinations. JVMTP also names HotSpot, OpenJ9, GraalVM and Android ART. The listed native target matrix contains no Android-specific triple, so the ART claim alone does not establish a tested Android deployment. Our documented target matrix likewise has no Android release target. (JVMTP, n.d.-b, n.d.-e.) [Vendor platforms][features] · [Vendor FAQ][pricing] · [Our targets](usage.md#native-targets) · [Our CI matrix](../.github/workflows/verify.yml)
+
+JVMTP is commercial. The reviewed vendor page advertises a €350 standard license for up to three developers, with a year of updates and evaluation samples by request. The published terms describe expiry extensions for the purchased build, so the pricing headline alone is an incomplete description of continuity. Native Obfuscator is MIT licensed. Public JVMTP pages display different version numbers, so this report treats them as documentation snapshots. (JVMTP, n.d.-e, n.d.-f.) [License page][pricing] · [Terms][terms] · [Our license](../LICENSE)
+
+## Where the evidence is strongest
+
+| Claim | What the published evidence establishes |
+| --- | --- |
+| JVMTP handles substantially obfuscated dynamic calls on one workload | Its vendor benchmark reports a ZKM-processed JAR with **749 `invokedynamic` dispatchers** and successful execution across the tested modes. The vendor identifies stack mode as its smallest and fastest VM configuration in that sweep. This supports a specific interoperability claim. It leaves arbitrary custom bootstrap coverage open. |
+| JVMTP's direct dynamic dispatch reduces steady-state cost in its microbenchmark | The vendor reports roughly **5–9×** versus its boxed reference path for supported call-site shapes. The timing excludes one-time resolution. It compares two paths in a standalone JNI microbenchmark rather than testing a competitor. |
+| JVMTP has a startup cost | The vendor reports roughly **70 ms to 130 ms** in its ordinary protected modes, using the minimum of seven serial launches. Its aggressive mode is described as heavier. This is evidence about that startup harness. |
+| Our VM's current coverage and overhead are measured for integer kernels | Our local published fixture reports **5.1–9.6×** the cost of ordinary JNI across three kernels, using paired process samples. The values do not cover JVMTP's workload, full Minecraft performance or resistance to reconstruction. |
+
+Comparing these numbers directly would compare different workloads, baselines and summary statistics. A useful next comparison would use the same legally available input, target, JDK, method selections and fixture outputs, then report translation/VM coverage, bridge footprint, startup, steady-state time and output size. (JVMTP, n.d.-a.) [Vendor benchmark and methodology][benchmarks] · [Our VM results](../README.md#integer-vm) · [Our comparison methodology](competitive-evaluation.md#interpreting-these-results)
+
+## Gaps worth validating first
+
+1. **Dynamic call coverage on real inputs.** Compare supported and retained methods with a small representative corpus that includes standard Java bootstraps and legally available obfuscated JARs. Record cold linkage separately from repeated calls, and include exception and relinking behavior in the checks.
+2. **VM coverage before adding backend variants.** Measure how often real candidate methods exceed the integer VM's supported types, calls or limits. Track ordinary JNI and VM coverage independently. Record runtime and linked size for the same selected methods.
+3. **Intrinsic breadth and lookup cost.** Profile which Java API calls dominate JNI time in your own workloads. Compare checked built-ins and class-level resolution strategies against the current lazy semantics, including class-loader isolation.
+4. **Build and packaging workflow.** Evaluate emitting per-target JARs alongside the combined output and provisioning a pinned compiler automatically. Measure startup and size for bundled and separate resources on the same artifact first.
+
+## References and evidence provenance
+
+- JVMTP. (n.d.-a). [Benchmarks][benchmarks]. Vendor measurements and comparison methodology.
+- JVMTP. (n.d.-b). [Features][features]. Primary source for the public protection, VM, build and target inventory. The page does not independently demonstrate feature effectiveness.
+- JVMTP. (n.d.-c). [Documentation][docs]. The indexed overview describes the conversion pipeline. The public documentation shell exposes SDK and reference headings, while some interactive article bodies were unavailable in this review.
+- JVMTP. (n.d.-d). [Home][home]. Product overview and advertised compatibility.
+- JVMTP. (n.d.-e). [License and pricing][pricing]. Commercial offering and the vendor's platform FAQ.
+- JVMTP. (n.d.-f). [Terms of Purchase][terms]. Source for the distinction between a license and extensions for a delivered build.
+
+The user supplied the JVMTP site. The comparison uses the retrieved public material and the linked Native Obfuscator source, docs and recorded tests. The gap priorities are engineering judgments. No new performance, protection-strength, or compatibility results were generated.
+
+[home]: https://jvmtp.dev/
+[features]: https://jvmtp.dev/features
+[docs]: https://jvmtp.dev/docs
+[benchmarks]: https://jvmtp.dev/benchmarks
+[pricing]: https://jvmtp.dev/pricing
+[terms]: https://jvmtp.dev/terms

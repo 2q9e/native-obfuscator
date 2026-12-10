@@ -1,6 +1,7 @@
 package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.translate.IntegerVm;
+import dev.nativeobfuscator.translate.CustomIntrinsics;
 import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -148,6 +149,8 @@ final class ProtectionOptions {
         boolean requireLlvmChange = options.containsKey("--require-llvm-change");
         if (requireLlvmChange && llvm.plugin == null)
             throw new IllegalArgumentException("--require-llvm-change needs an LLVM protection profile and toolchain");
+        var intrinsics = options.containsKey("--native-intrinsics")
+            ? CustomIntrinsics.load(ConfigOptions.path(options, "--native-intrinsics")) : CustomIntrinsics.EMPTY;
         if (zig == null && !analyze && !dryRun && !emitC) {
             zig = managedZig ? ZigToolchain.install(ConfigOptions.path(options, "--managed-zig"), null).toString()
                 : NativeTarget.discoverZig(targets);
@@ -159,7 +162,8 @@ final class ProtectionOptions {
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
             flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback,
-            options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes));
+            options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
+            options.containsKey("--outline-constructors"), intrinsics);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

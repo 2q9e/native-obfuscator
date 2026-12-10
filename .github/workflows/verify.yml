@@ -174,6 +174,10 @@ jobs:
       - run: bash src/test/generated/verify.sh "$PWD/build/install/native-obfuscator/bin/native-obfuscator"
         env:
           JAVA_RELEASE: ${{ matrix.java }}
+      - name: Verify custom C intrinsic mappings
+        run: python3 src/test/custom-intrinsics/verify.py build/install/native-obfuscator/bin/native-obfuscator
+      - name: Verify constructor outlining
+        run: bash src/test/initializers/verify-constructors.sh "$PWD/build/install/native-obfuscator/bin/native-obfuscator"
       - name: Verify JNI array, field, and call slices
         run: python3 src/test/native-coverage/verify.py build/install/native-obfuscator
       - name: Verify native build budgets and failed-output preservation

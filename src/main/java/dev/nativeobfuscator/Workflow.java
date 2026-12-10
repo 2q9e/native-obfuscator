@@ -1,6 +1,7 @@
 package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.translate.NativeInitializer;
+import dev.nativeobfuscator.translate.NativeConstructor;
 import dev.nativeobfuscator.translate.NativeStrings;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
 import java.io.IOException;
@@ -145,7 +146,7 @@ final class Workflow {
             throws IOException, InterruptedException {
         return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
             markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, nativeBundle,
-            nativeStringSeed, false, null);
+            nativeStringSeed, false, null, false, null);
     }
 
     static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
@@ -153,7 +154,8 @@ final class Workflow {
                                      int markers, long markerSeed, AnalysisConfig analysis, String clang,
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
                                      JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed,
-                                     boolean customDynamic, byte[] vmPolicy) throws IOException, InterruptedException {
+                                     boolean customDynamic, byte[] vmPolicy, boolean outlineConstructors, byte[] intrinsicPolicy)
+            throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
         Path staged = verificationFile(stagedJar, "Staged JAR");
@@ -234,7 +236,7 @@ final class Workflow {
         }
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy,
-            customDynamic);
+            customDynamic, outlineConstructors);
         var layout = analysis.enabled() ? AnalysisNames.from(originalEntries, analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),
             generation.classes().keySet(), layout);
@@ -296,11 +298,13 @@ final class Workflow {
         }
         var expectedNative = new HashSet<String>();
         String initializer = "#" + NativeInitializer.NAME + NativeInitializer.DESCRIPTOR;
+        String constructor = "#" + NativeConstructor.NAME + "(";
         for (String method : expected) {
             String nativeMethod = method.endsWith(initializer)
                 ? method.substring(0, method.length() - initializer.length()) + "#"
                     + NativeInitializer.HELPER + NativeInitializer.DESCRIPTOR
-                : method;
+                : outlineConstructors && method.contains(constructor)
+                    ? method.replace(constructor, "#" + NativeConstructor.HELPER + "(") : method;
             expectedNative.add(nativeMethod);
             if (!stagedNative.contains(nativeMethod))
                 errors.add("Selected method has no native implementation in staged JAR: " + method);
@@ -425,6 +429,9 @@ final class Workflow {
             String vmOptionsPath = resourceRoot + Protector.VM_OPTIONS;
             if (!Arrays.equals(stagedEntries.get(vmOptionsPath), vmPolicy))
                 errors.add("Missing, unexpected or mismatched staged VM options");
+            String intrinsicOptionsPath = resourceRoot + Protector.INTRINSIC_OPTIONS;
+            if (!Arrays.equals(stagedEntries.get(intrinsicOptionsPath), intrinsicPolicy))
+                errors.add("Missing, unexpected or mismatched staged intrinsic options");
             String sharePath = resourceRoot + NativeStrings.SHARE_RESOURCE;
             if (nativeStringSeed != null && !Arrays.equals(stagedEntries.get(sharePath),
                     NativeStrings.archiveShare(runtimeId, nativeStringSeed)))
@@ -464,7 +471,7 @@ final class Workflow {
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
                         "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy,
-                        nativeStringSeed, customDynamic);
+                        nativeStringSeed, customDynamic, outlineConstructors);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
                     if (jvmCandidates.entries().contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass, jvmCandidates.archiveNames()).bytes();
                     if (!sameClass(expectedClass, actual))
@@ -487,6 +494,7 @@ final class Workflow {
                     || nativeBundle && name.equals(resourceRoot + NativeBundle.NAME)
                     || nativeStringSeed != null && name.equals(sharePath)
                     || vmPolicy != null && name.equals(vmOptionsPath)
+                    || intrinsicPolicy != null && name.equals(intrinsicOptionsPath)
                     || markers > 0 && name.equals(markerPath)
                     || allowedAnalysisResources.contains(name);
                 if (!name.startsWith(resourceRoot) || !knownResource)
