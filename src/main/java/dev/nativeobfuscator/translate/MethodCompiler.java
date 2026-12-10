@@ -198,7 +198,7 @@ public final class MethodCompiler {
         int monitorDepth = MonitorPlan.verify(method, frames, handlers);
         var callbacks = bridges == null ? Map.<AbstractInsnNode, JvmBridges.BoxedCallback>of() : bridges.boxedCallbacks();
         // A boxed value and the callback result stay on the JVM stack in a combined bridge.
-        int baseCapacity = referenceCapacity(method) - 2 * callbacks.size();
+        int baseCapacity = referenceCapacity(owner, method, frames) - 2 * callbacks.size();
         var backEdges = ReferenceLocals.backEdges(method);
         var locals = ReferenceLocals.plan(method, frames, baseCapacity > 2 || handlers.retainsThrowable(), backEdges);
         var lookups = new CallLookups(owner, method, backEdges);
@@ -603,10 +603,23 @@ public final class MethodCompiler {
                 }
             }
             case CHECKCAST, INSTANCEOF -> {
-                if (bridges == null) throw new Unsupported("reference type resolution requires a JVM bridge");
-                MethodNode bridge = bridges.typeCheck((TypeInsnNode) insn, instructionIndex);
-                emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                    lookups.slot(instructionIndex));
+                var check = (TypeInsnNode) insn;
+                boolean object = check.desc.equals("java/lang/Object");
+                boolean declaringClass = check.desc.equals(owner.name);
+                Type receiver = frame.getStack(depth - 1).getType();
+                if (op == INSTANCEOF && object) {
+                    line(code, a + ".i = " + a + ".r != NULL;");
+                } else if (op == INSTANCEOF && declaringClass) {
+                    ensureDeclaringClass(code, owner, method, failure);
+                    // JNI returns true for null, whereas JVM instanceof always returns false.
+                    line(code, a + ".i = " + a + ".r != NULL && (*env)->IsInstanceOf(env, " + a + ".r, declaring);");
+                    pending(code, failure);
+                } else if (!(op == CHECKCAST && isIdentityCast(owner, check, receiver))) {
+                    if (bridges == null) throw new Unsupported("reference type resolution requires a JVM bridge");
+                    MethodNode bridge = bridges.typeCheck(check, instructionIndex);
+                    emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
+                        lookups.slot(instructionIndex));
+                }
             }
             case ATHROW -> {
                 if (bridges == null) throw new Unsupported("explicit throw requires a JVM bridge");
@@ -652,13 +665,14 @@ public final class MethodCompiler {
 
         @Override public BasicValue naryOperation(AbstractInsnNode instruction, List<? extends BasicValue> values)
                 throws AnalyzerException {
-            if (!(instruction instanceof MethodInsnNode call) || !JvmBridges.usesCallBridge(owner, call))
-                return super.naryOperation(instruction, values);
+            if (!(instruction instanceof MethodInsnNode call)) return super.naryOperation(instruction, values);
+            boolean constructor = call.getOpcode() == INVOKESPECIAL && call.name.equals("<init>");
+            if (!constructor && !JvmBridges.usesCallBridge(owner, call)) return super.naryOperation(instruction, values);
             Type[] parameters = Type.getArgumentTypes(call.desc);
             int firstArgument = call.getOpcode() == INVOKESTATIC ? 0 : 1;
             ArrayList<BasicValue> checked = null;
-            int start = 0;
-            if (call.getOpcode() == INVOKESPECIAL) {
+            int start = constructor ? 1 : 0;
+            if (!constructor && call.getOpcode() == INVOKESPECIAL) {
                 validateSpecialCall(call, values.getFirst());
                 // BasicVerifier expects the named owner. The JVM requires the caller type,
                 // which was checked above and will be used in the bridge descriptor.
@@ -881,11 +895,21 @@ public final class MethodCompiler {
         line(code, "if (" + reference + " == NULL) { null_error(env); " + failure.get() + " }");
     }
 
-    private static int referenceCapacity(MethodNode method) {
+    private static boolean isIdentityCast(ClassNode owner, TypeInsnNode check, Type receiver) {
+        return check.desc.equals("java/lang/Object") || (check.desc.equals(owner.name)
+            && (isNull(receiver) || Type.getObjectType(owner.name).equals(receiver)));
+    }
+
+    private static int referenceCapacity(ClassNode owner, MethodNode method, Frame<BasicValue>[] frames) {
         int produced = 0;
         for (AbstractInsnNode instruction : method.instructions) {
             int opcode = instruction.getOpcode();
             if (opcode == AALOAD || opcode == NEW || JvmBridges.arrayAllocation(opcode)) produced++;
+            else if (opcode == CHECKCAST) {
+                Frame<BasicValue> frame = frames[method.instructions.indexOf(instruction)];
+                if (frame != null && !isIdentityCast(owner, (TypeInsnNode) instruction,
+                    frame.getStack(frame.getStackSize() - 1).getType())) produced++;
+            }
             else if (instruction instanceof LdcInsnNode constant && JvmBridges.linkedConstantType(constant) != null) produced++;
             else if (instruction instanceof InvokeDynamicInsnNode dynamic && JvmBridges.supportsDynamic(dynamic)) produced++;
             else if (instruction instanceof FieldInsnNode member

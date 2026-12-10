@@ -88,6 +88,13 @@ public class Coverage {
     public static Object covReturnCall(Object value, int denominator) { return StaticPeer.identity(value, denominator); }
     public static String[][] covCheckedArray(Object value) { return (String[][]) value; }
     public static boolean covInstanceOfArray(Object value) { return value instanceof String[][]; }
+    public static int covDirectTypeTests(Object value) {
+        int any = value instanceof Object ? 4 : 0;
+        return any + (value instanceof Coverage ? 1 : 0);
+    }
+
+    private int covInstanceTypeTest(Object value) { return value instanceof Coverage ? 1 : 0; }
+
     public static byte[] covAllocatePrimitiveArray(int length) { return new byte[length]; }
     public static int[] covAllocateFixedIntArray() { return new int[127]; }
     public static boolean[] covAllocateFixedBooleanArray() { return new boolean[5]; }
@@ -383,6 +390,16 @@ public class Coverage {
     }
 
     public static Object covConditionalAllocation(int size) { return new StringBuilder(size < 0 ? -size : size); }
+
+    private record ReferenceAllocation(String text) {}
+
+    private static String covReferenceBranchAllocation(boolean present, String text) {
+        return new ReferenceAllocation(present ? text : null).text();
+    }
+
+    private static String covConstructorSubtype(String text) {
+        return new StringBuilder(new StringBuffer(text)).toString();
+    }
 
     private record BranchAllocation(long first, double second) {
         static { constructionTrace = constructionTrace * 10 + 5; }
@@ -868,12 +885,20 @@ public class Coverage {
         show(() -> covInstanceOfArray(strings));
         show(() -> covInstanceOfArray(new Object[1][]));
         show(() -> covInstanceOfArray(null));
-        show(() -> covCastLoop(sameString, 4096));
+        show(() -> covCastLoop(sameString, 100_000));
         show(() -> covCastLoop(null, 9));
         show(() -> covCastLoop(token, 0));
         show(() -> covCastLoop(token, 1));
         show(() -> RawOps.covCastMissing(null));
         show(() -> RawOps.covCastMissing(token));
+        show(() -> {
+            var subject = new Coverage();
+            return "direct-type-tests:" + covDirectTypeTests(null) + "/" + covDirectTypeTests(new Object())
+                + "/" + covDirectTypeTests(subject) + "/" + subject.covInstanceTypeTest(subject)
+                + "/" + subject.covInstanceTypeTest(null);
+        });
+        show(() -> "reference-branch:" + covReferenceBranchAllocation(true, "yes") + "/"
+            + covReferenceBranchAllocation(false, "no") + "/" + covConstructorSubtype("subtype"));
         show(() -> covAllocatePrimitiveArray(5).length);
         show(() -> covAllocatePrimitiveArray(5)[4]);
         show(() -> {

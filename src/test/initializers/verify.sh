@@ -18,6 +18,23 @@ public final class InitCases {
         private static long value;
         static { long divisor = 0; value = 1L / divisor; }
     }
+    public static class Primitive {
+        private static int before;
+        private static short after;
+        private static float fraction;
+        private static double negativeZero;
+        static {
+            float divisor = 4.0f;
+            before = after;
+            after = (short) 0x1ff02;
+            fraction = after / divisor;
+            negativeZero = -0.0d;
+        }
+        public static boolean values() {
+            return before == 0 && after == -254 && fraction == -63.5f
+                && Double.doubleToRawLongBits(negativeZero) == Long.MIN_VALUE;
+        }
+    }
     public static class Final {
         public static final int value;
         static { int n = 6; value = n * 7; }
@@ -43,12 +60,12 @@ public class Harness {
     static void inspect(Path jar, boolean converted) throws Exception {
         try (var loader = new URLClassLoader(new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
             var safe = load(loader, "Safe", false);
-            for (String name : new String[]{"Safe", "Fails", "Final", "CycleA", "CycleB", "Parent"}) {
+            for (String name : new String[]{"Safe", "Fails", "Primitive", "Final", "CycleA", "CycleB", "Parent"}) {
                 var nested = load(loader, name, false);
                 boolean helper = Arrays.stream(nested.getDeclaredMethods())
                     .anyMatch(m -> m.getName().equals("$$native$initialize")
                         && Modifier.isNative(m.getModifiers()) && Modifier.isPrivate(m.getModifiers()));
-                check(helper == (converted && (name.equals("Safe") || name.equals("Fails"))));
+                check(helper == (converted && (name.equals("Safe") || name.equals("Fails") || name.equals("Primitive"))));
             }
             var read = safe.getMethod("read");
             check(Modifier.isNative(read.getModifiers()) == converted);
@@ -69,6 +86,7 @@ public class Harness {
             } catch (NoClassDefFoundError expected) {
                 check(expected.getCause() instanceof ExceptionInInitializerError);
             }
+            check((boolean) load(loader, "Primitive", true).getMethod("values").invoke(null));
             check(load(loader, "Final", true).getField("value").getInt(null) == 42);
             check((int) load(loader, "CycleA", true).getMethod("read").invoke(null) == 4);
         }
@@ -94,7 +112,7 @@ import json, sys
 with open(sys.argv[1]) as file:
     records = [json.loads(line) for line in file]
 selected = {r["method"] for r in records if r.get("result") == "selected"}
-assert selected == {"InitCases$Safe#<clinit>()V", "InitCases$Safe#read()J", "InitCases$Fails#<clinit>()V"}, selected
+assert selected == {"InitCases$Safe#<clinit>()V", "InitCases$Safe#read()J", "InitCases$Fails#<clinit>()V", "InitCases$Primitive#<clinit>()V"}, selected
 assert any(r.get("method") == "InitCases$Final#<clinit>()V" and r.get("result") == "retained"
            and "mutable" in r["reason"] for r in records)
 with open(sys.argv[2]) as file:

@@ -111,14 +111,18 @@ final class ProtectionOptions {
             zig = NativeTarget.discoverZig(targets);
         if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")))
             throw new IllegalArgumentException("Native build options require JAR output");
+        Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
+        Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
+        Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
+        if (vmSeed != null && (analysis.enabled() || flowSeed != null || stringSeed != null))
+            throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance, native flow, or native string masking");
         return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
             zig, skip, analyze || dryRun, emitC, llvm.clang, llvm.opt,
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            ConfigOptions.unsignedOption(options, "--native-flow-seed"), ConfigOptions.unsignedOption(options, "--native-string-seed"),
-            bridgeLimit);
+            flowSeed, stringSeed, bridgeLimit, vmSeed);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

@@ -2,6 +2,7 @@ package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
+import dev.nativeobfuscator.translate.IntegerVm;
 import dev.nativeobfuscator.translate.MethodCompiler;
 import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
@@ -43,7 +44,7 @@ final class Protector {
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
-                  Long nativeStringSeed, Integer maxJvmBridgeInstructions) {
+                  Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -57,7 +58,7 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null, null);
         }
 
         Config withOutput(Path replacement) {
@@ -65,7 +66,7 @@ final class Protector {
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
-                maxJvmBridgeInstructions);
+                maxJvmBridgeInstructions, nativeVmSeed);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -190,8 +191,10 @@ final class Protector {
                     String symbol = GeneratedNames.nativeFunction(id, name);
                     try {
                         var site = nativePlan != null && !required ? nativePlan.prepare(method, symbol, name) : null;
-                        var compiled = compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
-                            config.nativeFlowSeed, config.nativeStringSeed);
+                        boolean virtualized = !required && config.nativeVmSeed != null;
+                        var compiled = virtualized ? IntegerVm.compile(node, method, symbol, config.nativeVmSeed)
+                            : compile(node, method, symbol, site, utilitySections.get(name), hierarchy,
+                                config.nativeFlowSeed, config.nativeStringSeed);
                         MethodMetrics metrics = measure(method);
                         if (!required && metrics.instructions < config.minInstructions) {
                             report.accept(new Decision(name, "excluded",
@@ -227,6 +230,9 @@ final class Protector {
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
                             required ? "generated" : "input", footprint));
+                        if (virtualized)
+                            report.accept(new Decision(name, config.analyze ? "native-vm-eligible" : "native-vm-selected",
+                                "integer virtual machine"));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",
@@ -498,6 +504,8 @@ final class Protector {
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
             digest.update(("native strings v2 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativeVmSeed != null)
+            digest.update(("integer VM v1 " + config.nativeVmSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.llvmScope.enabled())
             digest.update((config.llvmScope.includes() + "\n" + config.llvmScope.excludes())
                 .getBytes(StandardCharsets.UTF_8));

@@ -91,3 +91,22 @@ variants, compares linked host instructions, and checks emitted objects
 for x86-64 and AArch64 on Linux, Windows, and macOS. Those checks establish
 behavior on the fixture and machine-code differences. They do not measure
 reconstruction difficulty or runtime overhead.
+
+## Independent linked-code review
+
+A separate review rebuilt the pass from commit `67f6ee8` with LLVM 22.1.8
+and 23.1.4 on Linux AArch64. All nine LLVM tests passed with each toolchain.
+The reviewer compared linked instructions with matched baselines and
+checked selected operations against the fixture's expected behavior.
+
+| Fixture and settings | Linked-code observation |
+| --- | --- |
+| `comparison-workload.c`, `native-mix`, seeds 42 and 43, eight-site cap | Both LLVM versions changed the step and per-call kernels. The batch kernel stayed byte-identical under both `-O0` and production-style lowering. The step and per-call recurrence could be recovered from the seed-42 disassembly. Recomputed results matched all 12 probe digests in each tested linked benchmark artifact. |
+| `dispatch-partitioned.ll`, seed 42, 32-site cap | The switch routing remained recoverable from the one- and two-router builds. On LLVM 23 the selected switch grew from 22 to 88 and 96 instructions respectively. On both LLVM versions the three-router build left the irreducible function unchanged, and four routers also left the partitioned switch unchanged. The minimum block-count guard accounts for these cases. |
+| `methods.ll` and ordered comparison fixture | The constants in the encoded addition multiply to one modulo 2³², and the split comparison exposes the original predicate. An additional `default<O2>` stress pass simplified three tested add variants to the baseline instruction sequence on both toolchains. The production pipeline disables that additional IR optimization. |
+
+This was a fixture-assisted review with known function boundaries. The results
+show concrete recovery and coverage limitations. They do not estimate blind
+analyst effort on stripped production libraries. Use linked coverage of each
+required function and matched recovery checks when evaluating stronger or
+faster LLVM settings.

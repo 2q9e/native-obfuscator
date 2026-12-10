@@ -8,7 +8,7 @@ The verified additions are:
 | --- | --- | --- |
 | Array length | Proven primitive/reference array descriptors | Null checks and length |
 | Array loads and stores | All eight primitive element types, reference elements, and arrays containing arrays, with an exact descriptor | Signed byte/short extension, unsigned char extension, boolean low-bit stores, null before bounds before reference-store compatibility, category-2 values |
-| Object allocation | Construction with a retained or discarded result. Arguments can include nested construction, array initializers, field accesses, casts, numeric operations, calls, supported dynamic sites, and forward branches with primitive stack values at the targets. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
+| Object allocation | Construction with a retained or discarded result. Arguments can include nested construction, array initializers, field accesses, casts, numeric operations, calls, supported dynamic sites, and forward branches with primitive values or reference types confirmed by the original stack map at the targets. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
 | Array allocation | Primitive, reference, and multi-dimensional allocations. An immediately preceding small nonnegative size literal allows primitive allocation directly through JNI. | Component type, zero initialization, negative and zero dimensions, class resolution failures, and repeated allocation in loops |
 | Fields | Static and instance fields of primitive or reference type declared by the translated method's class | Null receivers, narrow values, reference identity, final-write rejection, descriptors and staticness |
 | Direct calls | Static calls, virtual dispatch, and private calls within the translated method's class | Null receivers, virtual overrides, private dispatch on subclass receivers, primitive ABI categories, reference arguments and results used within the method, exception propagation |
@@ -18,7 +18,7 @@ The verified additions are:
 | Special calls | `invokespecial` to a proven superclass, direct superinterface, or a non-private method declared by the caller, executed in a caller-class bridge | Superclass lookup through an intermediate override, explicit interface-default dispatch, null receivers, linkage errors, and caught exception identity |
 | Cross-class fields | Static and instance field reads and writes in JVM linkage bridges | Lazy initialization, nestmate access, reference identity, volatile JVM operations, and resolution errors before null checks |
 | Reference returns | Proven object and array return assignments | Receiver and array identity, nulls, covariant arrays, array and call exceptions, and generic bridge dispatch |
-| Casts and type tests | JVM `CHECKCAST` and `INSTANCEOF` bridges | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
+| Casts and type tests | Direct `INSTANCEOF` for `Object` and the declaring class, and direct casts whose success is proven for those classes. Other sites use JVM bridges. | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
 | Symbolic constants | String, class, array class, method type, and method handle `LDC` through caller-class JVM bridges | String interning with NUL and supplementary characters, class resolution without initialization, caught missing-class errors, direct handle identity and invocation, and repeated loads in loops |
 | Dynamic null constants | Reference and array `ConstantDynamic` sites with the exact JDK `ConstantBootstraps.nullConstant` bootstrap and zero static arguments | Repeated loads, lazy missing-type failure, and retention of primitive and custom-bootstrap sites on Java 21 and 25 |
 | Dynamic string concatenation | The standard `StringConcatFactory` bootstraps with string or primitive constants | Recipe ordering, null and numeric operands, and reference results from repeated concatenation |
@@ -62,11 +62,11 @@ The constructor bridge evaluates the original instructions in order under the
 original caller class. Its arguments are captured JVM locals. A constructor
 region must contain at most 128 argument instructions and keep its branches
 and exception coverage within the expression. Forward conditional branches
-and switches can join while only primitive arguments and the root allocation
-are on the bridge stack. Nested allocations must run straight through and
-leave a result for the surrounding expression. A branch into the expression,
-a backward edge, an exception boundary inside it, or a reference argument on
-the stack at a branch target can require retention.
+and switches can join with primitive values and with reference types that
+agree with the original stack map. Nested allocations must run straight
+through and leave a result for the surrounding expression. A branch into the
+expression, a backward edge, an exception boundary inside it, or an unproven
+stack type at a branch target can require retention.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
@@ -126,9 +126,10 @@ literal can use the native decoder on Java 21 or newer class files. Custom
 bootstraps stay in Java under the retain policy.
 
 Selected static initializers can use a private native helper for straight-line
-integer or long code that writes only their own private mutable nonvolatile
-fields. Registration runs first inside the JVM initializer. Final-field
-writes, circular field reads, and calls remain in Java under the retain policy.
+primitive computation and reads or writes of their own private mutable
+nonvolatile primitive fields. Registration runs first inside the JVM initializer.
+Final fields, reads across classes, and calls remain in Java under the retain
+policy.
 
 A wrapper `valueOf` followed immediately by an erased instance call, a return cast, and an unbox can share one bridge. The JVM executes the four instructions in their original order. Labelled instruction boundaries keep the calls in separate bridges. Use the same compiler version for staging and verification because the verifier reconstructs the exact bridge bytecode.
 

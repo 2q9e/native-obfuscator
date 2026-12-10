@@ -83,7 +83,7 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                     throw unsupported("argument region has an external or unproven branch target");
                 arguments.add(branchLabels.get(label));
                 if (!hasStackMap) {
-                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite);
+                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite, originalStack(previous, instruction));
                     arguments.add(stackMap);
                     stackMaps.add(stackMap);
                     hasStackMap = true;
@@ -198,8 +198,15 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 throw unsupported("allocation and DUP must remain in the same basic block");
     }
 
+    private static List<Object> originalStack(AbstractInsnNode previous, AbstractInsnNode instruction) {
+        for (var marker = previous.getNext(); marker != instruction; marker = marker.getNext())
+            if (marker instanceof FrameNode frame) return frame.stack;
+        return null;
+    }
+
     private static FrameNode stackMap(Frame<BasicValue> frame, int base, int allocationValues,
-                                      LabelNode allocationSite) throws MethodCompiler.Unsupported {
+                                      LabelNode allocationSite, List<Object> originalStack)
+            throws MethodCompiler.Unsupported {
         int depth = frame.getStackSize() - base;
         if (depth < 0) throw unsupported("branch consumes a value below the expression stack");
         Object[] stack = new Object[allocationValues + depth];
@@ -207,9 +214,15 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
         for (int i = 0; i < allocationValues; i++) stack[i] = allocationSite;
         for (int i = 0; i < depth; i++) {
             Type type = frame.getStack(base + i).getType();
-            if (type == null || type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)
-                throw unsupported("branch target requires a primitive argument stack");
-            stack[allocationValues + i] = frameType(type);
+            if (type == null) throw unsupported("branch target has an unknown argument type");
+            Object slot = BasicInterpreter.NULL_TYPE.equals(type) ? NULL : frameType(type);
+            // For references, require agreement with the classfile stack map. Inferred
+            // merge types alone may be wider than the JVM type the expression needs.
+            if ((type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)
+                && (originalStack == null || originalStack.size() != frame.getStackSize()
+                    || !slot.equals(originalStack.get(base + i))))
+                throw unsupported("branch reference type is not confirmed by the original stack map");
+            stack[allocationValues + i] = slot;
         }
         return new FrameNode(F_NEW, 0, new Object[0], stack.length, stack);
     }

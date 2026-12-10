@@ -161,14 +161,31 @@ dependencies compatible with the JVM that runs your protected artifact.
 
 Use an exact signature such as `--include 'app/Numbers#<clinit>()V'` with
 `analyze` first. The supported subset is straight-line integer and long
-computation that writes the class's own private mutable nonvolatile integer
-or long fields. The JVM still initializes the class, registers the native
+primitive computation that reads or writes the class's own private mutable
+nonvolatile primitive fields. The JVM still initializes the class, registers the native
 methods, and invokes a private native helper from the initializer. It also
 owns initialization locking and error propagation.
 
-Initializers with final field writes, field reads, calls, object allocation,
-branches, or exception handlers remain in Java with `--unsupported retain`.
+Initializers with final field writes, field access across classes, calls,
+object allocation, branches, or exception handlers remain in Java with
+`--unsupported retain`.
 Class annotation selection still leaves initializers out.
+
+## Optional integer VM
+
+Use the experimental `--native-vm-seed 42` to virtualize explicitly selected static integer
+kernels. The seed controls the instruction encoding. The generated native
+function executes a custom instruction stream. This mode supports bounded
+straight-line methods with only `int` parameters and an `int` result.
+Select the same methods and seed in `harden`, `verify`, and `apply`
+(grouped JSON key `native.vmSeed`). Standard staged verification checks
+the selected declarations, archive structure, and native registrations.
+Benchmark representative callers before enabling the mode on hot paths.
+
+Unsupported VM input follows the normal unsupported policy. The mode
+cannot be combined with analysis resistance, native branch dispatch, or
+native string masking. The normal native backend is available by leaving
+the VM option out.
 
 ## Optional file padding
 

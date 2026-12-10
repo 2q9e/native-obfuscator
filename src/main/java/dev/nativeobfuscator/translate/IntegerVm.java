@@ -1,0 +1,220 @@
+package dev.nativeobfuscator.translate;
+
+import dev.nativeobfuscator.translate.MethodCompiler.Compilation;
+import dev.nativeobfuscator.translate.MethodCompiler.Unsupported;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.SplittableRandom;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.LineNumberNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
+
+import static org.objectweb.asm.Opcodes.*;
+
+/** Emits a bounded interpreter for straight-line static integer methods. */
+public final class IntegerVm {
+    private static final int MAX_TREE_NODES = 1024;
+    private static final int MAX_INSTRUCTIONS = 256;
+    private static final int MAX_STACK = 64;
+    private static final int MAX_LOCALS = 64;
+
+    private enum Op {
+        LOAD(0, 1), STORE(1, 0), CONSTANT(0, 1),
+        ADD(2, 1), SUBTRACT(2, 1), MULTIPLY(2, 1), AND(2, 1), OR(2, 1), XOR(2, 1),
+        SHIFT_LEFT(2, 1), SHIFT_RIGHT(2, 1), SHIFT_UNSIGNED(2, 1), NEGATE(1, 1), RETURN(1, 0);
+
+        final int pops;
+        final int pushes;
+
+        Op(int pops, int pushes) {
+            this.pops = pops;
+            this.pushes = pushes;
+        }
+    }
+
+    private record Instruction(Op op, int operand) {}
+
+    private IntegerVm() {}
+
+    public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed) throws Unsupported {
+        if (method == null || method.name == null || method.name.isEmpty() || method.name.startsWith("<")
+            || (method.access & ACC_STATIC) == 0
+            || (method.access & (ACC_ABSTRACT | ACC_NATIVE | ACC_SYNCHRONIZED)) != 0)
+            throw new Unsupported("integer VM requires an ordinary static, unsynchronized bytecode method");
+        if (method.tryCatchBlocks != null && !method.tryCatchBlocks.isEmpty())
+            throw new Unsupported("integer VM does not support exception handlers");
+
+        int parameters = parameterCount(method.desc);
+        if (method.instructions == null || method.maxStack < 0 || method.maxStack > MAX_STACK
+            || method.maxLocals < parameters || method.maxLocals > MAX_LOCALS)
+            throw new Unsupported("invalid or oversized integer VM method limits");
+
+        var instructions = new ArrayList<Instruction>();
+        var initialized = new boolean[method.maxLocals];
+        Arrays.fill(initialized, 0, parameters, true);
+        int depth = 0;
+        int peak = 0;
+        boolean returned = false;
+        int nodes = 0;
+        for (var insn : method.instructions) {
+            if (++nodes > MAX_TREE_NODES) throw new Unsupported("integer VM tree node limit exceeded");
+            if (insn.getOpcode() == -1 && (insn instanceof LabelNode || insn instanceof LineNumberNode)) continue;
+            if (returned) throw new Unsupported("integer VM found an instruction after IRETURN");
+            if (instructions.size() == MAX_INSTRUCTIONS)
+                throw new Unsupported("integer VM instruction limit exceeded");
+
+            Instruction instruction = decode(insn, initialized.length);
+            Op op = instruction.op();
+            // Every supported producer yields one category-1 int. There are no control-flow joins.
+            if (depth < op.pops || (op == Op.RETURN && depth != 1))
+                throw new Unsupported("invalid integer VM stack depth at JVM opcode " + insn.getOpcode());
+            depth = depth - op.pops + op.pushes;
+            if (depth > method.maxStack) throw new Unsupported("integer VM stack exceeds declared maxStack");
+            peak = Math.max(peak, depth);
+
+            if (op == Op.LOAD && !initialized[instruction.operand()])
+                throw new Unsupported("integer VM ILOAD reads an uninitialized local");
+            if (op == Op.STORE) initialized[instruction.operand()] = true;
+            returned = op == Op.RETURN;
+            instructions.add(instruction);
+        }
+        if (!returned) throw new Unsupported("integer VM method must end in IRETURN");
+        return new Compilation(emit(symbol, seed, parameters, method.maxLocals, peak, instructions), List.of());
+    }
+
+    private static int parameterCount(String descriptor) throws Unsupported {
+        if (descriptor == null || !descriptor.startsWith("(") || !descriptor.endsWith(")I"))
+            throw new Unsupported("integer VM requires an (I...)I descriptor");
+        int parameters = descriptor.length() - 3;
+        if (parameters > MAX_LOCALS) throw new Unsupported("integer VM parameter limit exceeded");
+        for (int i = 1; i <= parameters; i++) {
+            if (descriptor.charAt(i) != 'I') throw new Unsupported("integer VM requires an (I...)I descriptor");
+        }
+        return parameters;
+    }
+
+    private static Instruction decode(AbstractInsnNode insn, int locals) throws Unsupported {
+        int opcode = insn.getOpcode();
+        return switch (opcode) {
+            case ILOAD, ISTORE -> {
+                if (!(insn instanceof VarInsnNode local) || local.var < 0 || local.var >= locals)
+                    throw new Unsupported("invalid integer VM local index");
+                yield new Instruction(opcode == ILOAD ? Op.LOAD : Op.STORE, local.var);
+            }
+            case BIPUSH, SIPUSH -> {
+                int minimum = opcode == BIPUSH ? Byte.MIN_VALUE : Short.MIN_VALUE;
+                int maximum = opcode == BIPUSH ? Byte.MAX_VALUE : Short.MAX_VALUE;
+                if (!(insn instanceof IntInsnNode immediate) || immediate.operand < minimum || immediate.operand > maximum)
+                    throw new Unsupported("invalid integer VM immediate operand");
+                yield new Instruction(Op.CONSTANT, immediate.operand);
+            }
+            case LDC -> {
+                if (!(insn instanceof LdcInsnNode literal) || !(literal.cst instanceof Integer value))
+                    throw new Unsupported("integer VM LDC requires an integer constant");
+                yield new Instruction(Op.CONSTANT, value);
+            }
+            case ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5 ->
+                simple(insn, Op.CONSTANT, opcode - ICONST_0);
+            case IADD -> simple(insn, Op.ADD, 0);
+            case ISUB -> simple(insn, Op.SUBTRACT, 0);
+            case IMUL -> simple(insn, Op.MULTIPLY, 0);
+            case IAND -> simple(insn, Op.AND, 0);
+            case IOR -> simple(insn, Op.OR, 0);
+            case IXOR -> simple(insn, Op.XOR, 0);
+            case ISHL -> simple(insn, Op.SHIFT_LEFT, 0);
+            case ISHR -> simple(insn, Op.SHIFT_RIGHT, 0);
+            case IUSHR -> simple(insn, Op.SHIFT_UNSIGNED, 0);
+            case INEG -> simple(insn, Op.NEGATE, 0);
+            case IRETURN -> simple(insn, Op.RETURN, 0);
+            case -1 -> throw new Unsupported("integer VM does not support stack-map frames or unrecognized metadata");
+            default -> throw new Unsupported("integer VM does not support JVM opcode " + opcode);
+        };
+    }
+
+    private static Instruction simple(AbstractInsnNode insn, Op op, int operand) throws Unsupported {
+        if (!(insn instanceof InsnNode)) throw new Unsupported("invalid integer VM instruction at JVM opcode " + insn.getOpcode());
+        return new Instruction(op, operand);
+    }
+
+    private static int[] opcodeTags(int count, long seed) {
+        var random = new SplittableRandom(seed);
+        var tags = new int[count];
+        for (int i = 0; i < count; i++) tags[i] = i;
+        for (int i = count - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int tag = tags[i];
+            tags[i] = tags[j];
+            tags[j] = tag;
+        }
+        return tags;
+    }
+
+    private static String emit(String symbol, long seed, int parameters, int locals, int stack,
+                               List<Instruction> instructions) {
+        Op[] ops = Op.values();
+        int[] tags = opcodeTags(ops.length, seed ^ symbol.hashCode());
+        var code = new StringBuilder("static jint JNICALL ").append(symbol).append("(JNIEnv *env, jclass self");
+        for (int i = 0; i < parameters; i++) code.append(", jint a").append(i);
+        code.append(") {\n    (void)env; (void)self;\n")
+            // Volatile reads preserve the interpreter dispatch under native optimization.
+            .append("    static const volatile uint32_t program[][2] = {\n");
+        for (var instruction : instructions) {
+            code.append("        {").append(tags[instruction.op().ordinal()]).append("U, UINT32_C(")
+                .append(Integer.toUnsignedString(instruction.operand())).append(")},\n");
+        }
+        code.append("    };\n    uint32_t stack[").append(stack).append("], locals[")
+            .append(Math.max(1, locals)).append("];\n");
+        for (int i = 0; i < parameters; i++) {
+            code.append("    locals[").append(i).append("] = (uint32_t)a").append(i).append(";\n");
+        }
+        code.append("""
+                unsigned sp = 0;
+                for (unsigned pc = 0; pc < sizeof program / sizeof program[0]; pc++) {
+                    uint32_t opcode = program[pc][0];
+                    uint32_t operand = program[pc][1];
+                    switch (opcode) {
+            """);
+        for (var op : ops) {
+            code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(dispatch(op)).append('\n');
+        }
+        return code.append("""
+                    default: return 0;
+                    }
+                }
+                return 0;
+            }
+
+            """).toString();
+    }
+
+    private static String dispatch(Op op) {
+        return switch (op) {
+            case LOAD -> "stack[sp++] = locals[operand]; break;";
+            case STORE -> "locals[operand] = stack[--sp]; break;";
+            case CONSTANT -> "stack[sp++] = operand; break;";
+            case ADD -> binary("left + right");
+            case SUBTRACT -> binary("left - right");
+            case MULTIPLY -> binary("left * right");
+            case AND -> binary("left & right");
+            case OR -> binary("left | right");
+            case XOR -> binary("left ^ right");
+            case SHIFT_LEFT -> binary("left << (right & 31U)");
+            case SHIFT_RIGHT -> binary("sar_i(left, right & 31U)");
+            case SHIFT_UNSIGNED -> binary("left >> (right & 31U)");
+            case NEGATE -> "stack[sp - 1] = UINT32_C(0) - stack[sp - 1]; break;";
+            case RETURN -> "return bits_i(stack[sp - 1]);";
+        };
+    }
+
+    private static String binary(String expression) {
+        return "{ uint32_t right = stack[--sp]; uint32_t left = stack[sp - 1]; stack[sp - 1] = "
+            + expression + "; break; }";
+    }
+}

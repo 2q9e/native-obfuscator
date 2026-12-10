@@ -119,7 +119,7 @@ final class ConfigOptions {
         value("selection", Scope.CLASS_MAP, "class-map");
 
         options("native", Kind.LIST, Scope.COVERAGE, "target");
-        value("native", Scope.COVERAGE, "native-layout", "native-string-seed");
+        value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed");
         value("native", Scope.BUILD, "zig", "native-jobs", "native-optimization", "native-flow-seed",
             "max-native-bytes", "native-timeout-seconds");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");

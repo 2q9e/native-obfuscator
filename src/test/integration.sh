@@ -318,6 +318,7 @@ bash "$root/src/test/private-names/verify.sh" "$tool"
 bash "$root/src/test/chacha/verify.sh" "$tool"
 if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
     python3 "$root/src/test/config/verify.py" "$tool"
+    python3 "$root/src/test/vm/verify.py" "$tool"
     bash "$root/src/test/initializers/verify.sh" "$tool"
     python3 "$root/src/test/native-strings/protection.py" "$tool"
 fi

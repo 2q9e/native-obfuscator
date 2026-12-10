@@ -1,5 +1,6 @@
 package dev.nativeobfuscator.translate;
 
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -7,7 +8,7 @@ import org.objectweb.asm.tree.MethodNode;
 
 import static org.objectweb.asm.Opcodes.*;
 
-/** Validates initializers whose only effects are stores to their own mutable integer fields. */
+/** Validates initializers whose only effects are accesses to their own private mutable primitive fields. */
 public final class NativeInitializer {
     public static final String NAME = "<clinit>";
     public static final String HELPER = "$$native$initialize";
@@ -27,30 +28,35 @@ public final class NativeInitializer {
             int opcode = instruction.getOpcode();
             if (opcode < 0) continue;
             if (returned) throw unsupported("contains instructions after return");
-            if (opcode == PUTSTATIC && instruction instanceof FieldInsnNode store) {
-                var field = JvmBridges.declaredField(owner, store);
+            if ((opcode == GETSTATIC || opcode == PUTSTATIC) && instruction instanceof FieldInsnNode access) {
+                var field = JvmBridges.declaredField(owner, access);
+                int sort = Type.getType(access.desc).getSort();
                 if (field == null || (field.access & (ACC_PRIVATE | ACC_STATIC | ACC_FINAL | ACC_VOLATILE))
-                        != (ACC_PRIVATE | ACC_STATIC) || !(store.desc.equals("I") || store.desc.equals("J")))
-                    throw unsupported("only stores to own private mutable nonvolatile int or long fields are supported");
-                stored = true;
+                        != (ACC_PRIVATE | ACC_STATIC) || sort < Type.BOOLEAN || sort > Type.DOUBLE)
+                    throw unsupported("only own private mutable nonvolatile primitive fields are supported");
+                stored |= opcode == PUTSTATIC;
             } else if (opcode == RETURN) {
                 returned = true;
             } else if (!(opcode == LDC && instruction instanceof LdcInsnNode literal
-                    && (literal.cst instanceof Integer || literal.cst instanceof Long))
-                && !integerInstruction(opcode)) {
-                throw unsupported("opcode " + opcode + " can leave the supported straight-line integer subset");
+                    && (literal.cst instanceof Integer || literal.cst instanceof Long
+                        || literal.cst instanceof Float || literal.cst instanceof Double))
+                && !primitiveInstruction(opcode)) {
+                throw unsupported("opcode " + opcode + " can leave the supported straight-line primitive subset");
             }
         }
         if (!stored || !returned) throw unsupported("requires a field store followed by return");
     }
 
-    private static boolean integerInstruction(int opcode) {
+    private static boolean primitiveInstruction(int opcode) {
         return switch (opcode) {
             case NOP, ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5,
                 LCONST_0, LCONST_1, BIPUSH, SIPUSH, ILOAD, LLOAD, ISTORE, LSTORE, IINC,
                 IADD, LADD, ISUB, LSUB, IMUL, LMUL, IDIV, LDIV, IREM, LREM, INEG, LNEG,
                 ISHL, LSHL, ISHR, LSHR, IUSHR, LUSHR, IAND, LAND, IOR, LOR, IXOR, LXOR,
-                I2L, L2I, I2B, I2C, I2S -> true;
+                FCONST_0, FCONST_1, FCONST_2, DCONST_0, DCONST_1, FLOAD, DLOAD, FSTORE, DSTORE,
+                FADD, DADD, FSUB, DSUB, FMUL, DMUL, FDIV, DDIV, FREM, DREM, FNEG, DNEG,
+                LCMP, FCMPL, FCMPG, DCMPL, DCMPG,
+                I2L, I2F, I2D, L2I, L2F, L2D, F2I, F2L, F2D, D2I, D2L, D2F, I2B, I2C, I2S -> true;
             default -> false;
         };
     }
