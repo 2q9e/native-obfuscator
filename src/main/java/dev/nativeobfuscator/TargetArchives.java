@@ -130,43 +130,86 @@ final class TargetArchives {
 
     static Map<String, Path> split(Path input, Path outputDirectory) throws IOException {
         Path destination = outputDirectory.toAbsolutePath().normalize();
-        requireUnused(destination);
-        Path parent = destination.getParent();
-        if (parent == null || !Files.isDirectory(parent))
-            throw new IOException("Split output parent must be an existing directory: " + parent);
+        Path parent = requireOutputParent(destination);
         if (!Files.isRegularFile(input)) throw new IOException("Split input must be a regular JAR: " + input);
 
         var archive = Archive.readWithLayout(input);
         var payloads = inspect(archive.entries());
         Path staging = Files.createTempDirectory(parent, ".native-obfuscator-targets-");
         try {
-            var outputs = new LinkedHashMap<String, Path>();
-            for (var item : payloads.libraries().entrySet()) {
-                NativeTarget target = item.getKey();
-                String filename = target.key + ".jar";
-                Archive.write(variant(archive.entries(), payloads, target), staging.resolve(filename), false,
-                    archive.storedNestedJars());
-                outputs.put(target.key, destination.resolve(filename));
-            }
-            requireUnused(destination);
-            Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE);
-            return Collections.unmodifiableMap(outputs);
+            var outputs = writeVariants(archive, payloads, staging, destination);
+            publish(staging, destination);
+            return outputs;
         } catch (IOException | RuntimeException failure) {
-            try {
-                try (var files = Files.newDirectoryStream(staging)) {
-                    for (Path path : files) Files.deleteIfExists(path);
-                }
-                Files.deleteIfExists(staging);
-            } catch (IOException cleanupFailure) {
-                failure.addSuppressed(cleanupFailure);
-            }
+            discard(staging, failure);
             throw failure;
+        }
+    }
+
+    @FunctionalInterface
+    interface CombinedBuild {
+        int write(Path combined) throws IOException, InterruptedException;
+    }
+
+    record ArchiveSet(Path combined, Map<String, Path> targets, int generatedMethods) {}
+
+    static ArchiveSet buildSet(Path destination, CombinedBuild build) throws IOException, InterruptedException {
+        Path parent = requireOutputParent(destination);
+        Path staging = Files.createTempDirectory(parent, ".native-obfuscator-targets-");
+        try {
+            String filename = "combined.jar";
+            Path combined = staging.resolve(filename);
+            int generated = build.write(combined);
+            var archive = Archive.readWithLayout(combined);
+            var targets = writeVariants(archive, inspect(archive.entries()), staging, destination);
+            var result = new ArchiveSet(destination.resolve(filename), targets, generated);
+            publish(staging, destination);
+            return result;
+        } catch (IOException | InterruptedException | RuntimeException failure) {
+            discard(staging, failure);
+            throw failure;
+        }
+    }
+
+    private static Map<String, Path> writeVariants(Archive.ReadJar archive, Payloads payloads, Path staging, Path destination)
+            throws IOException {
+        var outputs = new LinkedHashMap<String, Path>();
+        for (NativeTarget target : payloads.libraries().keySet()) {
+            String filename = target.key + ".jar";
+            Archive.write(variant(archive.entries(), payloads, target), staging.resolve(filename), false,
+                archive.storedNestedJars());
+            outputs.put(target.key, destination.resolve(filename));
+        }
+        return Collections.unmodifiableMap(outputs);
+    }
+
+    private static Path requireOutputParent(Path destination) throws IOException {
+        requireUnused(destination);
+        Path parent = destination.getParent();
+        if (parent == null || !Files.isDirectory(parent))
+            throw new IOException("Output parent must be an existing directory: " + parent);
+        return parent;
+    }
+
+    private static void publish(Path staging, Path destination) throws IOException {
+        requireUnused(destination);
+        Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private static void discard(Path staging, Exception failure) {
+        try {
+            try (var files = Files.newDirectoryStream(staging)) {
+                for (Path path : files) Files.deleteIfExists(path);
+            }
+            Files.deleteIfExists(staging);
+        } catch (IOException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
         }
     }
 
     private static void requireUnused(Path directory) throws IOException {
         if (!Files.notExists(directory, LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("Split output directory already exists or cannot be checked: " + directory);
+            throw new IOException("Output directory already exists or cannot be checked: " + directory);
     }
 
     private record Payloads(String root, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries,

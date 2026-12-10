@@ -755,6 +755,19 @@ are mutually exclusive.
 
 Packaged Linux and macOS libraries omit local symbols. Windows builds suppress PDB references. The loader selects the library for the current OS and JVM architecture and checks its checksum. For example, an x64 JVM running through Rosetta loads the x64 macOS library. JNI registration names and descriptors are stored with the Java-side registration data. They remain visible in the JAR's Java declarations. End users need a compatible JVM. On Java 25, enable native access with `--enable-native-access=ALL-UNNAMED` for classpath launches or name the module containing the loader for modular launches.
 
+To build the combined JAR and a JAR for each target in one invocation, use
+`protect --output-directory NEW_DIR` (`files.outputDirectory` in JSON).
+
+```sh
+"$tool" protect --input input.jar --output-directory distribution \
+  --include 'my/mod/Math#mix(II)I' --target all --zig /path/to/zig
+```
+
+The destination must be new and its parent must already exist. The tool compiles
+each target once, validates the combined archive, and publishes the directory
+after writing `combined.jar` and the `<target>.jar` variants. The final JSON
+record lists their paths. Use either `--output` or `--output-directory`.
+
 `split-native --input protected.jar --output-directory NEW_DIR` produces a JAR
 for each packaged target without recompiling. It checks checksums and native
 registration bindings before publishing the new directory. Each result keeps

@@ -54,7 +54,7 @@ public final class Main {
                                                     [--snapshot-directory DIR]
                                                     [-- APPLICATION_ARGUMENTS...]
                   native-obfuscator analyze --input IN.jar --include 'pkg/Class#method*'
-                  native-obfuscator protect --input IN.jar --output OUT.jar --include 'pkg/Class#method*'
+                  native-obfuscator protect --input IN.jar (--output OUT.jar | --output-directory NEW_DIR) --include 'pkg/Class#method*'
                   native-obfuscator harden --input IN.jar --output STAGED.jar --include 'pkg/Class#method*'
                   native-obfuscator verify --input IN.jar --staged STAGED.jar --include 'pkg/Class#method*'
                   native-obfuscator apply --input IN.jar --staged STAGED.jar --output RELEASE.jar --include 'pkg/Class#method*' --confirm-overwrite
@@ -78,6 +78,7 @@ public final class Main {
                 --class-map PATH      Remap internal class paths before method selection.
 
                 Native build
+                --output-directory DIR  With protect, write combined.jar and one JAR per target to a new directory.
                 --native-jobs N       Build up to N native targets concurrently (default 1).
                 --native-optimization MODE  speed (default) or size.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
@@ -172,9 +173,7 @@ public final class Main {
                 var options = fileOptions(arguments, Set.of("--input", "--output-directory"));
                 var outputs = TargetArchives.split(ConfigOptions.path(options, "--input"),
                     ConfigOptions.path(options, "--output-directory"));
-                var paths = new java.util.TreeMap<String, String>();
-                outputs.forEach((target, path) -> paths.put(target, path.toString()));
-                System.out.println(gson.toJson(Map.of("status", "split", "targets", paths)));
+                System.out.println(gson.toJson(Map.of("status", "split", "targets", targetPaths(outputs))));
                 return 0;
             }
             if (arguments[0].equals("read-watermark")) {
@@ -208,7 +207,16 @@ public final class Main {
             if (arguments[0].equals("verify")) return runVerify(arguments, gson);
             if (arguments[0].equals("apply")) return runApply(arguments, gson);
             if (arguments[0].equals("restore")) return runRestore(arguments, gson);
-            var config = ProtectionOptions.resolve(ConfigOptions.parse(arguments));
+            var parsed = ConfigOptions.parse(arguments);
+            var config = ProtectionOptions.resolve(parsed);
+            if (parsed.scalars().containsKey("--output-directory")) {
+                var archiveSet = TargetArchives.buildSet(config.output(),
+                    combined -> runProtection(config.withOutput(combined), gson, decision -> {}));
+                System.out.println(gson.toJson(Map.of("status", "packaged", "combined", archiveSet.combined().toString(),
+                    "targets", targetPaths(archiveSet.targets()), "generatedMethods", archiveSet.generatedMethods())));
+                System.err.println("Generated methods: " + archiveSet.generatedMethods());
+                return 0;
+            }
             int count = runProtection(config, gson, decision -> {});
             System.err.println((config.analyze() ? "Eligible" : "Generated") + " methods: " + count);
             return 0;
@@ -288,6 +296,12 @@ public final class Main {
 
     private static Path optionalPath(Map<String, String> options, String option) {
         return options.containsKey(option) ? ConfigOptions.path(options, option) : null;
+    }
+
+    private static Map<String, String> targetPaths(Map<String, Path> outputs) {
+        var paths = new java.util.TreeMap<String, String>();
+        outputs.forEach((target, path) -> paths.put(target, path.toString()));
+        return paths;
     }
 
     private static int runNativeRepack(String[] arguments, Gson gson) throws IOException {

@@ -51,7 +51,8 @@ final class ConfigOptions {
     }
 
     private enum Scope {
-        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, STAGED, STATE, CLANG, DRY_RUN, CONFIRM, ATTESTATION, CLEANUP;
+        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, OUTPUT_DIRECTORY, STAGED, STATE, CLANG, DRY_RUN, CONFIRM,
+        ATTESTATION, CLEANUP;
 
         boolean accepts(Command command) {
             return switch (this) {
@@ -60,6 +61,7 @@ final class ConfigOptions {
                 case JVM -> command != Command.STRIP_METADATA;
                 case CLASS_MAP, INPUT -> true;
                 case OUTPUT -> command != Command.VERIFY && command != Command.VERIFY_JVM;
+                case OUTPUT_DIRECTORY -> command == Command.PROTECT;
                 case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
                 case STATE -> command == Command.APPLY || command == Command.RESTORE;
                 case CLANG -> command.build() || command == Command.VERIFY || command == Command.APPLY;
@@ -110,6 +112,7 @@ final class ConfigOptions {
     static {
         value("files", Scope.INPUT, "input");
         value("files", Scope.OUTPUT, "output");
+        value("files", Scope.OUTPUT_DIRECTORY, "output-directory");
         value("files", Scope.STAGED, "staged");
         value("files", Scope.STATE, "state-dir");
 

@@ -64,7 +64,11 @@ final class ProtectionOptions {
         if (includes.isEmpty() && selection.includeAnnotation() == null)
             throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
         Path input = ConfigOptions.path(options, "--input");
-        Path output = analyze || dryRun && !options.containsKey("--output") ? null : ConfigOptions.path(options, "--output");
+        boolean outputDirectory = options.containsKey("--output-directory");
+        if (outputDirectory && (emitC || options.containsKey("--output")))
+            throw new IllegalArgumentException("--output-directory cannot be combined with --output or --emit-c");
+        Path output = analyze || dryRun && !options.containsKey("--output") ? null
+            : ConfigOptions.path(options, outputDirectory ? "--output-directory" : "--output");
         if (analyze && (options.containsKey("--output") || emitC))
             throw new IllegalArgumentException("Output options require protect");
         if (output != null && (input.equals(output) || (Files.exists(output) && Files.isSameFile(input, output))))
