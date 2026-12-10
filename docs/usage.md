@@ -234,6 +234,20 @@ Recipients can run `native-obfuscator verify-attestation --input release.jar --a
 with a separately trusted X.509 Ed25519 public key in PEM format. A successful check authenticates the exact
 artifact bytes against that key. Structural verification and loader checks are separate release checks.
 
+To require that signature before promotion, attest the staged JAR and pass the
+sidecar and a separately trusted public key to `apply`:
+
+```sh
+"$tool" attest --input staged.jar --output staged.attestation.json --private-key private.pem
+"$tool" apply --config protection.json --staged staged.jar --output release.jar \
+  --attestation staged.attestation.json --public-key trusted-public.pem
+```
+
+`apply` checks that the attestation and structural verification cover the same
+bytes before it can write the release. The grouped configuration fields are
+`workflow.attestation` and `workflow.publicKey`. This is a release check. The
+packaged native loader still checks its resource hashes when it loads a library.
+
 ### Verify a release with multiple JARs
 
 Create the inventory after packaging. Each filename must be unique within the release.
@@ -260,10 +274,12 @@ synthetic methods and annotated methods. Switch keys and field constants retain 
 and encoding. Use the same seed for verification.
 
 Set `--jvm-string-seed 42` (JSON `jvmStringSeed`) to mask eligible JVM string loads.
-The generated decoder restores an interned string when the instruction runs. Field constants,
-annotation values, bootstrap arguments, constructors and class initializers stay outside the pass.
-The mask is reversible and adds allocation and decoding work on each use. Keep secrets out of
-the release and use the same seed for verification.
+The generated decoder has a seeded name and restores an interned string when the instruction
+runs. A key per literal site and a changing mask per UTF-16 code unit avoid repeating one XOR
+key across an entire literal. Field constants, annotation values, bootstrap arguments,
+constructors and class initializers stay outside the pass. The JAR contains everything needed
+to reverse the mask. It adds allocation and decoding work on each use. Keep secrets out of the
+release and use the same tool version and seed for staged verification.
 
 For a workflow without native code, run `native-obfuscator protect-jvm --input input.jar --output protected.jar --jvm-layout-seed 42`.
 Select any combination of JVM seeds and an optional `--class-map`. This path needs a JDK and skips native

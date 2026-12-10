@@ -181,6 +181,39 @@ def coverage(runner, artifact, log, workloads):
             "percent": 100 * len(native) / len(METHODS)}
 
 
+def bridge_footprint(build_output):
+    """Read the translator's static report for the requested fixture methods."""
+    selected = {f"{OWNER}#{method}" for method in METHODS}
+    methods = {}
+    for line in build_output.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("result") != "selected":
+            continue
+        signature = row.get("method")
+        if not isinstance(signature, str) or signature not in selected:
+            continue
+        footprint = row.get("jvmBridges")
+        if not isinstance(footprint, dict):
+            continue
+        counts = footprint.get("operations")
+        if not isinstance(counts, dict) or any(type(v) is not int or v < 0 for v in counts.values()):
+            continue
+        bridged, instructions = footprint.get("methods"), footprint.get("instructions")
+        if type(bridged) is not int or bridged < 0 or type(instructions) is not int or instructions < 0:
+            continue
+        methods[signature] = {"methods": bridged, "instructions": instructions, "operations": counts}
+    if not methods:
+        return None
+    return {"reportedMethods": len(methods), "requestedMethods": len(selected),
+            "methodsWithBridges": sum(footprint["methods"] > 0 for footprint in methods.values()),
+            "methods": methods}
+
+
 def build_coverage(runner, artifact, outputs, build_metrics, directory, workloads):
     reports = {}
     for saved, attempts in outputs.items():
@@ -252,10 +285,12 @@ def compile_case(case, source, selection, root, runner, attempts):
     snapshots = {}
     latest = None
     for number in range(1, attempts + 1):
-        result, _, _ = runner.run(argv, directory / f"build-{number}", cwd=directory, rss=True)
+        result, build_out, _ = runner.run(argv, directory / f"build-{number}", cwd=directory, rss=True)
         result["number"] = number
         result["success"] = result["returnCode"] == 0 and output.is_file() and output.stat().st_size > 0
         if result["success"]:
+            if case["lane"] == "java" and (footprint := bridge_footprint(build_out)) is not None:
+                result["jvmBridgeFootprint"] = footprint
             result["sha256"] = digest(output)
             # Permissions can affect whether identical bytes are runnable.
             identity = (result["sha256"], stat.S_IMODE(output.stat().st_mode))
@@ -602,6 +637,9 @@ def main(args):
             case["artifact"] = artifact_metrics(runner, package, lane, directory, args.llvm_objdump)
             if lane == "java":
                 case["artifact"]["coverage"] = native_coverage
+                attempt = case["buildMetrics"]["attempts"][case["buildMetrics"]["artifactAttempt"] - 1]
+                if "jvmBridgeFootprint" in attempt:
+                    case["artifact"]["jvmBridgeFootprint"] = attempt["jvmBridgeFootprint"]
         except (OSError, zipfile.BadZipFile) as error:
             errors.append(f"{name}: invalid build artifact: {error}")
     for lane, packages in runtimes.items():

@@ -89,6 +89,8 @@ public class Coverage {
     public static String[][] covCheckedArray(Object value) { return (String[][]) value; }
     public static boolean covInstanceOfArray(Object value) { return value instanceof String[][]; }
     public static byte[] covAllocatePrimitiveArray(int length) { return new byte[length]; }
+    public static int[] covAllocateFixedIntArray() { return new int[127]; }
+    public static boolean[] covAllocateFixedBooleanArray() { return new boolean[5]; }
     public static String[][] covAllocateReferenceArray(int length) { return new String[length][]; }
     public static long[][][] covAllocateDimensions(int a, int b) { return new long[a][b][]; }
     public static int covAllocationLoop(int count) {
@@ -874,6 +876,13 @@ public class Coverage {
         show(() -> RawOps.covCastMissing(token));
         show(() -> covAllocatePrimitiveArray(5).length);
         show(() -> covAllocatePrimitiveArray(5)[4]);
+        show(() -> {
+            int[] first = covAllocateFixedIntArray();
+            int[] second = covAllocateFixedIntArray();
+            boolean[] flags = covAllocateFixedBooleanArray();
+            return "fixed-arrays:" + first.length + "/" + first[126] + "/" + (first != second)
+                + "/" + flags.length + "/" + flags[4];
+        });
         show(() -> covAllocatePrimitiveArray(-1));
         show(() -> covAllocateReferenceArray(2)[1] == null);
         show(() -> covAllocateReferenceArray(-1));

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 tool = Path(sys.argv[1]).resolve()
 java_home = os.environ.get("JAVA_HOME")
@@ -33,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-config-") as director
 public final class Fixture {
     static int first(int value) { return value + 2; }
     static int second(int value) { return value - 3; }
+    static String bridged(int value) { return Integer.toString(value); }
     public static void main(String[] args) { System.out.println(first(40) + second(4)); }
 }
 """, encoding="utf-8")
@@ -43,7 +45,7 @@ public final class Fixture {
     config = work / "shared.json"
     config.write_text(json.dumps({
         "files": {"input": str(original)},
-        "selection": {"include": ["Fixture#first(I)I"], "unsupported": "fail"},
+        "selection": {"include": ["Fixture#first(I)I"], "unsupported": "fail", "maxJvmBridgeInstructions": 0},
         "native": {"layout": "bundle", "jobs": 1},
         "padding": {"count": 0},
         "metadata": {"watermark": "configuration-fixture"},
@@ -65,6 +67,14 @@ public final class Fixture {
     dry_output = work / "dry.jar"
     dry = records(run(tool, "harden", "--config", config, "--output", dry_output, "--dry-run"))[-1]
     assert dry["status"] == "dry-run-complete" and not dry_output.exists(), dry
+    blocked = work / "blocked.jar"
+    rejected = records(run(tool, "harden", "--config", config, "--output", blocked,
+                           "--include", "Fixture#bridged*", expected=1))
+    assert len(rejected) == 1 and rejected[0]["result"] == "rejected" and not blocked.exists(), rejected
+    assert rejected[0]["jvmBridges"]["operations"] == {"methodCalls": 1}, rejected
+    retained = records(run(tool, "analyze", "--config", config, "--include", "Fixture#bridged*",
+                           "--unsupported", "retain"))
+    assert len(retained) == 1 and retained[0]["result"] == "retained", retained
     stage = work / "stage.jar"
     assert records(run(tool, "harden", "--config", config, "--output", stage))[-1]["status"] == "staged"
     assert records(run(tool, "verify", "--config", config, "--staged", stage))[-1]["status"] == "verified"
@@ -77,8 +87,45 @@ public final class Fixture {
     run(tool, "protect", "--config", flat)
     assert (work / "flat.jar").read_bytes() == stage.read_bytes()
 
+    keys = work / "AttestationKeys.java"
+    keys.write_text("""\
+import java.nio.file.*;
+import java.security.*;
+import java.util.Base64;
+
+class AttestationKeys {
+    static void pem(Path path, String label, byte[] encoded) throws Exception {
+        Files.writeString(path, "-----BEGIN " + label + "-----\\n"
+            + Base64.getEncoder().encodeToString(encoded) + "\\n-----END " + label + "-----\\n");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path work = Path.of(args[0]);
+        var generator = KeyPairGenerator.getInstance("Ed25519");
+        var pair = generator.generateKeyPair();
+        pem(work.resolve("private.pem"), "PRIVATE KEY", pair.getPrivate().getEncoded());
+        pem(work.resolve("public.pem"), "PUBLIC KEY", pair.getPublic().getEncoded());
+        pem(work.resolve("other.pem"), "PUBLIC KEY", generator.generateKeyPair().getPublic().getEncoded());
+    }
+}
+""", encoding="utf-8")
+    run(java_tool("java"), keys, work)
+    signature = work / "stage.attestation.json"
+    run(tool, "attest", "--input", stage, "--output", signature, "--private-key", work / "private.pem")
     release, state = work / "release.jar", work / "state"
-    run(tool, "apply", "--config", config, "--staged", stage, "--output", release, "--state-dir", state)
+    apply = (tool, "apply", "--config", config, "--staged", stage, "--output", release, "--state-dir", state)
+    run(*apply, "--attestation", signature, expected=2)
+    failure = run(*apply, "--attestation", signature, "--public-key", work / "other.pem", expected=1)
+    assert "does not match the trusted public key" in failure.stderr and not release.exists() and not state.exists()
+    changed = work / "changed-stage.jar"
+    changed.write_bytes(stage.read_bytes())
+    with ZipFile(changed, "a") as jar:
+        jar.comment = b"changed after signing"
+    failure = run(tool, "apply", "--config", config, "--staged", changed, "--output", release, "--state-dir", state,
+                  "--attestation", signature, "--public-key", work / "public.pem", expected=1)
+    assert "does not match its attestation" in failure.stderr and not release.exists() and not state.exists()
+    published = records(run(*apply, "--attestation", signature, "--public-key", work / "public.pem"))[-1]
+    assert published["attestation"]["sha256"] == published["verification"]["stagedSha256"], published
     result = run(java_tool("java"), "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED", "-jar", release)
     assert result.stdout.strip() == "43" and "WARNING in native method" not in result.stderr
     run(tool, "restore", "--output", release, "--state-dir", state)

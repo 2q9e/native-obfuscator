@@ -75,6 +75,11 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("Markers require JAR output or analyze and a positive --markers count");
         int minInstructions = Integer.parseInt(options.getOrDefault("--min-instructions", "0"));
         if (minInstructions < 0) throw new IllegalArgumentException("--min-instructions must be non-negative");
+        Integer bridgeLimit = null;
+        if (options.containsKey("--max-jvm-bridge-instructions")) {
+            bridgeLimit = Integer.parseInt(options.get("--max-jvm-bridge-instructions"));
+            if (bridgeLimit < 0) throw new IllegalArgumentException("--max-jvm-bridge-instructions must be non-negative");
+        }
         if (reportNativeSizes && (analyze || emitC || targets.stream().noneMatch(t -> t.key.endsWith("-linux"))))
             throw new IllegalArgumentException("--report-native-sizes requires at least one Linux JAR target");
         var limits = nativeLimits(options, analyze || emitC);
@@ -112,7 +117,8 @@ final class ProtectionOptions {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            ConfigOptions.unsignedOption(options, "--native-flow-seed"), ConfigOptions.unsignedOption(options, "--native-string-seed"));
+            ConfigOptions.unsignedOption(options, "--native-flow-seed"), ConfigOptions.unsignedOption(options, "--native-string-seed"),
+            bridgeLimit);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

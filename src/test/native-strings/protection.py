@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -154,6 +155,19 @@ public class Harness {
         assert any(row.get("result") == "jvm-strings" for row in report)
         inspect_generated_jar(jvm, [retained[2], retained[3]], retained[:2], 1)
         assert run(*java, "-cp", f"{harness}{os.pathsep}{jvm}", "Harness", "native") == expected
+        names = run(jdk / "javap", "-p", "-classpath", jvm, "Cases")
+        assert b"$nativeobfuscator$string" not in names
+        assert re.search(rb"\$[0-9a-f]{16}\(java\.lang\.String, int\)", names), names
+        jvm_only = work / "jvm-only.jar"
+        jvm_options = ["--input", original, "--jvm-string-seed", "31"]
+        run(tool, "protect-jvm", *jvm_options, "--output", jvm_only)
+        run(tool, "verify-jvm", *jvm_options, "--staged", jvm_only)
+        assert run(*java, "-cp", f"{harness}{os.pathsep}{jvm_only}", "Harness") == expected
+        repeat = work / "jvm-repeat.jar"
+        run(tool, "protect", *selection, *native_options, "--jvm-string-seed", "31", "--output", repeat)
+        assert repeat.read_bytes() == jvm.read_bytes()
+        run(tool, "protect", *selection, *native_options, "--jvm-string-seed", "32", "--output", repeat)
+        assert repeat.read_bytes() != jvm.read_bytes()
 
 
 if __name__ == "__main__":

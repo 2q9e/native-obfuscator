@@ -50,7 +50,10 @@ method coverage. Coverage counts native access flags from the packaged classes f
 requested methods. When a tool renames these methods or their owner, the coverage result is
 unavailable. Each successful build attempt records its own coverage. The coverage `workloads`
 map identifies the selected method for each timed workload and marks it `native`, `retained`,
-or `unavailable`. Startup calls the same method as `step`.
+or `unavailable`. Startup calls the same method as `step`. When a build emits JVM bridge counts, the report also records
+`jvmBridgeFootprint` for the selected fixture methods. This distinguishes native
+declarations that generate Java bridge bodies from those that generate none.
+The field describes static translation output, with no estimate of recovery time.
 It also records GNU time's command peak RSS where available. This is a per-command peak rather
 than the sum of process-tree memory. Reports include the samples behind each median.
 

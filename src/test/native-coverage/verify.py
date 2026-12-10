@@ -70,6 +70,10 @@ bridge_surface = {d["method"].split("#")[1].split("(")[0]: d["jvmBridges"] for d
 assert bridge_surface["covFields"] == {"methods": 0, "instructions": 0, "operations": {}}, bridge_surface["covFields"]
 assert bridge_surface["covExternalSystemField"] == {
     "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
+assert bridge_surface["covAllocateFixedIntArray"]["methods"] == 0, bridge_surface["covAllocateFixedIntArray"]
+assert bridge_surface["covAllocateFixedBooleanArray"]["methods"] == 0, bridge_surface["covAllocateFixedBooleanArray"]
+assert bridge_surface["covAllocatePrimitiveArray"]["operations"] == {
+    "allocations": 1}, bridge_surface["covAllocatePrimitiveArray"]
 assert bridge_surface["covArrayInitializer"]["operations"] == {
     "allocations": 2, "constructorCalls": 1}, bridge_surface["covArrayInitializer"]
 assert bridge_surface["covConcat"]["operations"] == {"dynamicCalls": 1}, bridge_surface["covConcat"]
@@ -183,7 +187,7 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true",
                 "platform-call:3/[7, 3, 1]", "platform-assignments:true", "unknown-call:last", "unknown-assignments:true",
                 "conditional-allocation:7/9", "branch-allocation:-1/64/52/52266",
-                "array-initializer:ok", "field-receiver:19",
+                "array-initializer:ok", "field-receiver:19", "fixed-arrays:127/0/true/5/false",
                 "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",
                 "own-inherited-special:21", "own-linkage-errors:NoSuchMethodError/NoSuchFieldError/"
                 "IncompatibleClassChangeError/IncompatibleClassChangeError/IllegalAccessError"):

@@ -58,6 +58,7 @@ public final class Main {
                 --exclude-annotation CLASS  Exclude annotated classes or methods.
                 --exclude GLOB        Retain a matching signature in Java. Repeatable.
                 --min-instructions N  Skip compatible methods under N JVM instructions (default 0).
+                --max-jvm-bridge-instructions N  Limit generated Java bridge code per selected input method.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
 
@@ -120,6 +121,7 @@ public final class Main {
                 --config PATH         Read JSON settings and override individual options on the command line.
                 --dry-run             With harden, report eligible methods without writing output.
                 --state-dir PATH      Store apply/restore state (default ~/.native-obfuscator/state).
+                --attestation PATH --public-key PATH  Require a valid signature before apply.
                 """);
             return arguments.length == 0 ? 2 : 0;
         }
@@ -407,24 +409,46 @@ public final class Main {
     private static int runApply(String[] arguments, Gson gson) throws IOException, InterruptedException {
         var parsed = ConfigOptions.parse(arguments);
         var options = parsed.scalars();
-        String staged = required(options, "--staged");
-        String release = required(options, "--output");
+        Path staged = Path.of(required(options, "--staged"));
+        Path release = Path.of(required(options, "--output"));
+        var attestation = verifyPromotionAttestation(options, staged, release);
         Coverage coverage = analyzeCoverage(parsed, gson);
-        var verification = verifyCoverage(coverage, Path.of(staged), options.get("--clang"));
+        var verification = verifyCoverage(coverage, staged, options.get("--clang"));
         if (!verification.structurallyValid()) {
             System.out.println(gson.toJson(Map.of("status", "verification-failed", "verification", verification,
                 "nextSteps", "Fix the reported structural issues before applying this JAR.")));
             return 1;
         }
-        Path stateRoot = stateRoot(options);
-        var result = Workflow.apply(Path.of(staged), Path.of(release), stateRoot,
-            options.containsKey("--confirm-overwrite"), verification.stagedSha256());
-        System.out.println(gson.toJson(Map.of("status", result.status(), "promotion", result,
+        String verifiedHash = verification.stagedSha256();
+        if (attestation != null && !attestation.sha256().equals(verifiedHash))
+            throw new IOException("Staged artifact changed between signature and structural verification");
+        var result = Workflow.apply(staged, release, stateRoot(options),
+            options.containsKey("--confirm-overwrite"), verifiedHash);
+        var report = new HashMap<String, Object>(Map.of("status", result.status(), "promotion", result,
             "verification", verification,
             "nextSteps", result.status().equals("confirmation-required")
                 ? "Review the release path and rerun with --confirm-overwrite."
-                : "Use restore to roll back this promotion if needed.")));
+                : "Use restore to roll back this promotion if needed."));
+        if (attestation != null) report.put("attestation", attestation);
+        System.out.println(gson.toJson(report));
         return result.status().equals("confirmation-required") ? 2 : 0;
+    }
+
+    private static ArtifactAttestation.Result verifyPromotionAttestation(Map<String, String> options,
+                                                                         Path staged, Path release)
+            throws IOException {
+        boolean hasAttestation = options.containsKey("--attestation");
+        if (hasAttestation != options.containsKey("--public-key"))
+            throw new IllegalArgumentException("Apply requires --attestation and --public-key together");
+        if (!hasAttestation) return null;
+        Path sidecar = ConfigOptions.path(options, "--attestation");
+        Path key = ConfigOptions.path(options, "--public-key");
+        for (Path evidence : List.of(sidecar, key)) {
+            if (release.toAbsolutePath().normalize().equals(evidence)
+                || Files.exists(release) && Files.exists(evidence) && Files.isSameFile(release, evidence))
+                throw new IOException("Release output must differ from the attestation and public key");
+        }
+        return ArtifactAttestation.verify(staged, sidecar, key);
     }
 
     private static int runRestore(String[] arguments, Gson gson) throws IOException {

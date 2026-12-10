@@ -591,11 +591,16 @@ public final class MethodCompiler {
             case LRETURN, FRETURN, DRETURN, ARETURN -> line(code, "return " + a + "." + field(result) + ";");
             case NEW -> throw new Unsupported("object allocation requires uninitialized-object tracking");
             case NEWARRAY, ANEWARRAY, MULTIANEWARRAY -> {
-                if (bridges == null) throw new Unsupported("array allocation requires a JVM bridge");
                 Type type = arrayAllocationType(insn);
-                MethodNode bridge = bridges.allocateArray(insn, instructionIndex, type);
-                emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                    lookups.slot(instructionIndex));
+                if (op == NEWARRAY && hasSmallConstantLength(insn)) {
+                    String call = "(*env)->New" + suffix(arrayComponent(type)) + "Array(env, " + a + ".i)";
+                    emitReferenceResult(code, a + ".r", call, failure, references);
+                } else {
+                    if (bridges == null) throw new Unsupported("array allocation requires a JVM bridge");
+                    MethodNode bridge = bridges.allocateArray(insn, instructionIndex, type);
+                    emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
+                        lookups.slot(instructionIndex));
+                }
             }
             case CHECKCAST, INSTANCEOF -> {
                 if (bridges == null) throw new Unsupported("reference type resolution requires a JVM bridge");
@@ -779,6 +784,16 @@ public final class MethodCompiler {
                 return newValue(mergeReferenceTypes(left.getType(), right.getType()));
             return BasicValue.UNINITIALIZED_VALUE;
         }
+    }
+
+    private static boolean hasSmallConstantLength(AbstractInsnNode allocation) {
+        // An adjacent push with no intervening label supplies the size on every path to NEWARRAY.
+        // Keep variable and negative sizes in the JVM, which supplies the original allocation errors.
+        var push = allocation.getPrevious();
+        if (push == null) return false;
+        int opcode = push.getOpcode();
+        return (opcode >= ICONST_0 && opcode <= ICONST_5)
+            || ((opcode == BIPUSH || opcode == SIPUSH) && ((IntInsnNode) push).operand >= 0);
     }
 
     private static Type arrayAllocationType(AbstractInsnNode insn) throws Unsupported {

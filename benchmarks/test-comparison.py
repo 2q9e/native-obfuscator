@@ -10,11 +10,27 @@ import subprocess
 import sys
 import tempfile
 
-from compare import budget_errors, compare, java_tool, kernel_encodings, summarize_timings
+from compare import METHODS, OWNER, bridge_footprint, budget_errors, compare, java_tool, kernel_encodings, summarize_timings
 from workload_output import BATCH_SWEEP_SIZES, BATCH_SWEEP_WORKLOADS, COMMON_PROBES, JAVA_PROBES, WORKLOADS, read_samples
 
 
 HERE = Path(__file__).resolve().parent
+
+
+def check_bridge_reporting():
+    selected = f"{OWNER}#{METHODS[0]}"
+    footprint = {"methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}
+    rows = [
+        "unstructured competitor output",
+        json.dumps({"method": "Other#value()I", "result": "selected", "jvmBridges": footprint}),
+        json.dumps({"method": f"{OWNER}#{METHODS[1]}", "result": "selected"}),
+        json.dumps({"method": selected, "result": "selected", "jvmBridges": footprint}),
+    ]
+    assert bridge_footprint("\n".join(rows[:-1])) is None
+    assert bridge_footprint("\n".join(rows)) == {
+        "requestedMethods": len(METHODS), "reportedMethods": 1,
+        "methodsWithBridges": 1, "methods": {selected: footprint},
+    }
 
 
 def check_disassembly():
@@ -238,6 +254,7 @@ def main():
     parser.add_argument("--cc", default="cc")
     parser.add_argument("--zig", type=Path)
     args = parser.parse_args()
+    check_bridge_reporting()
     check_disassembly()
     cc = shutil.which(args.cc) or args.cc
     clone = {
@@ -272,6 +289,11 @@ def main():
         assert control["reproducibleBytes"] and control["artifactAttempt"] == 2, report
         assert all(attempt["semanticMatch"] for attempt in control["attempts"]), report
         assert len({attempt["artifact"] for attempt in control["attempts"]}) == 1, report
+        bridge_report = cases["native-obfuscator"]["artifact"]["jvmBridgeFootprint"]
+        assert bridge_report["requestedMethods"] == bridge_report["reportedMethods"] == len(METHODS), bridge_report
+        attempts = cases["native-obfuscator"]["buildMetrics"]["attempts"]
+        assert all(attempt["jvmBridgeFootprint"] == bridge_report for attempt in attempts), attempts
+        assert "jvmBridgeFootprint" not in cases["jar-control"]["artifact"], cases["jar-control"]
         retained = cases["jar-control"]["artifact"]["coverage"]
         native = cases["native-obfuscator"]["artifact"]["coverage"]
         assert retained["percent"] == 0 and native["percent"] == 100, report

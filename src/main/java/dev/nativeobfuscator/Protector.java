@@ -43,7 +43,7 @@ final class Protector {
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
-                  Long nativeStringSeed) {
+                  Long nativeStringSeed, Integer maxJvmBridgeInstructions) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -57,14 +57,15 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null);
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false, null, null, null);
         }
 
         Config withOutput(Path replacement) {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed);
+                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
+                maxJvmBridgeInstructions);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -197,6 +198,15 @@ final class Protector {
                                 "below minimum JVM instruction count " + config.minInstructions, metrics));
                             continue;
                         }
+                        var footprint = BridgeFootprint.measure(compiled.bridges());
+                        if (!required && config.maxJvmBridgeInstructions != null
+                            && footprint.instructions() > config.maxJvmBridgeInstructions) {
+                            unsupported++;
+                            report.accept(new Decision(name, config.skipUnsupported ? "retained" : "rejected",
+                                "generated JVM bridge instructions " + footprint.instructions()
+                                    + " exceed limit " + config.maxJvmBridgeInstructions, metrics, "input", footprint));
+                            continue;
+                        }
                         if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
                         serialization.requireCompatible(method);
                         int addedMethods = compiled.bridges().size() + (method.name.equals(NativeInitializer.NAME) ? 1 : 0);
@@ -216,7 +226,7 @@ final class Protector {
                         ordinal++;
                         if (!required) applicationMethods++;
                         report.accept(new Decision(name, config.analyze ? "eligible" : "selected", "", metrics,
-                            required ? "generated" : "input", BridgeFootprint.measure(compiled.bridges())));
+                            required ? "generated" : "input", footprint));
                         if (config.nativeStringSeed != null && compiled.protectedStrings() != 0)
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",

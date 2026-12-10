@@ -4,25 +4,31 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassTooLargeException;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.MethodTooLargeException;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
 final class JvmStringMask implements Opcodes {
-    private static final String DECODER_NAME = "$nativeobfuscator$string";
+    private static final String LEGACY_DECODER_NAME = "$nativeobfuscator$string";
+    private static final Pattern DECODER_NAME = Pattern.compile("\\$[0-9a-f]{16}");
+    private static final int STEP = 0x9e3779b9;
+    private static final int MIX_FIRST = 0x85ebca6b;
+    private static final int MIX_SECOND = 0xc2b2ae35;
     private static final String DECODER_DESCRIPTOR = "(Ljava/lang/String;I)Ljava/lang/String;";
-    private static final byte[] DOMAIN = "dev.nativeobfuscator.string-mask.v1\0".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] DOMAIN = "dev.nativeobfuscator.string-mask.v2\0".getBytes(StandardCharsets.US_ASCII);
     private static final Set<String> MOD_ANNOTATIONS = Set.of(
         "Lcpw/mods/fml/common/Mod;", "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;");
     private static final int U2_MAX = 0xffff;
@@ -35,8 +41,8 @@ final class JvmStringMask implements Opcodes {
             new ClassReader(input).accept(node, 0);
             if (!eligible(node)) return input;
 
-            String decoder = availableName(node);
             var random = new SplittableRandom(seedForEntry(entry, seed));
+            String decoder = availableName(node, random);
             boolean changed = false;
             for (var method : node.methods) {
                 if (method.name.startsWith("<") || method.maxStack == U2_MAX
@@ -45,11 +51,11 @@ final class JvmStringMask implements Opcodes {
                 for (var instruction : method.instructions.toArray()) {
                     if (!(instruction instanceof LdcInsnNode literal) || !(literal.cst instanceof String text)
                         || text.isEmpty()) continue;
-                    int key = (short) random.nextInt(1, U2_MAX + 1);
+                    int key = random.nextInt();
                     String encoded = mask(text, key);
                     if (encoded == null) continue;
                     literal.cst = encoded;
-                    var push = new IntInsnNode(SIPUSH, key);
+                    var push = new LdcInsnNode(key);
                     method.instructions.insert(literal, push);
                     method.instructions.insert(push,
                         new MethodInsnNode(INVOKESTATIC, node.name, decoder, DECODER_DESCRIPTOR, false));
@@ -82,8 +88,9 @@ final class JvmStringMask implements Opcodes {
             && !loaderAnnotation(node.visibleAnnotations) && !loaderAnnotation(node.invisibleAnnotations)
             && node.fields.stream().noneMatch(field -> field.attrs != null)
             && node.methods.stream().noneMatch(method -> method.attrs != null
-                || method.name.startsWith(DECODER_NAME) && method.desc.equals(DECODER_DESCRIPTOR)
-                    && (method.access & ACC_SYNTHETIC) != 0);
+                || method.desc.equals(DECODER_DESCRIPTOR) && (method.access & (ACC_STATIC | ACC_SYNTHETIC)) ==
+                    (ACC_STATIC | ACC_SYNTHETIC) && (method.name.startsWith(LEGACY_DECODER_NAME)
+                        || DECODER_NAME.matcher(method.name).matches()));
     }
 
     private static boolean loaderAnnotation(List<AnnotationNode> annotations) {
@@ -91,11 +98,13 @@ final class JvmStringMask implements Opcodes {
             || annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/"));
     }
 
-    private static String availableName(ClassNode node) {
+    private static String availableName(ClassNode node, SplittableRandom random) {
         var names = new HashSet<String>();
         for (var method : node.methods) names.add(method.name);
-        String candidate = DECODER_NAME;
-        for (int suffix = 1; names.contains(candidate); suffix++) candidate = DECODER_NAME + suffix;
+        String candidate;
+        do {
+            candidate = "$" + HexFormat.of().toHexDigits(random.nextLong());
+        } while (names.contains(candidate));
         return candidate;
     }
 
@@ -109,8 +118,14 @@ final class JvmStringMask implements Opcodes {
     private static String mask(String value, int key) {
         char[] encoded = value.toCharArray();
         int bytes = 0;
+        int state = key;
         for (int index = 0; index < encoded.length; index++) {
-            char unit = (char) (encoded[index] ^ key);
+            state += STEP;
+            int mixed = state;
+            mixed = (mixed ^ (mixed >>> 16)) * MIX_FIRST;
+            mixed = (mixed ^ (mixed >>> 13)) * MIX_SECOND;
+            mixed ^= mixed >>> 16;
+            char unit = (char) (encoded[index] ^ mixed);
             bytes += unit >= 1 && unit <= 0x7f ? 1 : unit <= 0x7ff ? 2 : 3;
             if (bytes > U2_MAX) return null;
             encoded[index] = unit;
@@ -134,12 +149,23 @@ final class JvmStringMask implements Opcodes {
         method.visitVarInsn(ALOAD, 2);
         method.visitInsn(ARRAYLENGTH);
         method.visitJumpInsn(IF_ICMPGE, done);
+        method.visitVarInsn(ILOAD, 1);
+        method.visitLdcInsn(STEP);
+        method.visitInsn(IADD);
+        method.visitVarInsn(ISTORE, 1);
         method.visitVarInsn(ALOAD, 2);
         method.visitVarInsn(ILOAD, 3);
         method.visitVarInsn(ALOAD, 2);
         method.visitVarInsn(ILOAD, 3);
         method.visitInsn(CALOAD);
         method.visitVarInsn(ILOAD, 1);
+        xorShift(method, 16);
+        method.visitLdcInsn(MIX_FIRST);
+        method.visitInsn(IMUL);
+        xorShift(method, 13);
+        method.visitLdcInsn(MIX_SECOND);
+        method.visitInsn(IMUL);
+        xorShift(method, 16);
         method.visitInsn(IXOR);
         method.visitInsn(I2C);
         method.visitInsn(CASTORE);
@@ -153,7 +179,14 @@ final class JvmStringMask implements Opcodes {
         method.visitMethodInsn(INVOKESPECIAL, "java/lang/String", "<init>", "([C)V", false);
         method.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;", false);
         method.visitInsn(ARETURN);
-        method.visitMaxs(4, 4);
+        method.visitMaxs(6, 4);
         method.visitEnd();
+    }
+
+    private static void xorShift(MethodVisitor method, int shift) {
+        method.visitInsn(DUP);
+        method.visitIntInsn(BIPUSH, shift);
+        method.visitInsn(IUSHR);
+        method.visitInsn(IXOR);
     }
 }

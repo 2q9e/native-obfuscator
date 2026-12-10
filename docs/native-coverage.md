@@ -9,7 +9,7 @@ The verified additions are:
 | Array length | Proven primitive/reference array descriptors | Null checks and length |
 | Array loads and stores | All eight primitive element types, reference elements, and arrays containing arrays, with an exact descriptor | Signed byte/short extension, unsigned char extension, boolean low-bit stores, null before bounds before reference-store compatibility, category-2 values |
 | Object allocation | Construction with a retained or discarded result. Arguments can include nested construction, array initializers, field accesses, casts, numeric operations, calls, supported dynamic sites, and forward branches with primitive stack values at the targets. | New identity, class initialization order, lazy linkage failures, argument and constructor exceptions, exception-handler dispatch, and bounds on the accepted bytecode region |
-| Array allocation | Primitive, reference, and multi-dimensional allocations | Component type, zero initialization, negative and zero dimensions, class resolution failures, and repeated allocation in loops |
+| Array allocation | Primitive, reference, and multi-dimensional allocations. An immediately preceding small nonnegative size literal allows primitive allocation directly through JNI. | Component type, zero initialization, negative and zero dimensions, class resolution failures, and repeated allocation in loops |
 | Fields | Static and instance fields of primitive or reference type declared by the translated method's class | Null receivers, narrow values, reference identity, final-write rejection, descriptors and staticness |
 | Direct calls | Static calls, virtual dispatch, and private calls within the translated method's class | Null receivers, virtual overrides, private dispatch on subclass receivers, primitive ABI categories, reference arguments and results used within the method, exception propagation |
 | Cross-class static calls | JVM linkage bridges for external static class and interface methods | Lazy initialization of the resolved declaring class, nestmate access, missing methods, exception propagation, full JVM int-stack arguments |
@@ -85,6 +85,14 @@ translation plan before optional JVM passes. They do not include retained
 application methods, JNI operations with no Java bridge, registration metadata,
 or operations performed by other methods called from a bridge. The counts are
 static and do not estimate call frequency or reverse-engineering effort.
+
+Set `--max-jvm-bridge-instructions 0` to select only input methods that need
+zero generated JVM bridge instructions. A higher value allows that many per
+input method. The grouped JSON key is `selection.maxJvmBridgeInstructions`.
+A selected method above the limit follows the unsupported policy. Use
+`--unsupported fail` to stop the build or `retain` to leave its original
+Java body in place. Use the same limit for staging and verification.
+Generated padding and analysis utility methods fall outside this limit.
 
 Native methods can reuse successful JNI method and field lookups within the
 same invocation. Repeated references to the same directly resolved member

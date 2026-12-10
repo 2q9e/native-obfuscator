@@ -51,7 +51,7 @@ final class ConfigOptions {
     }
 
     private enum Scope {
-        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, STAGED, STATE, CLANG, DRY_RUN, CONFIRM, CLEANUP;
+        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, STAGED, STATE, CLANG, DRY_RUN, CONFIRM, ATTESTATION, CLEANUP;
 
         boolean accepts(Command command) {
             return switch (this) {
@@ -66,6 +66,7 @@ final class ConfigOptions {
                 case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY
                     || command == Command.APPLY || command == Command.RESTORE;
                 case CONFIRM -> command == Command.HARDEN || command == Command.APPLY;
+                case ATTESTATION -> command == Command.APPLY;
                 case CLEANUP -> command == Command.STRIP_METADATA;
             };
         }
@@ -113,7 +114,8 @@ final class ConfigOptions {
         value("files", Scope.STATE, "state-dir");
 
         options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
-        value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions");
+        value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",
+            "max-jvm-bridge-instructions");
         value("selection", Scope.CLASS_MAP, "class-map");
 
         options("native", Kind.LIST, Scope.COVERAGE, "target");
@@ -139,6 +141,7 @@ final class ConfigOptions {
 
         options("workflow", Kind.SWITCH, Scope.DRY_RUN, "dry-run");
         options("workflow", Kind.SWITCH, Scope.CONFIRM, "confirm-overwrite");
+        value("workflow", Scope.ATTESTATION, "attestation", "public-key");
         options("cleanup", Kind.SWITCH, Scope.CLEANUP, "strict-paths");
         value("cleanup", Scope.CLEANUP, "path-rules");
     }
