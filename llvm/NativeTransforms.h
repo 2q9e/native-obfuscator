@@ -8,7 +8,9 @@
 
 namespace nativeobfuscator {
 
-enum class Transform { Encode, Diversify, Mix, Route, Compare, Dispatch };
+enum class Transform {
+  Encode, Diversify, Mix, Route, Compare, Select, Switch, Intrinsic, Dispatch
+};
 
 struct TransformOptions {
   Transform Kind;
@@ -61,6 +63,12 @@ bool rewriteIntegerOperations(llvm::Function &Function,
 bool rewriteComparisons(llvm::Function &Function,
                         const TransformOptions &Config,
                         RewriteStatistics &Statistics);
+bool rewriteSelects(llvm::Function &Function, const TransformOptions &Config,
+                    RewriteStatistics &Statistics);
+bool rewriteSwitches(llvm::Function &Function, const TransformOptions &Config,
+                     RewriteStatistics &Statistics);
+bool rewriteIntrinsics(llvm::Function &Function, const TransformOptions &Config,
+                       RewriteStatistics &Statistics);
 bool rewriteDispatch(llvm::Function &Function,
                      llvm::FunctionAnalysisManager &Analysis,
                      const TransformOptions &Config,

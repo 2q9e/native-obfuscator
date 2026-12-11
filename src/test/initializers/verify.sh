@@ -55,6 +55,46 @@ public final class InitCases {
         static { for (int i = 0; i < 4; i++) value += i; }
         public static int read() { return value; }
     }
+    public static class Switches {
+        private static int value;
+        static {
+            for (int i = -1; i < 5; i++) {
+                switch (i) {
+                    case 0, 1 -> value += 3;
+                    case 2 -> value *= 2;
+                    case 3 -> value += 10;
+                    default -> value -= 4;
+                }
+            }
+            for (int i = 0; i < 4; i++) {
+                switch (i * 1000) {
+                    case 0 -> value += 10;
+                    case 1000, 3000 -> value += 100;
+                    default -> value -= 5;
+                }
+            }
+        }
+        public static int read() { return value; }
+    }
+    public static class StackValues {
+        private static int narrow;
+        private static long wide;
+        private static long first;
+        private static long second;
+        static {
+            narrow = 7;
+            wide = 19L;
+            first = second = ((long)narrow++ << 32) | wide++;
+        }
+        public static boolean values() {
+            return narrow == 8 && wide == 20L && first == 0x700000013L && first == second;
+        }
+    }
+    public static class Volatile {
+        private static volatile int value;
+        static { for (int i = 0; i < 4; i++) value += i; }
+        public static int read() { return value; }
+    }
     public static class Final {
         public static final int value;
         static { int n = 6; value = n * 7; }
@@ -80,12 +120,14 @@ public class Harness {
     static void inspect(Path jar, boolean converted) throws Exception {
         try (var loader = new URLClassLoader(new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
             var safe = load(loader, "Safe", false);
-            for (String name : new String[]{"Safe", "Fails", "Primitive", "Branch", "Loop", "Final", "CycleA", "CycleB", "Parent"}) {
+            var nativeInitializers = Set.of("Safe", "Fails", "Primitive", "Branch", "Loop", "Switches", "StackValues");
+            for (String name : new String[]{"Safe", "Fails", "Primitive", "Branch", "Loop", "Switches", "StackValues",
+                    "Volatile", "Final", "CycleA", "CycleB", "Parent"}) {
                 var nested = load(loader, name, false);
                 boolean helper = Arrays.stream(nested.getDeclaredMethods())
                     .anyMatch(m -> m.getName().equals("$$native$initialize")
                         && Modifier.isNative(m.getModifiers()) && Modifier.isPrivate(m.getModifiers()));
-                check(helper == (converted && (name.equals("Safe") || name.equals("Fails") || name.equals("Primitive") || name.equals("Branch"))));
+                check(helper == (converted && nativeInitializers.contains(name)));
             }
             var read = safe.getMethod("read");
             check(Modifier.isNative(read.getModifiers()) == converted);
@@ -109,6 +151,9 @@ public class Harness {
             check((boolean) load(loader, "Primitive", true).getMethod("values").invoke(null));
             check((int) load(loader, "Branch", true).getMethod("read").invoke(null) == 17);
             check((int) load(loader, "Loop", true).getMethod("read").invoke(null) == 6);
+            check((int) load(loader, "Switches", true).getMethod("read").invoke(null) == 215);
+            check((boolean) load(loader, "StackValues", true).getMethod("values").invoke(null));
+            check((int) load(loader, "Volatile", true).getMethod("read").invoke(null) == 6);
             check(load(loader, "Final", true).getField("value").getInt(null) == 42);
             check((int) load(loader, "CycleA", true).getMethod("read").invoke(null) == 4);
         }
@@ -122,6 +167,11 @@ public class Harness {
 }
 JAVA
 "$jdk/javac" --release 21 -d "$work/classes" "$work/InitCases.java"
+"$jdk/javap" -p -c "$work/classes/InitCases\$Switches.class" > "$work/switches"
+grep -Fq tableswitch "$work/switches"
+grep -Fq lookupswitch "$work/switches"
+"$jdk/javap" -p -c "$work/classes/InitCases\$StackValues.class" > "$work/stack-values"
+grep -Eq '[[:space:]]dup2[[:space:]]*$' "$work/stack-values"
 "$jdk/javac" --release 21 -d "$work/harness" "$work/Harness.java"
 "$jdk/jar" --create --file "$work/original.jar" -C "$work/classes" .
 selection=(--input "$work/original.jar" --include 'InitCases$*#<clinit>()V' --include 'InitCases$Safe#read()J' --unsupported retain --padding off)
@@ -135,11 +185,13 @@ with open(sys.argv[1]) as file:
     records = [json.loads(line) for line in file]
 selected = {r["method"] for r in records if r.get("result") == "selected"}
 assert selected == {"InitCases$Safe#<clinit>()V", "InitCases$Safe#read()J", "InitCases$Fails#<clinit>()V", "InitCases$Primitive#<clinit>()V",
-                    "InitCases$Branch#<clinit>()V"}, selected
-assert any(r.get("method") == "InitCases$Loop#<clinit>()V" and r.get("result") == "retained"
-           and "later instruction" in r["reason"] for r in records)
-assert any(r.get("method") == "InitCases$Final#<clinit>()V" and r.get("result") == "retained"
-           and "mutable" in r["reason"] for r in records)
+                    "InitCases$Branch#<clinit>()V", "InitCases$Loop#<clinit>()V", "InitCases$Switches#<clinit>()V",
+                    "InitCases$StackValues#<clinit>()V"}, selected
+for name in ("Volatile", "Final", "CycleA", "CycleB"):
+    assert any(r.get("method") == f"InitCases${name}#<clinit>()V" and r.get("result") == "retained"
+               and "mutable" in r["reason"] for r in records), name
+assert all(r["jvmBridges"]["instructions"] == 0 for r in records
+           if r.get("result") == "selected" and r["method"].endswith("#<clinit>()V"))
 with open(sys.argv[2]) as file:
     assert [json.loads(line) for line in file][-1]["status"] == "verified"
 PY

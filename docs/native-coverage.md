@@ -2,6 +2,11 @@
 
 Native conversion checks operand types before emitting JNI calls. Frame analysis preserves exact array and object descriptors and checks assignments it can prove from bytecode and descriptors. Reference returns, field writes, and bridged calls can also use superclass and interface edges from unversioned class headers in the input JAR and exported `java.*` packages in the tool JDK's `java.base` module. Keep the tool JDK consistent across protection and staged verification so both use the same platform hierarchy. When a bridge relies on this subtype proof, it keeps the operand's original type and executes the symbolic instruction in the JVM. For types outside the input JAR, repeat `--hierarchy-jar PATH` with the runtime dependency JARs in the bytecode's namespace. Use the same options for `protect`, `harden`, `verify`, and `apply`. JSON configurations accept a `hierarchyJar` array of paths. Input headers take precedence. Conflicting dependency definitions and multi-release variants supply no superclass or interface edges. The protected JAR uses the application's existing runtime classpath. A method stays in Java under `--unsupported retain` when the translator cannot prove a required assignment. The default policy fails the build. Diagnostics identify the instruction and reason.
 
+At control-flow joins, frame analysis keeps the nearest common superclass it can
+prove from those headers. Joins between reference arrays apply the same rule to
+their component types. Array values are assignable to `Cloneable` and
+`Serializable`, including when the array element type cannot be resolved.
+
 The verified additions are:
 
 | Operation | Accepted slice | Semantics checked |
@@ -21,7 +26,7 @@ The verified additions are:
 | Casts and type tests | Direct `INSTANCEOF` for `Object`, the declaring class, and primitive array types, including multidimensional arrays. Direct casts whose success is proven for `Object` and the declaring class. Other sites use JVM bridges. | Object and array identity, null, cast and linkage errors, and casts in loops without JNI reference accumulation |
 | Symbolic constants | String, class, array class, method type, and method handle `LDC` through caller-class JVM bridges | String interning with NUL and supplementary characters, class resolution without initialization, caught missing-class errors, direct handle identity and invocation, and repeated loads in loops |
 | Dynamic null constants | Reference and array `ConstantDynamic` sites with the exact JDK `ConstantBootstraps.nullConstant` bootstrap and zero static arguments | Repeated loads, lazy missing-type failure, and retention of primitive and custom-bootstrap sites on Java 21 and 25 |
-| Dynamic static-final constants | Direct `LDC` sites using either standard JDK `ConstantBootstraps.getStaticFinal` overload through a bridge in the caller's class | Primitive and reference values, lazy class initialization, access checks, and repeated linkage failures |
+| Dynamic static-final constants | `LDC` sites using either standard JDK `ConstantBootstraps.getStaticFinal` overload, including declaring-class arguments produced by supported dynamic constants | Primitive and reference values, lazy class initialization, access checks, and repeated linkage failures |
 | Dynamic string concatenation | The standard `StringConcatFactory` bootstraps with string or primitive constants | Recipe ordering, null and numeric operands, and reference results from repeated concatenation |
 | Dynamic lambda factories | Standard `LambdaMetafactory.metafactory` and `altMetafactory` sites with validated serialization, marker-interface, and bridge-signature arguments | Java and Kotlin captures, bound and constructor references, per-site linkage, malformed bootstrap arguments, bridge dispatch, and matching serialized bytes and restored behavior including marker interfaces |
 | Memory ordering | Volatile field reads and writes through JVM bridges, plus synchronized method modifiers preserved at JNI entry | Static and instance volatile publication, class and receiver monitor ownership, reentrant locking, concurrent increments, and monitor release on normal and exceptional exits |
@@ -32,7 +37,7 @@ The verified additions are:
 
 Every JNI lookup or potentially throwing operation checks for a pending exception before execution continues. Static JNI entries use the class handle supplied by the JVM for declaring-class lookups. Instance entries resolve the declaring class on first use and keep its local handle for the invocation. Acyclic methods keep reference results for the invocation. In cyclic methods, backward targets reclaim owned JNI handles outside the verifier's reference slots. An object-returning JNI operation in a protected range uses a temporary local frame so a failed call releases its temporary references before handler execution. Outside a protected range, it records the result directly after checking for a pending exception, since a failure exits the invocation and releases its JNI references. Exception routing also reserves capacity for each protected operation that can produce a caught throwable. A JVM bridge applies the original exception table order. Native handler code resumes with the original throwable as its sole stack operand. If the handler immediately pops it or stores it into a local slot the method never loads as a reference, the native code releases the caught JNI handle before entering the handler. For methods that may need more than JNI's guaranteed 16 local slots, it reserves capacity with `EnsureLocalCapacity` and propagates allocation failure. The bound includes the handles that can survive cleanup and the reference producers that can execute before the next cleanup. A differential fixture performs 64 reference loads in one invocation. Primitive array loops remain supported. Category-aware stack duplication covers long and double array and field compound assignments. POP, POP2, and SWAP check operand categories explicitly.
 
-The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, custom `ConstantDynamic` bootstraps, and dynamic calls outside the supported bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
+The unsupported policy applies to unproven super dispatch, constructor expressions that cross bytecode boundaries or use unsupported operations, explicit monitor patterns outside the proven subset, and dynamic constants or calls outside the enabled bootstrap forms. Narrow JNI call arguments must be proven to fit their descriptors. An ASM fixture passes 257 to a Java method with a byte parameter and observes 257 in its Java body. The translator retains the caller to preserve that result. The native entry ABI assumes ordinary descriptor-range arguments from its Java callers.
 
 For classes with a `Serializable` or `Externalizable` ancestor, or when
 ancestry cannot be established, native conversion follows the unsupported
@@ -145,19 +150,23 @@ supported dynamic constant arguments. They keep the original recipe and
 bootstrap instruction in Java, including supported dynamic String recipes.
 The JDK's `primitiveClass` and `enumConstant` dynamic constants use bridges, so
 lazy resolution, enum initialization, and linkage errors still come from the
-JVM. Standard `explicitCast` constants with a direct numeric, string, type,
-or method handle argument also use bridges for primitive and reference results.
+JVM. Standard `explicitCast` constants accept numeric, string, type, method
+handle, or supported dynamic arguments. The original bootstrap chain runs in the
+caller-class bridge, with a limit of eight dynamic constants in a chain and 256
+bootstrap arguments across each nested constant tree. String-concatenation
+constants can use these nested casts. A `getStaticFinal` anywhere in a concat
+argument still follows the unsupported policy.
 Chains of exact String-to-String `explicitCast` constants that end in a
 literal can use the native decoder on Java 21 or newer class files. Eligible
-third-party dynamic constants can follow the original JVM bootstrap through
-a caller-class bridge when `--allow-custom-invokedynamic` is enabled.
+third-party dynamic constants can also appear inside supported bootstrap chains
+when `--allow-custom-invokedynamic` is enabled for the `LDC` site.
 
 Selected static initializers can use a private native helper for primitive
-computation with straight-line code or forward branches. They can read and
-write their own private mutable nonvolatile primitive fields. Registration
-runs first inside the JVM initializer. Initializers that write final fields,
-access fields across classes, call methods, loop, or use exception handlers
-remain in Java under the retain policy.
+computation with conditional branches, loops, dense and sparse switches, and
+primitive stack operations. They can read and write their own private mutable
+nonvolatile primitive fields. Registration runs first inside the JVM
+initializer. Initializers that write final fields, access fields across classes,
+call methods, or use exception handlers remain in Java under the retain policy.
 
 A wrapper `valueOf` followed immediately by an erased instance call, a return cast, and an unbox can share one bridge. The JVM executes the four instructions in their original order. Labelled instruction boundaries keep the calls in separate bridges. Use the same compiler version for staging and verification because the verifier reconstructs the exact bridge bytecode.
 

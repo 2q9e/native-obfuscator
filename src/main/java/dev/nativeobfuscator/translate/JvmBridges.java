@@ -216,11 +216,7 @@ final class JvmBridges {
     }
 
     private static Type linkedConstantType(LdcInsnNode constant, boolean customDynamic) {
-        if (constant.cst instanceof ConstantDynamic dynamic && (staticFinalBootstrap(dynamic)
-                || customDynamic && customConstant(dynamic)
-                    && remainingConstantArguments(dynamic, 1, MAX_CONSTANT_ARGUMENTS) >= 0))
-            return dynamicResult(dynamic);
-        return linkedConstantType(constant.cst);
+        return linkedConstantType(constant.cst, customDynamic, true);
     }
 
     private static Type dynamicResult(ConstantDynamic dynamic) {
@@ -241,15 +237,16 @@ final class JvmBridges {
             && dynamicResult(dynamic) != null;
     }
 
-    private static int remainingConstantArguments(ConstantDynamic dynamic, int depth, int remaining) {
+    private static int remainingConstantArguments(ConstantDynamic dynamic, int depth, int remaining,
+                                                  boolean customDynamic, boolean allowStaticFinal) {
         int count = dynamic.getBootstrapMethodArgumentCount();
-        if (depth > MAX_CONSTANT_DEPTH || count > remaining) return -1;
+        if (depth > MAX_CONSTANT_DEPTH || count > remaining
+            || !supportedConstant(dynamic, customDynamic, allowStaticFinal)) return -1;
         remaining -= count;
         for (int index = 0; index < count; index++) {
             if (!(dynamic.getBootstrapMethodArgument(index) instanceof ConstantDynamic nested)) continue;
-            remaining = remainingConstantArguments(nested, depth + 1, remaining);
-            if (remaining < 0 || !(customConstant(nested) || staticFinalBootstrap(nested)
-                    || linkedConstantType(nested) != null)) return -1;
+            remaining = remainingConstantArguments(nested, depth + 1, remaining, customDynamic, allowStaticFinal);
+            if (remaining < 0) return -1;
         }
         return remaining;
     }
@@ -257,13 +254,16 @@ final class JvmBridges {
     private static boolean staticFinalBootstrap(ConstantDynamic dynamic) {
         Handle bootstrap = dynamic.getBootstrapMethod();
         int arguments = dynamic.getBootstrapMethodArgumentCount();
-        return (STATIC_FINAL_BOOTSTRAP.equals(bootstrap) && arguments == 0)
-            || (STATIC_FINAL_DECLARING_CLASS_BOOTSTRAP.equals(bootstrap) && arguments == 1
-                && dynamic.getBootstrapMethodArgument(0) instanceof Type declaringClass
-                && declaringClass.getSort() == Type.OBJECT);
+        if (STATIC_FINAL_BOOTSTRAP.equals(bootstrap)) return arguments == 0;
+        if (!STATIC_FINAL_DECLARING_CLASS_BOOTSTRAP.equals(bootstrap) || arguments != 1) return false;
+        return switch (dynamic.getBootstrapMethodArgument(0)) {
+            case Type declaringClass -> declaringClass.getSort() == Type.OBJECT;
+            case ConstantDynamic declaringClass -> declaringClass.getDescriptor().equals("Ljava/lang/Class;");
+            default -> false;
+        };
     }
 
-    private static Type linkedConstantType(Object constant) {
+    private static Type linkedConstantType(Object constant, boolean customDynamic, boolean allowStaticFinal) {
         if (identityString(constant) != null) return Type.getType(String.class);
         if (constant instanceof Handle) return Type.getType(MethodHandle.class);
         if (constant instanceof Type type) {
@@ -273,36 +273,28 @@ final class JvmBridges {
                 default -> null;
             };
         }
-        if (constant instanceof ConstantDynamic dynamic
-            && PRIMITIVE_CLASS_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
-            && dynamic.getDescriptor().equals("Ljava/lang/Class;")
-            && dynamic.getBootstrapMethodArgumentCount() == 0) return Type.getType(Class.class);
-        if (constant instanceof ConstantDynamic dynamic
-            && ENUM_CONSTANT_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
-            && dynamic.getBootstrapMethodArgumentCount() == 0
-            && Type.getType(dynamic.getDescriptor()).getSort() == Type.OBJECT)
-            return Type.getType(Object.class);
-        if (constant instanceof ConstantDynamic dynamic
-            && EXPLICIT_CAST_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
-            && dynamic.getBootstrapMethodArgumentCount() == 1) {
-            // Restrict the argument to constants whose linkage cannot run user bootstrap code.
+        if (!(constant instanceof ConstantDynamic dynamic)
+            || remainingConstantArguments(dynamic, 1, MAX_CONSTANT_ARGUMENTS, customDynamic, allowStaticFinal) < 0)
+            return null;
+        return PRIMITIVE_CLASS_BOOTSTRAP.equals(dynamic.getBootstrapMethod()) ? Type.getType(Class.class)
+            : dynamicResult(dynamic);
+    }
+
+    private static boolean supportedConstant(ConstantDynamic dynamic, boolean customDynamic, boolean allowStaticFinal) {
+        Handle bootstrap = dynamic.getBootstrapMethod();
+        int count = dynamic.getBootstrapMethodArgumentCount();
+        if (PRIMITIVE_CLASS_BOOTSTRAP.equals(bootstrap))
+            return count == 0 && dynamic.getDescriptor().equals("Ljava/lang/Class;");
+        int sort = Type.getType(dynamic.getDescriptor()).getSort();
+        if (ENUM_CONSTANT_BOOTSTRAP.equals(bootstrap)) return count == 0 && sort == Type.OBJECT;
+        if (NULL_CONSTANT_BOOTSTRAP.equals(bootstrap)) return count == 0 && (sort == Type.OBJECT || sort == Type.ARRAY);
+        if (EXPLICIT_CAST_BOOTSTRAP.equals(bootstrap) && count == 1 && dynamicResult(dynamic) != null) {
             Object argument = dynamic.getBootstrapMethodArgument(0);
-            if (argument instanceof Number || argument instanceof String || argument instanceof Type
-                || argument instanceof Handle) {
-                Type type = Type.getType(dynamic.getDescriptor());
-                return type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY
-                    ? Type.getType(Object.class) : type;
-            }
+            return argument instanceof Number || argument instanceof String || argument instanceof Type
+                || argument instanceof Handle || argument instanceof ConstantDynamic;
         }
-        if (constant instanceof ConstantDynamic dynamic
-            && NULL_CONSTANT_BOOTSTRAP.equals(dynamic.getBootstrapMethod())
-            && dynamic.getBootstrapMethodArgumentCount() == 0) {
-            int sort = Type.getType(dynamic.getDescriptor()).getSort();
-            // This bootstrap has no observable execution side effects. A generic bridge
-            // result keeps resolution of the constant's actual type at the original LDC.
-            if (sort == Type.OBJECT || sort == Type.ARRAY) return Type.getType(Object.class);
-        }
-        return null;
+        return (allowStaticFinal && staticFinalBootstrap(dynamic) || customDynamic && customConstant(dynamic))
+            && dynamicResult(dynamic) != null;
     }
 
     MethodNode linkedConstant(LdcInsnNode constant, int instructionIndex, Type type) {
@@ -419,7 +411,7 @@ final class JvmBridges {
             if (!(constant instanceof String || constant instanceof Integer || constant instanceof Long
                 || constant instanceof Float || constant instanceof Double || constant instanceof Handle
                 || constant instanceof ConstantDynamic linked
-                    && linkedConstantType(linked) != null
+                    && linkedConstantType(linked, false, false) != null
                 || constant instanceof Type type && (type.getSort() == Type.OBJECT
                     || type.getSort() == Type.ARRAY || type.getSort() == Type.METHOD))) return false;
         }

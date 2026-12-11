@@ -43,7 +43,8 @@ tool = [executable("java"), "-cp", args.distribution.resolve() / "lib" / "*", "d
 serialization_owners = tuple("SerializationCoverage$" + name
                              for name in ("DefaultPrivate", "Inherited", "Explicit", "RecordValue", "ExternalValue",
                                           "PlatformDefault", "PlatformInherited", "PlatformExplicit"))
-owners = ("Coverage", "RawOps", "Coverage$SuperDispatch", "Coverage$InheritedOwner", "ConcurrentCoverage", *serialization_owners)
+owners = ("Coverage", "RawOps", "RawConstructorFrame", "Coverage$SuperDispatch", "Coverage$InheritedOwner", "ConcurrentCoverage",
+          *serialization_owners)
 selection = ["--input", original]
 for owner in owners:
     selection.extend(["--include", f"{owner}#cov*"])
@@ -59,7 +60,7 @@ raw_methods = {"covRawZ", "covRawB", "covRawC", "covRawS", "covSpecial", "covRef
                "covCastMissing", "covAllocateMissingArray", "covPlainConcat", "covAncestorSuper", "covNullSuper",
                "covMissingSuper", "covMethodTypeLiteral", "covHandleLiteral", "covMissingHandle",
                "covMissingLiteral", "covLambdaBridge", "covOwnInheritedSpecial", "covOwnMissingMethod", "covOwnMissingField",
-               "covOwnInheritedWrongCall", "covOwnInheritedWrongField", "covOwnInheritedFinalWrite"}
+               "covOwnInheritedWrongCall", "covOwnInheritedWrongField", "covOwnInheritedFinalWrite", "covWidenedConstructorStack"}
 expected = raw_methods | {name for source in java_sources for name in re.findall(r"\b(cov\w+)\(", source.read_text())}
 utilities = {d["method"] for d in decisions if d.get("result") == "analysis-utility"}
 selected = {d["method"].split("#")[1].split("(")[0] for d in decisions
@@ -72,9 +73,18 @@ assert bridge_surface["covExternalSystemField"] == {
     "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
 assert bridge_surface["covDirectTypeTests"]["methods"] == 0, bridge_surface["covDirectTypeTests"]
 assert bridge_surface["covPrimitiveArrayTypes"]["methods"] == 0, bridge_surface["covPrimitiveArrayTypes"]
+for direct_clone in ("covPrimitiveArrayClone", "covPrimitiveMatrixClone", "covPrimitiveCloneLoop"):
+    assert bridge_surface[direct_clone]["methods"] == 0, bridge_surface[direct_clone]
+clone_handler = bridge_surface["covPrimitiveCloneHandler"]
+assert clone_handler["methods"] == 1 and clone_handler["operations"]["catchEntries"] == 1, clone_handler
+assert bridge_surface["covReferenceArrayClone"]["operations"]["methodCalls"] == 1, bridge_surface["covReferenceArrayClone"]
+assert bridge_surface["covInterfaceChoiceField"]["operations"] == {"fieldAccesses": 1}, bridge_surface["covInterfaceChoiceField"]
+assert bridge_surface["covInterfaceChoiceDispatch"]["operations"] == {"methodCalls": 1}, bridge_surface["covInterfaceChoiceDispatch"]
+assert bridge_surface["covInterfaceChoiceConstructor"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covInstanceTypeTest"]["methods"] == 0, bridge_surface["covInstanceTypeTest"]
 assert bridge_surface["covReferenceBranchAllocation"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covConstructorSubtype"]["operations"]["constructorCalls"] == 2
+assert bridge_surface["covWidenedConstructorStack"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covConstructorPostIncrement"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covAllocateFixedIntArray"]["methods"] == 0, bridge_surface["covAllocateFixedIntArray"]
 assert bridge_surface["covAllocateFixedBooleanArray"]["methods"] == 0, bridge_surface["covAllocateFixedBooleanArray"]
@@ -117,6 +127,45 @@ verified = run(tool + ["verify", "--staged", protected] + selection + flags)
 (work / "verify.jsonl").write_text(verified.stdout)
 verification = json.loads(verified.stdout.splitlines()[-1])
 assert verification["verification"]["structurallyValid"], verification
+
+platform_options = ["analyze", "--input", original, "--include", "Coverage#covPlatformModule*", "--unsupported", "retain",
+                    "--padding", "off"]
+restricted_tool = tool[:1] + ["--limit-modules", "java.base,java.compiler"] + tool[1:]
+restricted = [json.loads(line) for line in run(restricted_tool + platform_options).stdout.splitlines()]
+assert len(restricted) == 3 and all(d["result"] == "retained" for d in restricted), restricted
+
+# This patch preserves the real timeout ancestry and adds a relationship absent from the JDK image.
+# Tooling running with the patch must skip that class, and a dependency JAR cannot inject either proof.
+patch_src = work / "patch-src" / "java" / "net" / "http" / "HttpConnectTimeoutException.java"
+patch_src.parent.mkdir(parents=True, exist_ok=True)
+patch_src.write_text("""package java.net.http;
+public class HttpConnectTimeoutException extends HttpTimeoutException implements Runnable {
+    public HttpConnectTimeoutException(String message) { super(message); }
+    public void run() {}
+}
+""")
+patch_classes = work / "patch-classes"
+run([executable("javac"), "--patch-module", f"java.net.http={work / 'patch-src'}", "-d", patch_classes, patch_src])
+patched_tool = tool[:1] + ["--patch-module", f"java.net.http={patch_classes}"] + tool[1:]
+patched = [json.loads(line) for line in run(patched_tool + platform_options).stdout.splitlines()]
+assert {d["method"].split("#")[1].split("(")[0]: d["result"] for d in patched} == {
+    "covPlatformModuleDesktop": "eligible", "covPlatformModuleSql": "eligible", "covPlatformModuleHttp": "retained"
+}, patched
+shadow_src = work / "PlatformShadow.java"
+shadow_src.write_text("""final class PlatformShadow {
+    static Runnable run(java.net.http.HttpConnectTimeoutException failure) { return failure; }
+}
+""")
+shadow_classes = work / "shadow-classes"
+run([executable("javac"), "--patch-module", f"java.net.http={patch_classes}", "-d", shadow_classes, shadow_src])
+shadow = work / "platform-shadow.jar"
+headers = work / "platform-patch-headers.jar"
+run([executable("jar"), "--create", "--file", shadow, "-C", shadow_classes, "."])
+run([executable("jar"), "--create", "--file", headers, "-C", patch_classes, "."])
+shadow_result = json.loads(run(tool + ["analyze", "--input", shadow, "--include", "PlatformShadow#run*", "--hierarchy-jar",
+                                       headers, "--unsupported", "retain", "--padding", "off"]).stdout)
+assert shadow_result["result"] == "retained", shadow_result
+
 # A versioned superclass may supply a different hierarchy on another JVM.
 versioned = work / "versioned.jar"
 versioned_base = "Coverage$DefaultDispatch.class"
@@ -131,7 +180,8 @@ versioned_report = run(tool + ["analyze", "--input", versioned, "--include", "Co
                                "--unsupported", "retain", "--padding", "off"])
 versioned_decisions = [json.loads(line) for line in versioned_report.stdout.splitlines()]
 assert {d["method"].split("#")[1].split("(")[0]: d["result"] for d in versioned_decisions} == {
-    "covHierarchyReceiver": "eligible", "covHierarchyInterface": "retained", "covHierarchyArguments": "retained"
+    "covHierarchyReceiver": "eligible", "covHierarchyInterface": "retained", "covHierarchyArguments": "retained",
+    "covHierarchyJoin": "retained", "covHierarchyAlternatives": "retained"
 }, versioned_decisions
 
 dependency = work / "hierarchy-library.jar"
@@ -155,14 +205,14 @@ split_options = ["--input", split_input, "--include", "Coverage#covHierarchy*", 
 unresolved = run(tool + ["analyze"] + split_options)
 ambiguous = run(tool + ["analyze"] + split_options + ["--hierarchy-jar", dependency, "--hierarchy-jar", conflicting])
 assert json.loads(unresolved.stdout.splitlines()[0])["result"] == "eligible", unresolved.stdout
-assert sum(json.loads(line)["result"] == "retained" for line in unresolved.stdout.splitlines()) == 2, unresolved.stdout
+assert sum(json.loads(line)["result"] == "retained" for line in unresolved.stdout.splitlines()) == 4, unresolved.stdout
 assert ambiguous.stdout == unresolved.stdout, ambiguous.stdout
 dependency_config = work / "hierarchy.json"
 dependency_config.write_text(json.dumps({
     "input": str(split_input), "include": ["Coverage#covHierarchy*"], "hierarchyJar": [str(dependency)], "padding": "off"
 }))
 resolved = run(tool + ["analyze", "--config", dependency_config])
-assert [json.loads(line)["result"] for line in resolved.stdout.splitlines()] == ["eligible"] * 3, resolved.stdout
+assert [json.loads(line)["result"] for line in resolved.stdout.splitlines()] == ["eligible"] * 5, resolved.stdout
 split_linkage = ["--hierarchy-jar", dependency]
 for owner, method in (("Inherited", "rejectDefaultInherited"), ("PlatformInherited", "rejectDefaultPlatformIndirect")):
     serialization_options = ["--input", split_input, "--include", f"SerializationCoverage${owner}#{method}()I",
@@ -240,7 +290,7 @@ run(tool + ["harden"] + unknown_options + ["--unsupported", "retain"] + flags)
 run_serialization(unknown_output, "read", original_stream)
 run_serialization(unknown_output, "write", protected_stream)
 assert protected_stream.read_bytes() == original_stream.read_bytes(), "Unknown ancestry changed serialized bytes"
-summary = {"malformedOperandChecks": 13, "randomizedNativeCalls": 20000, "selectedMethods": len(selected), "retainedMethods": retained, "outcomesCompared": len(original_result.stdout.splitlines()), "result": "pass", "compilerArguments": flags}
+summary = {"malformedOperandChecks": 18, "randomizedNativeCalls": 20000, "selectedMethods": len(selected), "retainedMethods": retained, "outcomesCompared": len(original_result.stdout.splitlines()), "result": "pass", "compilerArguments": flags}
 (work / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary, indent=2))
 if managed:

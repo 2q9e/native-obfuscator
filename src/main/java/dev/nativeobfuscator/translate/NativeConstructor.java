@@ -1,6 +1,8 @@
 package dev.nativeobfuscator.translate;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -69,14 +71,17 @@ public final class NativeConstructor {
         for (int i = 0; i < instructions.length; i++) indices.put(instructions[i], i);
         int initialized = initializer(owner, instructions);
         int first = firstMoved(owner, instructions, initialized);
-        if (first >= instructions.length) throw unsupported("no instructions follow receiver initialization and final field writes");
+        int firstExecutable = first;
+        while (firstExecutable < instructions.length && instructions[firstExecutable].getOpcode() < 0) firstExecutable++;
+        if (firstExecutable == instructions.length)
+            throw unsupported("no instructions follow receiver initialization and final field writes");
         boolean hasWork = false;
         for (int i = first; i < instructions.length; i++) {
             int opcode = instructions[i].getOpcode();
             if (opcode >= 0 && opcode != RETURN && opcode != NOP) hasWork = true;
         }
         if (!hasWork) throw unsupported("no constructor work remains after the split");
-        checkBoundary(owner, constructor, instructions, indices, first);
+        checkBoundary(owner, constructor, instructions, indices, initialized, first, firstExecutable);
 
         var body = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC, HELPER, constructor.desc, null, null);
         var labels = new IdentityHashMap<LabelNode, LabelNode>();
@@ -92,7 +97,9 @@ public final class NativeConstructor {
                 labels.get(handler.handler), handler.type));
         body.maxStack = constructor.maxStack;
         body.maxLocals = constructor.maxLocals;
-        return new Plan(body, instructions[first]);
+        // Keep boundary labels and frames in the wrapper for incoming prefix edges. The
+        // helper gets independent copies so suffix loops can target the same boundary.
+        return new Plan(body, instructions[firstExecutable]);
     }
 
     private static int initializer(ClassNode owner, AbstractInsnNode[] instructions) throws MethodCompiler.Unsupported {
@@ -114,8 +121,9 @@ public final class NativeConstructor {
                     && (constant.cst instanceof Integer || constant.cst instanceof Float
                         || constant.cst instanceof Long || constant.cst instanceof Double)) {
                 continue;
-            } else if (!(opcode >= ACONST_NULL && opcode <= SIPUSH)) {
-                throw unsupported("constructor call arguments require direct loads or literal values");
+            } else if (!(opcode >= ACONST_NULL && opcode <= SIPUSH)
+                    && !(opcode >= IADD && opcode <= LXOR) && !(opcode >= I2L && opcode <= DCMPG)) {
+                throw unsupported("constructor call arguments require direct loads, literal values, or primitive computations");
             }
         }
         throw unsupported("cannot identify the receiver initialization call");
@@ -133,46 +141,93 @@ public final class NativeConstructor {
     }
 
     private static void checkBoundary(ClassNode owner, MethodNode constructor, AbstractInsnNode[] instructions,
-            IdentityHashMap<AbstractInsnNode, Integer> indices, int first) throws MethodCompiler.Unsupported {
-        for (int i = 0; i < first; i++) {
+            IdentityHashMap<AbstractInsnNode, Integer> indices, int initialized, int first, int firstExecutable)
+            throws MethodCompiler.Unsupported {
+        List<Object> arguments = argumentLocals(owner, constructor);
+        var frameLocals = new ArrayList<>(arguments);
+        frameLocals.set(0, UNINITIALIZED_THIS);
+        for (int i = 0; i < firstExecutable; i++) {
             var instruction = instructions[i];
             int opcode = instruction.getOpcode();
-            if (instruction instanceof JumpInsnNode || instruction instanceof TableSwitchInsnNode
-                    || instruction instanceof LookupSwitchInsnNode || instruction instanceof FrameNode
-                    || opcode >= ISTORE && opcode <= ASTORE || opcode == IINC || opcode == RET
+            if (opcode >= ISTORE && opcode <= ASTORE || opcode == IINC || opcode == JSR || opcode == RET
                     || opcode >= IRETURN && opcode <= RETURN || opcode == ATHROW
                     || opcode == MONITORENTER || opcode == MONITOREXIT)
-                throw unsupported("the retained prefix must be straight and cannot change local variables or hold a monitor");
-        }
-        for (int i = first; i < instructions.length; i++) {
-            var instruction = instructions[i];
-            if (instruction instanceof JumpInsnNode jump) requireMoved(indices, jump.label, first);
-            if (instruction instanceof TableSwitchInsnNode table) {
-                requireMoved(indices, table.dflt, first);
-                for (var label : table.labels) requireMoved(indices, label, first);
+                throw unsupported("the retained prefix cannot change local variables, exit early, or hold a monitor");
+            if (instruction instanceof FrameNode frame) {
+                if (i <= initialized) throw unsupported("a stack map precedes receiver initialization");
+                updateFrameLocals(frame, frameLocals);
+                if (frameLocals.size() < arguments.size() || !frameLocals.subList(0, arguments.size()).equals(arguments))
+                    throw unsupported("a retained stack map changes the receiver or arguments of the native helper");
             }
-            if (instruction instanceof LookupSwitchInsnNode lookup) {
-                requireMoved(indices, lookup.dflt, first);
-                for (var label : lookup.labels) requireMoved(indices, label, first);
-            }
+            requireBranchTargets(instruction, indices, initialized + 1, firstExecutable);
         }
+        for (int i = first; i < instructions.length; i++)
+            requireBranchTargets(instructions[i], indices, first, instructions.length);
         for (var handler : constructor.tryCatchBlocks) {
-            requireMoved(indices, handler.start, first);
-            requireMoved(indices, handler.end, first);
-            requireMoved(indices, handler.handler, first);
+            requireTarget(indices, handler.start, first, instructions.length);
+            requireTarget(indices, handler.end, first, instructions.length);
+            requireTarget(indices, handler.handler, first, instructions.length);
         }
         try {
-            var frame = new Analyzer<>(new BasicVerifier()).analyze(owner.name, constructor)[first];
-            if (frame == null || frame.getStackSize() != 0)
+            var frames = new Analyzer<>(new BasicVerifier()).analyze(owner.name, constructor);
+            var call = (MethodInsnNode) instructions[initialized];
+            if (frames[initialized].getStackSize() != 1 + Type.getArgumentCount(call.desc))
+                throw unsupported("requires the original receiver for initialization");
+            if (frames[firstExecutable] == null || frames[firstExecutable].getStackSize() != 0)
                 throw unsupported("requires an empty operand stack at the split");
         } catch (AnalyzerException | RuntimeException failure) {
             throw unsupported("cannot verify the split: " + failure.getMessage());
         }
     }
 
-    private static void requireMoved(IdentityHashMap<AbstractInsnNode, Integer> indices, LabelNode label, int first)
+    private static List<Object> argumentLocals(ClassNode owner, MethodNode constructor) {
+        var arguments = new ArrayList<Object>();
+        arguments.add(owner.name);
+        for (Type argument : Type.getArgumentTypes(constructor.desc)) {
+            arguments.add(switch (argument.getSort()) {
+                case Type.OBJECT, Type.ARRAY -> argument.getInternalName();
+                case Type.LONG -> LONG;
+                case Type.DOUBLE -> DOUBLE;
+                case Type.FLOAT -> FLOAT;
+                default -> INTEGER;
+            });
+        }
+        return arguments;
+    }
+
+    private static void updateFrameLocals(FrameNode frame, List<Object> locals) throws MethodCompiler.Unsupported {
+        switch (frame.type) {
+            case F_NEW, F_FULL -> {
+                locals.clear();
+                locals.addAll(frame.local);
+            }
+            case F_APPEND -> locals.addAll(frame.local);
+            case F_CHOP -> {
+                int keep = locals.size() - frame.local.size();
+                if (keep < 0) throw unsupported("invalid retained stack map");
+                locals.subList(keep, locals.size()).clear();
+            }
+            default -> { }
+        }
+    }
+
+    private static void requireBranchTargets(AbstractInsnNode instruction,
+            IdentityHashMap<AbstractInsnNode, Integer> indices, int first, int end) throws MethodCompiler.Unsupported {
+        if (instruction instanceof JumpInsnNode jump) requireTarget(indices, jump.label, first, end);
+        if (instruction instanceof TableSwitchInsnNode table) {
+            requireTarget(indices, table.dflt, first, end);
+            for (var label : table.labels) requireTarget(indices, label, first, end);
+        }
+        if (instruction instanceof LookupSwitchInsnNode lookup) {
+            requireTarget(indices, lookup.dflt, first, end);
+            for (var label : lookup.labels) requireTarget(indices, label, first, end);
+        }
+    }
+
+    private static void requireTarget(IdentityHashMap<AbstractInsnNode, Integer> indices, LabelNode label, int first, int end)
             throws MethodCompiler.Unsupported {
-        if (indices.getOrDefault(label, -1) < first)
+        int position = indices.getOrDefault(label, -1);
+        if (position < first || position >= end)
             throw unsupported("a branch or exception handler crosses the split");
     }
 

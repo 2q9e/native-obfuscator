@@ -19,6 +19,26 @@ define i32 @method_exact(i32 noundef %left, i32 noundef %right) {
   ret i32 %value
 }
 
+define i32 @method_shift_no_wrap(i32 noundef %left, i32 noundef %right) {
+  %value = shl nuw nsw i32 %left, %right
+  ret i32 %value
+}
+
+define i32 @method_shift_exact(i32 noundef %left, i32 noundef %right) {
+  %value = lshr exact i32 %left, %right
+  ret i32 %value
+}
+
+define i32 @method_shift_undefined_count(i32 noundef %left, i32 %right) {
+  %value = ashr i32 %left, %right
+  ret i32 %value
+}
+
+define i32 @method_shift_oversized(i32 %left) {
+  %value = ashr i32 %left, 32
+  ret i32 %value
+}
+
 define i3 @method_width(i3 noundef %left, i3 noundef %right) {
   %value = add i3 %left, %right
   ret i3 %value

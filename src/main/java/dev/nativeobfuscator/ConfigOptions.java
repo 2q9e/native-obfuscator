@@ -126,7 +126,7 @@ final class ConfigOptions {
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",
             "max-jvm-bridge-instructions", "annotation-match");
         value("selection", Scope.CLASS_MAP, "class-map");
-        options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic", "outline-constructors");
+        options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic", "outline-constructors", "pin-default-serial-uid");
 
         options("native", Kind.LIST, Scope.COVERAGE, "target");
         options("native", Kind.LIST, Scope.COVERAGE, "native-vm-include", "native-vm-exclude");

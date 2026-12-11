@@ -3,6 +3,11 @@ import java.util.Random;
 import java.util.function.IntBinaryOperator;
 
 public final class VirtualFixture {
+    private static int memberCount;
+    private static long memberValue;
+    private static byte memberByte;
+    private static volatile int volatileField;
+
     static int kernel(int a, int b, int shift) {
         return -((a + b) * 0x76543210 ^ (a >> shift)) + (b >>> shift) - (a << shift)
             + (a & b) - (a | b);
@@ -66,15 +71,41 @@ public final class VirtualFixture {
 
     static long vmWideDivide(long a, long b) { return a / b; }
     static long vmWideRemainder(long a, long b) { return a % b; }
-    static int unsupportedCall(int x) { return Math.abs(x); }
+    long vmInstance(int shift, long value) { return (value << shift) + shift; }
+    synchronized int vmSynchronized(int value) { return value * 19; }
+    static synchronized void vmVoid(int divisor) { int observed = 24 / divisor; }
+    static int unsupportedCall(int x) { return new StringBuilder().append(x).length(); }
+    static int unsupportedVolatile() { return volatileField; }
+
+    private static long vmMemberNumericContributions(long value, float dividend, double divisor, int offset) {
+        return value + (long)(dividend / divisor) + 12 / offset;
+    }
+
+    private static void updateMemberCount() { memberCount++; }
+
+    static long vmStateful(long value, float dividend, double divisor, int offset) {
+        updateMemberCount();
+        memberByte = (byte) offset;
+        long adjusted = vmMemberNumericContributions(value, dividend, divisor, offset);
+        memberValue = adjusted * 3 + vmPair(memberCount, 0);
+        return memberValue + memberByte;
+    }
+
+    long vmInstanceState(int increment) {
+        memberValue += increment;
+        return memberValue;
+    }
 
     public static void main(String[] args) {
         boolean expectedNative = args.length == 1;
         for (Class<?> owner : new Class<?>[]{VirtualFixture.class, StackFixture.class}) {
             for (var method : owner.getDeclaredMethods()) {
                 String name = method.getName();
-                boolean selected = name.equals("kernel") || name.startsWith("vm");
+                boolean selected = name.equals("kernel") || name.startsWith("vm") && !name.equals("vmMemberNumericContributions");
                 require(Modifier.isNative(method.getModifiers()) == (selected && expectedNative), name);
+                if (name.equals("vmSynchronized") || name.equals("vmVoid")) {
+                    require(Modifier.isSynchronized(method.getModifiers()), name + " monitor modifier");
+                }
             }
         }
 
@@ -123,6 +154,7 @@ public final class VirtualFixture {
         System.out.println(checksum);
 
         long stackChecksum = 0;
+        var receiver = new VirtualFixture();
         for (int i = 0; i < 256; i++) {
             int a = random.nextInt(), b = random.nextInt(), c = random.nextInt(), d = random.nextInt();
             stackChecksum = stackChecksum * 31 + StackFixture.vmNop(a, b, c, d);
@@ -135,9 +167,47 @@ public final class VirtualFixture {
             stackChecksum = stackChecksum * 31 + StackFixture.vmDup2(a, b, c, d);
             stackChecksum = stackChecksum * 31 + StackFixture.vmDup2X1(a, b, c, d);
             stackChecksum = stackChecksum * 31 + StackFixture.vmDup2X2(a, b, c, d);
+            long wide = random.nextLong();
+            double fraction = random.nextDouble(-100_000, 100_000);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWidePop2(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDupX2(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDup2(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDup2X1(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDup2X2Bottom(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDup2X2Top(wide, fraction, a, b);
+            stackChecksum = stackChecksum * 31 + StackFixture.vmWideDup2X2Both(wide, fraction, a, b);
+            require(receiver.vmInstance(a, wide) == (wide << a) + a, "instance argument slots");
+            require(receiver.vmSynchronized(b) == b * 19, "synchronized instance result");
+            vmVoid(i + 1);
         }
+        try {
+            vmVoid(0);
+            throw new AssertionError("missing void ArithmeticException");
+        } catch (ArithmeticException expected) {
+            require("/ by zero".equals(expected.getMessage()), "void zero-divisor message");
+        }
+        checkVmMembers();
         System.out.println(stackChecksum);
         checkConcurrentCalls();
+    }
+
+    private static void checkVmMembers() {
+        var receiver = new VirtualFixture();
+        for (int i = 1; i <= 20; i++) {
+            long input = Long.MIN_VALUE + 793L * i;
+            int offset = i + 253;
+            long result = vmStateful(input, 63.25f, 3.5, offset);
+            long expected = (input + 18) * 3 + i;
+            require(result == expected + (byte) offset, "VM stateful field and call ABI");
+            require(receiver.vmInstanceState(-57) == expected - 57, "VM instance static field access");
+        }
+        long previous = memberValue;
+        try {
+            vmStateful(10, 1.0f, 1.0, 0);
+            throw new AssertionError("missing VM callback exception");
+        } catch (ArithmeticException expected) {
+            require(memberCount == 21 && memberByte == 0 && memberValue == previous, "VM callback exception ordering");
+        }
     }
 
     private static void checkConcurrentCalls() {
@@ -150,6 +220,7 @@ public final class VirtualFixture {
                         require(vmConstant() == 0x719afa23, "zero-argument VM result");
                         require(vmPair(value, -value) == value * 2, "parallel VM result");
                         checkDivision(value, 1 + value % 7);
+                        vmVoid(value + 1);
                     }
                     return true;
                 });

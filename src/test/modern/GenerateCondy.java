@@ -106,6 +106,19 @@ public final class GenerateCondy {
 
         var primitiveBootstrap = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "primitiveClass",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;", false);
+        var innerLong = new ConstantDynamic("innerLong", "J", castBootstrap, 42);
+        loadConstant(writer, "calcNestedCast", new ConstantDynamic("narrow", "I", castBootstrap, innerLong));
+        var missingType = new ConstantDynamic("missingInner", "Lmodern/MissingNestedType;", nullBootstrap);
+        loadConstant(writer, "calcNestedCastMissing",
+            new ConstantDynamic("outer", "Ljava/lang/Object;", castBootstrap, missingType));
+
+        var deep = innerLong;
+        for (int layer = 2; layer <= 9; layer++) {
+            deep = new ConstantDynamic("layer" + layer, "J", castBootstrap, deep);
+            if (layer == 8) loadConstant(writer, "calcCastDepthLimit", deep);
+        }
+        loadConstant(writer, "calcCastTooDeep", deep);
+
         for (String name : new String[]{"I", "invalid"}) {
             MethodVisitor primitive = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcPrimitiveClass" + name,
                 "()Ljava/lang/Class;", null, null);
@@ -140,11 +153,12 @@ public final class GenerateCondy {
         MethodVisitor concatDay = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcConcatDay", "()Ljava/lang/String;", null, null);
         concatDay.visitCode();
         concatDay.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap,
-            new ConstantDynamic("recipe", "Ljava/lang/String;", castBootstrap, "day=\002"), validDay);
+            new ConstantDynamic("recipe", "Ljava/lang/String;", castBootstrap, "day=\002"),
+            new ConstantDynamic("nestedDay", "Ljava/lang/Object;", castBootstrap, validDay));
         concatDay.visitInsn(ARETURN);
         finish(concatDay);
 
-        staticFinalConstants(writer, concatBootstrap);
+        staticFinalConstants(writer, concatBootstrap, castBootstrap);
         enumLabelSwitches(writer);
 
         MethodVisitor nativeCandidate = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calc\u03bb\uD801\uDC00",
@@ -167,7 +181,7 @@ public final class GenerateCondy {
         return writer.toByteArray();
     }
 
-    private static void staticFinalConstants(ClassWriter writer, Handle concatBootstrap) {
+    private static void staticFinalConstants(ClassWriter writer, Handle concatBootstrap, Handle castBootstrap) {
         String parameters = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;";
         String holder = VERIFIER + "$StaticFinalValue";
         Type holderType = Type.getObjectType(holder);
@@ -192,6 +206,8 @@ public final class GenerateCondy {
 
         var number = new ConstantDynamic("NUMBER", "J", explicit, holderType);
         loadConstant(writer, "calcStaticFinalNumber", number);
+        var linkedHolder = new ConstantDynamic("holder", "Ljava/lang/Class;", castBootstrap, holderType);
+        loadConstant(writer, "calcStaticFinalLinkedHolder", new ConstantDynamic("NUMBER", "J", explicit, linkedHolder));
         loadConstant(writer, "calcStaticFinalImplicit", new ConstantDynamic("VALUE", valueType, implicit));
         loadConstant(writer, "calcStaticFinalPrimitive", new ConstantDynamic("MAX_VALUE", "I", implicit));
         loadConstant(writer, "calcStaticFinalMissing", new ConstantDynamic("MISSING", valueType, explicit, holderType));
@@ -217,7 +233,8 @@ public final class GenerateCondy {
 
         var concat = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "calcConcatStaticFinal", "()Ljava/lang/String;", null, null);
         concat.visitCode();
-        concat.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap, "value=\002", value);
+        concat.visitInvokeDynamicInsn("concat", "()Ljava/lang/String;", concatBootstrap, "value=\002",
+            new ConstantDynamic("nestedField", "Ljava/lang/Object;", castBootstrap, value));
         concat.visitInsn(ARETURN);
         finish(concat);
     }

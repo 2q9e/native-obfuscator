@@ -333,6 +333,7 @@ bash "$root/src/test/chacha/verify.sh" "$tool"
 if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
     python3 "$root/src/test/config/verify.py" "$tool"
     python3 "$root/src/test/vm/verify.py" "$tool"
+    python3 "$root/src/test/vm/verify-arrays.py" "$tool"
     python3 "$root/src/test/intrinsics/verify.py" "$tool"
     python3 "$root/src/test/target-archives/verify.py" "$tool"
     python3 "$root/src/test/annotation-selection/verify.py" "$tool"

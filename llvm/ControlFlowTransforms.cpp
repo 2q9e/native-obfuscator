@@ -9,6 +9,7 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Transforms/Scalar/Reg2Mem.h"
 
 #include <algorithm>
@@ -547,17 +548,24 @@ static void splitComparison(ConditionalBranch &Branch,
                            : Builder.CreateLShr(Left, Split);
   auto *UpperRight = Signed ? Builder.CreateAShr(Right, Split)
                             : Builder.CreateLShr(Right, Split);
-  auto *UpperResult =
-      Builder.CreateICmp(Comparison.getPredicate(), UpperLeft, UpperRight);
+  auto Predicate = Comparison.getPredicate();
+  llvm::Value *UpperResult;
+  if (Comparison.isEquality()) {
+    // The direct edge to the join requires different upper portions.
+    UpperResult = Builder.getInt1(Predicate == llvm::ICmpInst::ICMP_NE);
+  } else {
+    UpperResult = Builder.CreateICmp(Predicate, UpperLeft, UpperRight);
+  }
   Builder.CreateCondBr(Builder.CreateICmpEQ(UpperLeft, UpperRight), Lower, Join);
 
   Builder.SetInsertPoint(Lower);
   Builder.SetCurrentDebugLocation(Branch.getDebugLoc());
-  // Equal upper portions leave only the unsigned order of the low bits.
+  // Equal upper portions leave only the low bits to compare.
   auto *LowerLeft = Builder.CreateAnd(Left, Mask);
   auto *LowerRight = Builder.CreateAnd(Right, Mask);
   auto *LowerResult =
-      Builder.CreateICmp(Comparison.getUnsignedPredicate(), LowerLeft, LowerRight);
+      Builder.CreateICmp(Signed ? Comparison.getUnsignedPredicate() : Predicate,
+                         LowerLeft, LowerRight);
   Builder.CreateBr(Join);
 
   Builder.SetInsertPoint(&Branch);
@@ -581,7 +589,7 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
     if (!Branch)
       continue;
     auto *Comparison = llvm::dyn_cast<llvm::ICmpInst>(Branch->getCondition());
-    if (!Comparison || Comparison->isEquality())
+    if (!Comparison)
       continue;
     ++Statistics.CandidateSites;
     if (!hasSupportedWidth(Comparison->getOperand(0)->getType())) {
@@ -592,10 +600,17 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
       ++Statistics.FlagFilteredSites;
       continue;
     }
+    auto *LeftConstant =
+        llvm::dyn_cast<llvm::Constant>(Comparison->getOperand(0));
+    auto *RightConstant =
+        llvm::dyn_cast<llvm::Constant>(Comparison->getOperand(1));
+    // Only literal integer operands can fold into the new comparisons.
+    // Other constants can carry target-dependent constant expressions.
     if (!Comparison->hasOneUse() ||
         Branch->getSuccessor(0) == Branch->getSuccessor(1) ||
-        llvm::isa<llvm::Constant>(Comparison->getOperand(0)) ||
-        llvm::isa<llvm::Constant>(Comparison->getOperand(1))) {
+        (LeftConstant && RightConstant) ||
+        (LeftConstant && !llvm::isa<llvm::ConstantInt>(LeftConstant)) ||
+        (RightConstant && !llvm::isa<llvm::ConstantInt>(RightConstant))) {
       ++Statistics.GuardFilteredSites;
       continue;
     }
@@ -619,6 +634,284 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
   if (!Sites.empty())
     ++Statistics.ChangedFunctions;
   return !Sites.empty();
+}
+
+enum class ValueSite {
+  Ignored, Eligible, UnsupportedType, Flags, Undefined, SiteSize, Guard
+};
+
+// Keep the per-function cap bounded while allowing later eligible sites to be
+// chosen. Process selected instructions in their original definition order.
+template <typename InstructionType, typename Check, typename Rewrite>
+static bool rewriteValueSites(llvm::Function &Function,
+                              const TransformOptions &Config,
+                              RewriteStatistics &Statistics, Check CheckSite,
+                              Rewrite RewriteSite) {
+  if (Function.hasFnAttribute(llvm::Attribute::Naked)) {
+    ++Statistics.UnsafeControlFlowFunctions;
+    return false;
+  }
+
+  struct Site {
+    InstructionType *Instruction;
+    unsigned Order;
+  };
+  llvm::SmallVector<Site, 4> Sites;
+  uint64_t Selection = functionState(Function, Config.Seed) ^
+                       UINT64_C(0x1fe3060acb77afb3);
+  unsigned Eligible = 0;
+  for (auto &Instruction : llvm::instructions(Function)) {
+    auto *Candidate = llvm::dyn_cast<InstructionType>(&Instruction);
+    if (!Candidate)
+      continue;
+    ValueSite Eligibility = CheckSite(*Candidate);
+    if (Eligibility == ValueSite::Ignored)
+      continue;
+    ++Statistics.CandidateSites;
+    switch (Eligibility) {
+    case ValueSite::Ignored:
+      llvm_unreachable("ignored sites were filtered before counting");
+    case ValueSite::UnsupportedType:
+      ++Statistics.TypeFilteredSites;
+      continue;
+    case ValueSite::Flags:
+      ++Statistics.FlagFilteredSites;
+      continue;
+    case ValueSite::Undefined:
+      ++Statistics.UndefinedOperandSites;
+      continue;
+    case ValueSite::SiteSize:
+      ++Statistics.SizeFilteredSites;
+      continue;
+    case ValueSite::Guard:
+      ++Statistics.GuardFilteredSites;
+      continue;
+    case ValueSite::Eligible:
+      break;
+    }
+    ++Statistics.EligibleSites;
+    Site Current{Candidate, Eligible++};
+    if (Sites.size() < Config.MaxSites) {
+      Sites.push_back(Current);
+      continue;
+    }
+    ++Statistics.CapSkippedSites;
+    if (Config.MaxSites != 0) {
+      auto Slot = nextRandom(Selection) % Eligible;
+      if (Slot < Config.MaxSites)
+        Sites[Slot] = Current;
+    }
+  }
+
+  llvm::sort(Sites, [](const Site &A, const Site &B) { return A.Order < B.Order; });
+  uint64_t State = functionState(Function, Config.Seed);
+  for (const auto &Selected : Sites)
+    RewriteSite(*Selected.Instruction, State);
+  Statistics.TransformedSites += static_cast<unsigned>(Sites.size());
+  if (!Sites.empty())
+    ++Statistics.ChangedFunctions;
+  return !Sites.empty();
+}
+
+static bool hasSupportedIntegerShape(llvm::Type *Type) {
+  if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type);
+      Vector && Vector->getNumElements() > 16)
+    return false;
+  return !llvm::isa<llvm::ScalableVectorType>(Type) &&
+         hasSupportedWidth(Type->getScalarType());
+}
+
+static ValueSite checkSelect(const llvm::SelectInst &Select) {
+  if (!hasSupportedIntegerShape(Select.getType()))
+    return ValueSite::UnsupportedType;
+  // The bitwise mux reads both inputs. A select need only define the input
+  // chosen by its condition. Prove every arm and condition bit is defined.
+  for (const auto &Operand : Select.operands())
+    if (!llvm::isGuaranteedNotToBeUndefOrPoison(Operand))
+      return ValueSite::Undefined;
+  if (llvm::isa<llvm::Constant>(Select.getCondition()) ||
+      Select.getTrueValue() == Select.getFalseValue())
+    return ValueSite::Guard;
+  return ValueSite::Eligible;
+}
+
+static llvm::APInt nonzeroMask(unsigned Width, uint64_t &State) {
+  auto Mask = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Width);
+  if (Mask.isZero())
+    Mask.setAllBits();
+  return Mask;
+}
+
+static llvm::Constant *integerMask(llvm::Type *Type, uint64_t &State) {
+  auto *LaneType = llvm::cast<llvm::IntegerType>(Type->getScalarType());
+  auto NextLane = [&] {
+    return llvm::ConstantInt::get(LaneType,
+                                  nonzeroMask(LaneType->getBitWidth(), State));
+  };
+  if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type)) {
+    llvm::SmallVector<llvm::Constant *, 16> Lanes;
+    for (unsigned Lane = 0; Lane < Vector->getNumElements(); ++Lane)
+      Lanes.push_back(NextLane());
+    return llvm::ConstantVector::get(Lanes);
+  }
+  return NextLane();
+}
+
+static llvm::Value *maskedChoice(llvm::IRBuilder<> &Builder,
+                                 llvm::Value *Condition, llvm::Value *TrueValue,
+                                 llvm::Value *FalseValue, uint64_t &State,
+                                 llvm::StringRef Name) {
+  auto *Type = TrueValue->getType();
+  if (nextRandom(State) & 1) {
+    Condition = Builder.CreateNot(Condition, Name + ".inverted");
+    std::swap(TrueValue, FalseValue);
+  }
+  auto *Mask = Builder.CreateSExt(Condition, Condition->getType()->isVectorTy()
+                                                ? Type
+                                                : Type->getScalarType(),
+                                   Name + ".condition");
+  if (Type->isVectorTy() && !Condition->getType()->isVectorTy())
+    Mask = Builder.CreateVectorSplat(llvm::cast<llvm::FixedVectorType>(Type)->getNumElements(),
+                                     Mask, Name + ".splat");
+  auto *Key = integerMask(Type, State);
+  auto *EncodedTrue = Builder.CreateXor(TrueValue, Key);
+  auto *EncodedFalse = Builder.CreateXor(FalseValue, Key);
+  auto *Left = Builder.CreateAnd(EncodedTrue, Mask, Name + ".true");
+  auto *Right = Builder.CreateAnd(EncodedFalse, Builder.CreateNot(Mask), Name + ".false");
+  // The two arms occupy disjoint bits. Addition and OR each recover the
+  // chosen encoded value with no carry, and XOR removes the common key.
+  auto *Masked = (nextRandom(State) & 1) ? Builder.CreateAdd(Left, Right)
+                                        : Builder.CreateOr(Left, Right);
+  return Builder.CreateXor(Masked, Key, Name + ".value");
+}
+
+static void maskSelect(llvm::SelectInst &Select, uint64_t &State) {
+  llvm::IRBuilder<> Builder(&Select);
+  Builder.SetCurrentDebugLocation(Select.getDebugLoc());
+  Select.replaceAllUsesWith(maskedChoice(Builder, Select.getCondition(),
+      Select.getTrueValue(), Select.getFalseValue(), State, "native.select"));
+  Select.eraseFromParent();
+}
+
+bool rewriteSelects(llvm::Function &Function, const TransformOptions &Config,
+                    RewriteStatistics &Statistics) {
+  return rewriteValueSites<llvm::SelectInst>(Function, Config, Statistics,
+                                              checkSelect, maskSelect);
+}
+
+static ValueSite checkSwitch(const llvm::SwitchInst &Switch) {
+  if (!hasSupportedWidth(Switch.getCondition()->getType()))
+    return ValueSite::UnsupportedType;
+  if (Switch.getNumCases() > 64)
+    return ValueSite::SiteSize;
+  if (Switch.getNumCases() == 0 ||
+      llvm::isa<llvm::Constant>(Switch.getCondition()) ||
+      Switch.getMetadata(DispatchMarker))
+    return ValueSite::Guard;
+  return ValueSite::Eligible;
+}
+
+static void encodeSwitch(llvm::SwitchInst &Switch, uint64_t &State) {
+  llvm::IRBuilder<> Builder(&Switch);
+  Builder.SetCurrentDebugLocation(Switch.getDebugLoc());
+  auto *Type = llvm::cast<llvm::IntegerType>(Switch.getCondition()->getType());
+  auto Factor = encodingFactor(Type->getBitWidth(), State);
+  auto Mask = nonzeroMask(Type->getBitWidth(), State);
+  // Odd multiplication modulo 2^W and fixed XOR are both bijections. The
+  // selector keeps one use, and poison still reaches the switch condition.
+  auto *Scaled = Builder.CreateMul(Switch.getCondition(),
+                                    llvm::ConstantInt::get(Type, Factor),
+                                    "native.switch.scaled");
+  Switch.setCondition(Builder.CreateXor(Scaled, llvm::ConstantInt::get(Type, Mask),
+                                        "native.switch.selector"));
+  // Keep case order, destinations and profile weights. In particular,
+  // all parallel and loop edges still carry the same PHI operands.
+  for (auto Case : Switch.cases())
+    Case.setValue(Builder.getInt((Case.getCaseValue()->getValue() * Factor) ^ Mask));
+}
+
+bool rewriteSwitches(llvm::Function &Function, const TransformOptions &Config,
+                     RewriteStatistics &Statistics) {
+  return rewriteValueSites<llvm::SwitchInst>(Function, Config, Statistics,
+                                              checkSwitch, encodeSwitch);
+}
+
+static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
+  auto ID = Call.getIntrinsicID();
+  if (!llvm::isa<llvm::MinMaxIntrinsic>(Call) && ID != llvm::Intrinsic::fshl &&
+      ID != llvm::Intrinsic::fshr)
+    return ValueSite::Ignored;
+  if (!hasSupportedIntegerShape(Call.getType()))
+    return ValueSite::UnsupportedType;
+  // Only replace the canonical intrinsic call. Additional attributes,
+  // metadata and operand bundles can impose call-specific semantics.
+  auto *Callee = Call.getCalledFunction();
+  if (Call.isMustTailCall() || Call.hasOperandBundles() ||
+      Call.hasMetadataOtherThanDebugLoc() || !Call.getAttributes().isEmpty() ||
+      Call.getCallingConv() != llvm::CallingConv::C ||
+      Callee->getCallingConv() != llvm::CallingConv::C ||
+      Callee->getAttributes() != llvm::Intrinsic::getAttributes(
+          Call.getContext(), ID, Callee->getFunctionType()))
+    return ValueSite::Flags;
+  for (const auto &Argument : Call.args())
+    if (!llvm::isGuaranteedNotToBeUndefOrPoison(Argument))
+      return ValueSite::Undefined;
+  return ValueSite::Eligible;
+}
+
+static llvm::Value *maskedFunnel(llvm::IRBuilder<> &Builder,
+                                 llvm::IntrinsicInst &Call, uint64_t &State) {
+  bool ShiftLeft = Call.getIntrinsicID() == llvm::Intrinsic::fshl;
+  auto *Type = Call.getType();
+  unsigned Width = Type->getScalarSizeInBits();
+  auto *LastBit = llvm::ConstantInt::get(Type, Width - 1);
+  auto *Count = Call.getArgOperand(2);
+  auto *Shift = llvm::isPowerOf2_32(Width)
+      ? Builder.CreateAnd(Count, LastBit, "native.intrinsic.count")
+      : Builder.CreateURem(Count, llvm::ConstantInt::get(Type, Width),
+                            "native.intrinsic.count");
+  auto *Remaining = Builder.CreateSub(LastBit, Shift, "native.intrinsic.remaining");
+  auto *One = llvm::ConstantInt::get(Type, 1);
+  bool Add = nextRandom(State) & 1;
+  auto Funnel = [&](llvm::Value *High, llvm::Value *Low) {
+    // Move one bit before shifting the remaining W-1-count bits. At zero,
+    // the contribution crossing the word boundary vanishes without a shift
+    // whose count equals the bit width. The pieces cannot share set bits.
+    auto *Left = ShiftLeft ? Builder.CreateShl(High, Shift)
+        : Builder.CreateShl(Builder.CreateShl(High, One), Remaining);
+    auto *Right = ShiftLeft ? Builder.CreateLShr(Builder.CreateLShr(Low, One), Remaining)
+        : Builder.CreateLShr(Low, Shift);
+    return Add ? Builder.CreateAdd(Left, Right) : Builder.CreateOr(Left, Right);
+  };
+  auto *Key = integerMask(Type, State);
+  auto *High = Builder.CreateXor(Call.getArgOperand(0), Key, "native.intrinsic.high");
+  auto *Low = Builder.CreateXor(Call.getArgOperand(1), Key, "native.intrinsic.low");
+  auto *Encoded = Funnel(High, Low);
+  auto *Correction = Funnel(Key, Key);
+  return Builder.CreateXor(Encoded, Correction, "native.intrinsic.funnel");
+}
+
+static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
+  llvm::IRBuilder<> Builder(&Call);
+  Builder.SetCurrentDebugLocation(Call.getDebugLoc());
+  llvm::Value *Result;
+  if (auto *MinMax = llvm::dyn_cast<llvm::MinMaxIntrinsic>(&Call)) {
+    auto *Left = MinMax->getLHS();
+    auto *Right = MinMax->getRHS();
+    auto *Condition = Builder.CreateICmp(MinMax->getPredicate(), Left, Right,
+                                          "native.intrinsic.compare");
+    Result = maskedChoice(Builder, Condition, Left, Right, State, "native.intrinsic.minmax");
+  } else {
+    Result = maskedFunnel(Builder, Call, State);
+  }
+  Call.replaceAllUsesWith(Result);
+  Call.eraseFromParent();
+}
+
+bool rewriteIntrinsics(llvm::Function &Function, const TransformOptions &Config,
+                       RewriteStatistics &Statistics) {
+  return rewriteValueSites<llvm::IntrinsicInst>(Function, Config, Statistics,
+                                                 checkIntrinsic, replaceIntrinsic);
 }
 
 } // namespace nativeobfuscator

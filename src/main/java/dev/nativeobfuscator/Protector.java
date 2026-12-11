@@ -51,7 +51,7 @@ final class Protector {
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
                   IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
                   boolean customDynamic, LlvmScope nativeVmScope,
-                  boolean outlineConstructors, CustomIntrinsics intrinsics) {
+                  boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -66,7 +66,8 @@ final class Protector {
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
-                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, LlvmScope.ALL, false, CustomIntrinsics.EMPTY);
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, LlvmScope.ALL, false, false,
+                CustomIntrinsics.EMPTY);
         }
 
         Config withOutput(Path replacement) {
@@ -75,7 +76,7 @@ final class Protector {
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
-                nativeVmRegisterRatio, customDynamic, nativeVmScope, outlineConstructors, intrinsics);
+                nativeVmRegisterRatio, customDynamic, nativeVmScope, outlineConstructors, pinDefaultSerialUid, intrinsics);
         }
 
         byte[] intrinsicPolicy() {
@@ -204,9 +205,11 @@ final class Protector {
             : config.jvmTransforms.decoyResources(files.keySet());
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
-        var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed,
-            config.paddingCount == 0 ? Set.of() : paddingReferencePlan(files, config, exclusions, versioned, hierarchy),
-            hierarchy, config.customDynamic, config.outlineConstructors);
+        var paddingPlan = config.paddingCount == 0 ? new PaddingPlan(Set.of(), Set.of())
+            : paddingReferencePlan(files, config, exclusions, versioned, hierarchy);
+        var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed, paddingPlan.methods(),
+            hierarchy, config.customDynamic, config.outlineConstructors, config.nativeStringSeed,
+            paddingPlan.vmMethods(), config.pinDefaultSerialUid);
         var layout = config.analysis.enabled() ? AnalysisNames.from(files, config.analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(files, config.analysis.decoyMethods(), config.analysis.seed(),
             generated.classes().keySet(), layout);
@@ -270,7 +273,8 @@ final class Protector {
                         MethodCompiler.Compilation compiled = null;
                         if (virtualized) {
                             try {
-                                compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, vmMode);
+                                compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, vmMode,
+                                    config.nativeStringSeed, stringShare, hierarchy);
                             } catch (MethodCompiler.Unsupported rejected) {
                                 if (!config.nativeVmFallback) throw rejected;
                                 fallback = rejected.getMessage();
@@ -294,7 +298,7 @@ final class Protector {
                                     + " exceed limit " + config.maxJvmBridgeInstructions, metrics, "input", footprint));
                             continue;
                         }
-                        if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
+                        if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                         serialization.requireCompatible(method);
                         int addedMethods = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
                         if (node.methods.size() + bridgeCount + addedMethods > 65535)
@@ -329,6 +333,10 @@ final class Protector {
                             report.accept(new Decision(name,
                                 config.analyze ? "native-string-eligible" : "native-string-protected",
                                 compiled.protectedStrings() + " native string load sites"));
+                        if (compiled.protectedLookups() != 0)
+                            report.accept(new Decision(name,
+                                config.analyze ? "native-lookup-eligible" : "native-lookup-protected",
+                                compiled.protectedLookups() + " distinct encrypted JNI lookups"));
                         if (utilityFamily != null)
                             report.accept(new Decision(name, "analysis-utility", utilityFamily, metrics));
                     } catch (MethodCompiler.Unsupported failure) {
@@ -353,7 +361,7 @@ final class Protector {
                         for (var bridge : binding.bridges)
                             generatedBridges.add(owner + "#" + bridge.name + bridge.desc);
                 }
-                outputs.put(entry, rewrite(node, loader, index, bindings));
+                outputs.put(entry, rewrite(node, loader, index, bindings, serialization));
             }
         }
         if (unsupported != 0 && !config.skipUnsupported)
@@ -614,6 +622,7 @@ final class Protector {
         if (config.customDynamic)
             digest.update("custom invokedynamic JVM linkage v1".getBytes(StandardCharsets.US_ASCII));
         if (config.outlineConstructors) digest.update("constructor suffix v1".getBytes(StandardCharsets.US_ASCII));
+        if (config.pinDefaultSerialUid) digest.update("pin default serial UID v1".getBytes(StandardCharsets.US_ASCII));
         byte[] intrinsicPolicy = config.intrinsicPolicy();
         if (intrinsicPolicy != null) {
             digest.update("custom intrinsic policy v1".getBytes(StandardCharsets.US_ASCII));
@@ -653,10 +662,13 @@ final class Protector {
         return new MethodMetrics(instructions, branches);
     }
 
+    private record PaddingPlan(Set<String> methods, Set<String> vmMethods) {}
+
     /** Resolve the genuine native selection before sampling final class structures. */
-    private static Set<String> paddingReferencePlan(Map<String, byte[]> files, Config config,
+    private static PaddingPlan paddingReferencePlan(Map<String, byte[]> files, Config config,
             Map<String, String> exclusions, Set<String> versioned, ReferenceHierarchy hierarchy) throws IOException {
         var selected = new HashSet<String>();
+        var vmMethods = new HashSet<String>();
         for (var file : files.entrySet()) {
             String path = file.getKey();
             if (!applicationClass(path)) continue;
@@ -668,18 +680,35 @@ final class Protector {
                 if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
                 try {
                     var constructor = constructorPlan(node, method, config.outlineConstructors);
-                    compile(node, constructor == null ? method : constructor.body(), "reference_plan", null, null, hierarchy,
-                        null, null, null, config.customDynamic, config.intrinsics);
+                    MethodNode body = constructor == null ? method : constructor.body();
+                    MethodCompiler.Compilation compiled = null;
+                    if (config.nativeVmSeed != null && config.nativeVmScope.includesMethod(signature)
+                        && selectedByVmRatio(signature, config.nativeVmSeed, config.nativeVmRatio)) {
+                        try {
+                            compiled = IntegerVm.compile(node, body, "reference_plan", config.nativeVmSeed,
+                                config.vmModeFor(signature), config.nativeStringSeed, null, hierarchy);
+                        } catch (MethodCompiler.Unsupported unsupported) {
+                            if (!config.nativeVmFallback) throw unsupported;
+                        }
+                    }
+                    boolean virtualized = compiled != null;
+                    if (compiled == null) {
+                        compiled = compile(node, body, "reference_plan", null, null, hierarchy,
+                            null, config.nativeStringSeed, null, config.customDynamic, config.intrinsics);
+                    }
                     if (measure(method).instructions < config.minInstructions) continue;
-                    if (serialization == null) serialization = serialVersionPolicy(node, hierarchy);
+                    if (config.maxJvmBridgeInstructions != null
+                        && BridgeFootprint.measure(compiled.bridges()).instructions() > config.maxJvmBridgeInstructions) continue;
+                    if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                     serialization.requireCompatible(method);
                     selected.add(signature);
+                    if (virtualized) vmMethods.add(signature);
                 } catch (MethodCompiler.Unsupported ignored) {
                     // The main plan reports the precise unsupported-policy decision.
                 }
             }
         }
-        return Set.copyOf(selected);
+        return new PaddingPlan(Set.copyOf(selected), Set.copyOf(vmMethods));
     }
 
     private static boolean applicationClass(String path) {
@@ -771,19 +800,31 @@ final class Protector {
         return exclusions.get(node.name);
     }
 
-    private enum SerialVersionPolicy {
-        ANY_METHOD, PRIVATE_METHODS, NO_METHODS;
+    private record SerialVersionPolicy(boolean protectedUid, boolean hasInitializer, Long originalUid) {
+        private static final SerialVersionPolicy ANY_METHOD = new SerialVersionPolicy(false, false, null);
+
+        boolean needsPin(MethodNode method) {
+            return protectedUid && (!hasInitializer
+                || (!method.name.startsWith("<") && (method.access & ACC_PRIVATE) == 0));
+        }
 
         void requireCompatible(MethodNode method) throws MethodCompiler.Unsupported {
-            if (this == NO_METHODS || (this == PRIVATE_METHODS && (method.access & ACC_PRIVATE) == 0))
+            if (needsPin(method) && originalUid == null)
                 throw new MethodCompiler.Unsupported("native rewrite would change the default serialVersionUID");
+        }
+
+        void pinIfNeeded(ClassNode owner, List<Binding> bindings) {
+            if (originalUid != null && bindings.stream().anyMatch(binding -> needsPin(binding.method))) {
+                owner.fields.add(new FieldNode(ACC_PRIVATE | ACC_STATIC | ACC_FINAL | ACC_SYNTHETIC,
+                    "serialVersionUID", "J", null, originalUid));
+            }
         }
     }
 
-    private static SerialVersionPolicy serialVersionPolicy(ClassNode node, ReferenceHierarchy hierarchy) {
-        if ((node.access & (ACC_ENUM | ACC_RECORD)) != 0
-            || hierarchy.serialization(node.superName, node.interfaces) == ReferenceHierarchy.Serialization.NON_SERIALIZABLE)
-            return SerialVersionPolicy.ANY_METHOD;
+    private static SerialVersionPolicy serialVersionPolicy(ClassNode node, ReferenceHierarchy hierarchy, boolean pinDefaultSerialUid) {
+        if ((node.access & (ACC_ENUM | ACC_RECORD)) != 0) return SerialVersionPolicy.ANY_METHOD;
+        var ancestry = hierarchy.serialization(node.superName, node.interfaces);
+        if (ancestry == ReferenceHierarchy.Serialization.NON_SERIALIZABLE) return SerialVersionPolicy.ANY_METHOD;
         var uidFields = node.fields.stream().filter(field -> field.name.equals("serialVersionUID")).toList();
         if (uidFields.size() == 1) {
             var uid = uidFields.getFirst();
@@ -791,10 +832,11 @@ final class Protector {
             if (uid.desc.equals("J") && (uid.access & explicitUid) == explicitUid)
                 return SerialVersionPolicy.ANY_METHOD;
         }
-        // The default UID includes a class initializer and the modifiers of non-private methods.
-        // Generated JVM bridges are private.
+        // Pin the original default value only when a selected method would otherwise change it.
         boolean hasInitializer = node.methods.stream().anyMatch(method -> method.name.equals("<clinit>"));
-        return hasInitializer ? SerialVersionPolicy.PRIVATE_METHODS : SerialVersionPolicy.NO_METHODS;
+        Long originalUid = pinDefaultSerialUid && ancestry == ReferenceHierarchy.Serialization.SERIALIZABLE && uidFields.isEmpty()
+            && node.fields.size() < 65535 ? SerialUid.defaultValue(node) : null;
+        return new SerialVersionPolicy(true, hasInitializer, originalUid);
     }
 
     private static MethodCompiler.Compilation compile(ClassNode node, MethodNode method, String symbol,
@@ -844,7 +886,9 @@ final class Protector {
             .anyMatch(annotation -> annotation.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;"));
     }
 
-    private static byte[] rewrite(ClassNode node, String loader, int id, List<Binding> bindings) {
+    private static byte[] rewrite(ClassNode node, String loader, int id, List<Binding> bindings,
+                                  SerialVersionPolicy serialization) {
+        serialization.pinIfNeeded(node, bindings);
         for (Binding binding : bindings) {
             MethodNode method = binding.method;
             if (binding.constructor != null) {
@@ -912,17 +956,28 @@ final class Protector {
     static byte[] rewriteExpected(byte[] original, String loader, int index,
                                   Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed,
                                   boolean customDynamic, boolean outlineConstructors) throws IOException {
+        return rewriteExpected(original, loader, index, methodSignatures, hierarchy, stringSeed, customDynamic,
+            outlineConstructors, Set.of(), false);
+    }
+
+    static byte[] rewriteExpected(byte[] original, String loader, int index,
+                                  Set<String> methodSignatures, ReferenceHierarchy hierarchy, Long stringSeed,
+                                  boolean customDynamic, boolean outlineConstructors, Set<String> vmMethods,
+                                  boolean pinDefaultSerialUid) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(original).accept(node, 0);
-        var serialization = serialVersionPolicy(node, hierarchy);
+        var serialization = serialVersionPolicy(node, hierarchy, pinDefaultSerialUid);
         var bindings = new ArrayList<Binding>();
         for (MethodNode method : node.methods) {
             if (!methodSignatures.contains(method.name + method.desc)) continue;
             try {
                 serialization.requireCompatible(method);
                 var constructor = constructorPlan(node, method, outlineConstructors);
-                var bridges = MethodCompiler.rebuildBridges(node, constructor == null ? method : constructor.body(),
-                    hierarchy, stringSeed, customDynamic);
+                MethodNode body = constructor == null ? method : constructor.body();
+                // The VM seed and interpreter mode affect native code, but not its JVM bridges.
+                var bridges = vmMethods.contains(node.name + "#" + method.name + method.desc)
+                    ? IntegerVm.compile(node, body, "verify_vm", 0, IntegerVm.Mode.STACK, stringSeed, null, hierarchy).bridges()
+                    : MethodCompiler.rebuildBridges(node, body, hierarchy, stringSeed, customDynamic);
                 bindings.add(new Binding(method, "", "", bridges, constructor));
             } catch (MethodCompiler.Unsupported failure) {
                 throw new IOException("Cannot reconstruct native rewrite for " + node.name + "#" + method.name + method.desc, failure);
@@ -930,7 +985,7 @@ final class Protector {
         }
         if (bindings.size() != methodSignatures.size())
             throw new IOException("Expected native method is absent from trusted class " + node.name);
-        return rewrite(node, loader, index, bindings);
+        return rewrite(node, loader, index, bindings, serialization);
     }
 
     static byte[] runtime(String loader) throws IOException {

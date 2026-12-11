@@ -3,6 +3,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.net.http.HttpConnectTimeoutException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -93,6 +94,18 @@ public class Coverage {
         if (value instanceof long[][]) bits |= 2;
         if (value instanceof boolean[]) bits |= 4;
         return bits;
+    }
+    public static int[] covPrimitiveArrayClone(int[] values) { return values.clone(); }
+    public static long[][] covPrimitiveMatrixClone(long[][] values) { return values.clone(); }
+    public static String[] covReferenceArrayClone(String[] values) { return values.clone(); }
+    public static int covPrimitiveCloneLoop(int[] values, int count) {
+        int total = 0;
+        for (int i = 0; i < count; i++) total += values.clone()[0];
+        return total;
+    }
+    public static int covPrimitiveCloneHandler(int[] values) {
+        try { return values.clone().length; }
+        catch (NullPointerException expected) { return -1; }
     }
     public static int covDirectTypeTests(Object value) {
         int any = value instanceof Object ? 4 : 0;
@@ -218,6 +231,14 @@ public class Coverage {
 
     private static VirtualPeer covReturnSubtype(VirtualChild value) { return value; }
     private static VirtualPeer[] covReturnArraySubtype(VirtualChild[] value) { return value; }
+    private static VirtualPeer covJoinSuperclass(boolean chooseLeft, VirtualChild left, SuperDispatch right) {
+        return chooseLeft ? left : right;
+    }
+    private static VirtualPeer covJoinArrayElement(boolean chooseLeft, VirtualChild[][] left, SuperDispatch[][] right) {
+        return (chooseLeft ? left : right)[0][0];
+    }
+    private static Cloneable covArrayCloneable(int[] value) { return value; }
+    private static Serializable[] covArraySerializable(int[][] value) { return value; }
     private static void covStoreSubtype(Coverage receiver, VirtualChild value) {
         receiver.subtype = value;
         subtypeStatic = value;
@@ -269,6 +290,48 @@ public class Coverage {
     private static final class OverrideDispatch implements DispatchPeer {
         @Override public long fold(long value, double fraction) { return value - (long)fraction; }
     }
+    private interface LeftMetric { int metric(); }
+    private interface RightMetric { int weight(); }
+    private record FirstMetric(int metric, int weight) implements LeftMetric, RightMetric {}
+    private record SecondMetric(int metric, int weight) implements RightMetric, LeftMetric {}
+    private record MetricBox(LeftMetric value) {}
+    private static final class MetricSink {
+        private volatile RightMetric metric;
+        static int read(LeftMetric metric) { return metric.metric(); }
+    }
+    private static int covInterfaceChoiceDispatch(boolean first, FirstMetric left, SecondMetric right) {
+        LeftMetric metric = first ? left : right;
+        return metric.metric();
+    }
+    private static int covInterfaceChoiceArgument(boolean first, FirstMetric left, SecondMetric right) {
+        return MetricSink.read(first ? left : right);
+    }
+    private static RightMetric covInterfaceChoiceReturn(boolean first, FirstMetric left, SecondMetric right) {
+        return first ? left : right;
+    }
+    private static void covInterfaceChoiceField(MetricSink sink, boolean first, FirstMetric left, SecondMetric right) {
+        sink.metric = first ? left : right;
+    }
+    private static RightMetric[] covInterfaceChoiceArray(boolean first, FirstMetric[] left, SecondMetric[] right) {
+        return first ? left : right;
+    }
+    private static LeftMetric covInterfaceChoiceConstructor(boolean first, FirstMetric left, SecondMetric right) {
+        LeftMetric value = first ? left : right;
+        return new MetricBox(value).value();
+    }
+    private static int covInterfaceChoiceElement(boolean first, FirstMetric[][] left, SecondMetric[][] right) {
+        RightMetric[][] values = first ? left : right;
+        return values[0][0].weight();
+    }
+    private static int covInterfaceChoiceLoop(FirstMetric left, SecondMetric right, int count) {
+        LeftMetric metric = left;
+        for (int i = 0; i < count; i++) metric = (i & 1) == 0 ? right : left;
+        return metric.metric();
+    }
+    private static int covPlatformInterfaceChoice(boolean first, String value, StringBuilder builder) {
+        CharSequence text = first ? value : builder;
+        return text.length();
+    }
     private static final class SuperDispatch extends VirtualPeer implements DispatchPeer {
         @Override int scale(int value) { return value * 7; }
         @Override public long fold(long value, double fraction) { return value - (long) fraction; }
@@ -295,6 +358,12 @@ public class Coverage {
     private static int covHierarchyArguments(InheritedDispatch peer, VirtualChild[] values) {
         return StaticPeer.inspect(peer, values);
     }
+    private static DispatchPeer covHierarchyJoin(boolean chooseLeft, InheritedDispatch left, DefaultDispatch right) {
+        return chooseLeft ? left : right;
+    }
+    private static DispatchPeer covHierarchyAlternatives(boolean chooseLeft, InheritedDispatch left, OverrideDispatch right) {
+        return chooseLeft ? left : right;
+    }
     private static int localAcceptsParent(VirtualPeer peer) { return peer.scale(5); }
     private static int rejectDirectHierarchy(VirtualChild peer) { return localAcceptsParent(peer); }
     public static void covPlatformArgument(ArrayList<Integer> values) { Collections.reverse(values); }
@@ -303,6 +372,16 @@ public class Coverage {
         return receiver.size();
     }
     public static void rejectUnknownHierarchy(AttributeList values) { Collections.reverse(values); }
+    private static int covPlatformModuleDesktop(boolean first, java.awt.Rectangle rectangle, java.awt.geom.Path2D.Float path) {
+        java.awt.Shape shape = first ? rectangle : path;
+        return shape.getBounds().width;
+    }
+    private static java.util.Date covPlatformModuleSql(boolean first, java.sql.Timestamp timestamp, java.sql.Date date) {
+        return first ? timestamp : date;
+    }
+    private static java.io.IOException covPlatformModuleHttp(HttpConnectTimeoutException failure) {
+        return failure;
+    }
     private static class AllocationPeer {
         final long amount;
         final String label;
@@ -792,6 +871,25 @@ public class Coverage {
         show(() -> covInterfaceDispatch(new DefaultDispatch(), Long.MAX_VALUE, 12.0));
         show(() -> covInterfaceDispatch(new OverrideDispatch(), Long.MAX_VALUE, 12.0));
         show(() -> covInterfaceDispatch(null, 7, 12.0));
+        var firstMetric = new FirstMetric(13, 19);
+        var secondMetric = new SecondMetric(23, 29);
+        var firstMetrics = new FirstMetric[]{firstMetric};
+        var secondMetrics = new SecondMetric[]{secondMetric};
+        var sink = new MetricSink();
+        show(() -> {
+            covInterfaceChoiceField(sink, false, firstMetric, secondMetric);
+            return "interface-join:" + covInterfaceChoiceDispatch(true, firstMetric, secondMetric) + "/"
+                + covInterfaceChoiceDispatch(false, firstMetric, secondMetric) + "/"
+                + covInterfaceChoiceArgument(false, firstMetric, secondMetric) + "/"
+                + (covInterfaceChoiceReturn(true, firstMetric, secondMetric) == firstMetric) + "/"
+                + (sink.metric == secondMetric) + "/"
+                + (covInterfaceChoiceArray(false, firstMetrics, secondMetrics) == secondMetrics) + "/"
+                + (covInterfaceChoiceConstructor(true, firstMetric, secondMetric) == firstMetric) + "/"
+                + covInterfaceChoiceElement(false, new FirstMetric[][]{firstMetrics}, new SecondMetric[][]{secondMetrics}) + "/"
+                + covInterfaceChoiceLoop(firstMetric, secondMetric, 2049);
+        });
+        show(() -> covInterfaceChoiceDispatch(false, firstMetric, null));
+        show(() -> covPlatformInterfaceChoice(false, "yes", new StringBuilder("joined")));
         var dispatch = new SuperDispatch();
         var dispatchFailure = new IllegalStateException();
         show(() -> dispatch.covClassSuper(-7));
@@ -813,6 +911,13 @@ public class Coverage {
         show(() -> covHierarchyArguments(new InheritedDispatch(), new VirtualChild[3]));
         show(() -> covHierarchyArguments(new InheritedDispatch(), null));
         show(() -> covHierarchyArguments(null, new VirtualChild[3]));
+        var inherited = new InheritedDispatch();
+        var defaultDispatch = new DefaultDispatch();
+        var overrideDispatch = new OverrideDispatch();
+        show(() -> "joined-dispatch:" + (covHierarchyJoin(true, inherited, defaultDispatch) == inherited)
+            + "/" + (covHierarchyJoin(false, inherited, defaultDispatch) == defaultDispatch)
+            + "/" + (covHierarchyAlternatives(true, inherited, overrideDispatch) == inherited)
+            + "/" + (covHierarchyAlternatives(false, inherited, overrideDispatch) == overrideDispatch));
         show(() -> rejectDirectHierarchy(new VirtualChild()));
         show(() -> {
             var values = new ArrayList<>(List.of(1, 3, 7));
@@ -820,6 +925,20 @@ public class Coverage {
             return "platform-call:" + covPlatformReceiver(values) + "/" + values;
         });
         show(() -> covPlatformReceiver(null));
+        show(() -> {
+            var rectangle = new java.awt.Rectangle(1, 2, 7, 11);
+            var path = new java.awt.geom.Path2D.Float();
+            path.moveTo(0, 0);
+            path.lineTo(12, 13);
+            var timestamp = new java.sql.Timestamp(314159L);
+            var date = new java.sql.Date(271828L);
+            var failure = new HttpConnectTimeoutException("timeout");
+            return "platform-modules:" + covPlatformModuleDesktop(true, rectangle, path) + "/"
+                + covPlatformModuleDesktop(false, rectangle, path) + "/"
+                + (covPlatformModuleSql(true, timestamp, date) == timestamp) + "/"
+                + (covPlatformModuleSql(false, timestamp, date) == date) + "/"
+                + (covPlatformModuleHttp(failure) == failure);
+        });
         show(() -> {
             var values = new AttributeList(List.of(new Attribute("first", 1), new Attribute("last", 7)));
             rejectUnknownHierarchy(values);
@@ -830,6 +949,19 @@ public class Coverage {
         var subtypePeer = new FieldPeer();
         show(() -> "subtype-returns:" + (covReturnSubtype(subtype) == subtype)
             + "/" + (covReturnArraySubtype(subtypes) == subtypes) + "/" + (covReturnSubtype(null) == null));
+        var leftMatrix = new VirtualChild[][]{subtypes};
+        var rightMatrix = new SuperDispatch[][]{{dispatch}};
+        show(() -> "joined-references:" + (covJoinSuperclass(true, subtype, dispatch) == subtype)
+            + "/" + (covJoinSuperclass(false, subtype, dispatch) == dispatch)
+            + "/" + (covJoinSuperclass(true, null, dispatch) == null)
+            + "/" + (covJoinArrayElement(true, leftMatrix, rightMatrix) == subtype)
+            + "/" + (covJoinArrayElement(false, leftMatrix, rightMatrix) == dispatch));
+        show(() -> covJoinArrayElement(false, leftMatrix, null));
+        var primitiveArray = new int[]{11};
+        var primitiveMatrix = new int[][]{primitiveArray};
+        show(() -> "array-markers:" + (covArrayCloneable(primitiveArray) == primitiveArray)
+            + "/" + (covArraySerializable(primitiveMatrix) == primitiveMatrix)
+            + "/" + (covArrayCloneable(null) == null) + "/" + (covArraySerializable(null) == null));
         show(() -> {
             covStoreSubtype(instance, subtype);
             covStoreSubtypeBridge(subtypePeer, subtype);
@@ -904,6 +1036,21 @@ public class Coverage {
         show(() -> covCastLoop(null, 9));
         show(() -> covCastLoop(token, 0));
         show(() -> covCastLoop(token, 1));
+        show(() -> {
+            int[] values = {9, 5};
+            int[] copy = covPrimitiveArrayClone(values);
+            copy[0] = 1;
+            long[][] matrix = {{17}, null};
+            long[][] matrixCopy = covPrimitiveMatrixClone(matrix);
+            String[] reference = {"shallow"};
+            String[] referenceCopy = covReferenceArrayClone(reference);
+            return "array-clone:" + (copy != values && values[0] == 9 && copy[1] == 5) + "/"
+                + (matrixCopy != matrix && matrixCopy[0] == matrix[0] && matrixCopy[1] == null) + "/"
+                + (referenceCopy != reference && referenceCopy[0] == reference[0]) + "/"
+                + covPrimitiveCloneLoop(values, 10000) + "/" + covPrimitiveCloneHandler(null) + "/"
+                + covPrimitiveCloneHandler(new int[0]);
+        });
+        show(() -> covPrimitiveArrayClone(null));
         show(() -> RawOps.covCastMissing(null));
         show(() -> RawOps.covCastMissing(token));
         show(() -> {
@@ -914,6 +1061,10 @@ public class Coverage {
         });
         show(() -> "reference-branch:" + covReferenceBranchAllocation(true, "yes") + "/"
             + covReferenceBranchAllocation(false, "no") + "/" + covConstructorSubtype("subtype"));
+        var arrayList = new ArrayList<>();
+        var linkedList = new java.util.LinkedList<>();
+        show(() -> "wide-constructor-frame:" + (RawConstructorFrame.covWidenedConstructorStack(true, arrayList, linkedList) == arrayList)
+            + "/" + (RawConstructorFrame.covWidenedConstructorStack(false, arrayList, linkedList) == linkedList));
         show(() -> covAllocatePrimitiveArray(5).length);
         show(() -> covAllocatePrimitiveArray(5)[4]);
         show(() -> {

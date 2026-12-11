@@ -129,6 +129,39 @@ public final class GenerateChecks {
         oversized.visitEnd();
     }
 
+    private static void widenedConstructorFixture(Path classes) throws Exception {
+        var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(V21, ACC_PUBLIC | ACC_FINAL, "RawConstructorFrame", null, "java/lang/Object", null);
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "covWidenedConstructorStack",
+            "(ZLjava/util/ArrayList;Ljava/util/LinkedList;)Ljava/lang/Object;", null, null);
+        String reference = "java/util/concurrent/atomic/AtomicReference";
+        Object[] locals = {INTEGER, "java/util/ArrayList", "java/util/LinkedList"};
+        var allocation = new Label();
+        var second = new Label();
+        var joined = new Label();
+        method.visitCode();
+        method.visitLabel(allocation);
+        method.visitTypeInsn(NEW, reference);
+        method.visitInsn(DUP);
+        method.visitVarInsn(ILOAD, 0);
+        method.visitJumpInsn(IFEQ, second);
+        method.visitVarInsn(ALOAD, 1);
+        method.visitJumpInsn(GOTO, joined);
+        method.visitLabel(second);
+        method.visitFrame(F_FULL, locals.length, locals, 2, new Object[]{allocation, allocation});
+        method.visitVarInsn(ALOAD, 2);
+        method.visitLabel(joined);
+        // The common superclass is AbstractList. The original frame legally widens it to Object.
+        method.visitFrame(F_FULL, locals.length, locals, 3, new Object[]{allocation, allocation, "java/lang/Object"});
+        method.visitMethodInsn(INVOKESPECIAL, reference, "<init>", "(Ljava/lang/Object;)V", false);
+        method.visitMethodInsn(INVOKEVIRTUAL, reference, "get", "()Ljava/lang/Object;", false);
+        method.visitInsn(ARETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        Files.write(classes.resolve("RawConstructorFrame.class"), writer.toByteArray());
+    }
+
     private static void lambdaLayoutFixtures(ClassWriter writer) {
         String typed = "(Ljava/lang/String;)Ljava/lang/String;";
         String erased = "(Ljava/lang/Object;)Ljava/lang/Object;";
@@ -429,6 +462,24 @@ public final class GenerateChecks {
         reject(owner, method("wrongObjectReturn", "(Ljava/lang/Object;)Ljava/lang/String;",
             new VarInsnNode(ALOAD, 0), new InsnNode(ARETURN)));
         reject(owner, method("wrongArrayReturn", "([I)[J", new VarInsnNode(ALOAD, 0), new InsnNode(ARETURN)));
+        reject(owner, method("wrongCloneableReturn", "(Ljava/lang/Object;)Ljava/lang/Cloneable;",
+            new VarInsnNode(ALOAD, 0), new InsnNode(ARETURN)));
+        reject(owner, method("wrongSerializableComponent", "([Ljava/lang/Object;)[Ljava/io/Serializable;",
+            new VarInsnNode(ALOAD, 0), new InsnNode(ARETURN)));
+        var chooseInteger = new LabelNode();
+        var joined = new LabelNode();
+        reject(owner, method("wrongJoinedReference", "(ZLjava/lang/String;Ljava/lang/Integer;)Ljava/lang/String;",
+            new VarInsnNode(ILOAD, 0), new JumpInsnNode(IFEQ, chooseInteger), new VarInsnNode(ALOAD, 1),
+            new JumpInsnNode(GOTO, joined), chooseInteger, new VarInsnNode(ALOAD, 2), joined,
+            new FrameNode(F_SAME1, 0, null, 1, new Object[]{"java/lang/String"}), new InsnNode(ARETURN)));
+        var chooseObjectArray = new LabelNode();
+        var joinedArray = new LabelNode();
+        reject(owner, method("wrongJoinedInterfaceArray", "(Z[Ljava/lang/String;[Ljava/lang/Object;)[Ljava/lang/CharSequence;",
+            new VarInsnNode(ILOAD, 0), new JumpInsnNode(IFEQ, chooseObjectArray), new VarInsnNode(ALOAD, 1),
+            new JumpInsnNode(GOTO, joinedArray), chooseObjectArray, new VarInsnNode(ALOAD, 2), joinedArray,
+            new FrameNode(F_SAME1, 0, null, 1, new Object[]{"[Ljava/lang/CharSequence;"}), new InsnNode(ARETURN)));
+        reject(owner, method("wrongPrimitiveCloneReceiver", "([J)Ljava/lang/Object;", new VarInsnNode(ALOAD, 0),
+            new MethodInsnNode(INVOKEVIRTUAL, "[I", "clone", "()Ljava/lang/Object;", false), new InsnNode(ARETURN)));
         reject(owner, method("wrongThrow", "(Ljava/lang/Object;)V", new VarInsnNode(ALOAD, 0), new InsnNode(ATHROW)));
         rejectSuper(owner, method("wrongSuperReceiver", "(Ljava/lang/Object;)I", new VarInsnNode(ALOAD, 0),
             new MethodInsnNode(INVOKESPECIAL, "java/lang/Object", "hashCode", "()I", false), new InsnNode(IRETURN)),
@@ -437,6 +488,7 @@ public final class GenerateChecks {
             new MethodInsnNode(INVOKESPECIAL, "Unrelated", "score", "()I", false), new InsnNode(IRETURN)),
             "invokespecial target is not a proven superclass or direct superinterface");
         checkMethodLookupCache(owner);
+        widenedConstructorFixture(Path.of(args[0]));
         var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
         writer.visit(V21, ACC_PUBLIC | ACC_FINAL | ACC_SUPER, "RawOps", null, "RawSpecialMiddle",
             new String[]{"java/lang/Cloneable"});
@@ -658,7 +710,7 @@ public final class GenerateChecks {
         conflicting.visit(V21, ACC_PUBLIC, "Coverage$DefaultDispatch", null, "java/lang/Object", null);
         conflicting.visitEnd();
         Files.write(Path.of(args[0]).resolveSibling("conflicting-dispatch.class"), conflicting.toByteArray());
-        System.out.println("Malformed operand policies: 13 passed; raw narrowing and special dispatch fixtures generated");
+        System.out.println("Malformed operand policies: 18 passed; raw narrowing and special dispatch fixtures generated");
         System.out.println("Invocation-local method lookup cache generation: passed");
     }
 }

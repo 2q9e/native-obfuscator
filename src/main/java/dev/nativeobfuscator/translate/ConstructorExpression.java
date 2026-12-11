@@ -39,8 +39,8 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
     private record Capture(Type type, int slot) {}
     private record Allocation(TypeInsnNode instruction, int argumentBase) {}
 
-    static ConstructorExpression plan(TypeInsnNode allocation, MethodNode method, Frame<BasicValue>[] frames)
-            throws MethodCompiler.Unsupported {
+    static ConstructorExpression plan(TypeInsnNode allocation, MethodNode method, Frame<BasicValue>[] frames,
+                                      ReferenceHierarchy hierarchy) throws MethodCompiler.Unsupported {
         var boundaries = new HashSet<LabelNode>();
         for (var range : method.tryCatchBlocks) {
             boundaries.add(range.start);
@@ -83,7 +83,8 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                     throw unsupported("argument region has an external or unproven branch target");
                 arguments.add(branchLabels.get(label));
                 if (!hasStackMap) {
-                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite, originalStack(previous, instruction));
+                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite,
+                        originalStack(previous, instruction), hierarchy);
                     arguments.add(stackMap);
                     stackMaps.add(stackMap);
                     hasStackMap = true;
@@ -205,7 +206,7 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
     }
 
     private static FrameNode stackMap(Frame<BasicValue> frame, int base, int allocationValues,
-                                      LabelNode allocationSite, List<Object> originalStack)
+                                      LabelNode allocationSite, List<Object> originalStack, ReferenceHierarchy hierarchy)
             throws MethodCompiler.Unsupported {
         int depth = frame.getStackSize() - base;
         if (depth < 0) throw unsupported("branch consumes a value below the expression stack");
@@ -216,12 +217,17 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             Type type = frame.getStack(base + i).getType();
             if (type == null) throw unsupported("branch target has an unknown argument type");
             Object slot = BasicInterpreter.NULL_TYPE.equals(type) ? NULL : frameType(type);
-            // For references, require agreement with the classfile stack map. Inferred
-            // merge types alone may be wider than the JVM type the expression needs.
-            if ((type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY)
-                && (originalStack == null || originalStack.size() != frame.getStackSize()
-                    || !slot.equals(originalStack.get(base + i))))
-                throw unsupported("branch reference type is not confirmed by the original stack map");
+            if (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY) {
+                Object declared = originalStack == null || originalStack.size() != frame.getStackSize()
+                    ? null : originalStack.get(base + i);
+                if (!slot.equals(declared)) {
+                    Type expected = declared instanceof String reference ? Type.getObjectType(reference) : null;
+                    if (expected == null || (!MethodCompiler.referenceSubtype(type, expected) && !hierarchy.proves(type, expected)))
+                        throw unsupported("branch reference type is not confirmed by the original stack map");
+                }
+                // Keep deliberate widenings from the original JVM verifier frame.
+                slot = declared;
+            }
             stack[allocationValues + i] = slot;
         }
         return new FrameNode(F_NEW, 0, new Object[0], stack.length, stack);

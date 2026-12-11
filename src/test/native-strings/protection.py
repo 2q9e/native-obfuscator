@@ -53,8 +53,12 @@ def verify(tool, jdk, work, zig, native_options):
         prefix = f"native-literal-{size}-"
         cases[f"size{size}"] = prefix + "x" * (size - len(prefix))
     repeated = "native-literal-repeated-in-two-branches"
+    long_method = "linkageOnlyLongMethod" + "z" * 290
+    lookup_markers = ("LinkageLookupFixture", "linkageOnlyStaticField", "linkageOnly𐐀Field",
+                      "linkageOnly𐐀Method", long_method, "(LLinkageLookupFixture;I)I")
     retained = ("retained-field-constant", "retained-bootstrap-prefix:", "retained-jvm-direct",
                 "constructor-bridge-literal")
+    concat_literal = "concat-bootstrap-literal-marker"
     loop_literals = [f"native-loop-literal-{n:02}" for n in range(36)]
     loop_body = "".join(f'result ^= "{literal}".length();' for literal in loop_literals)
     methods = []
@@ -65,7 +69,7 @@ def verify(tool, jdk, work, zig, native_options):
         "public class Cases {\n" + "\n".join(methods)
         + f'\nstatic final String FIELD = "{retained[0]}";'
         + '\nstatic String inlineField() { return FIELD; }'
-        + f'\nstatic String concat(int n) {{ return "{retained[1]}" + n; }}'
+        + f'\nstatic String concat(int n) {{ return "{retained[1]}" + n + "\\001\\002{concat_literal}"; }}'
         + f'\nstatic String plain() {{ return "{retained[2]}"; }}'
         + f'\nstatic String repeat(boolean b) {{ if (b) return "{repeated}"; return "{repeated}"; }}'
         + f'\nstatic String loop(int n) {{ String s = null; for (int i=0; i<n; i++) s = "{repeated}"; return s; }}'
@@ -75,7 +79,30 @@ def verify(tool, jdk, work, zig, native_options):
         + 'return result == 0 ? first : "native-loop-failure"; }'
         + '\nstatic String recover(int n) { try { if (n == 0) throw new IllegalStateException(); return "native-try-section"; }'
         + ' catch (IllegalStateException e) { return "native-catch-section"; } }'
-        + '\nstatic int 등록메서드확인(int n) { return n + 3; }\n}',
+        + '\nstatic int 등록메서드확인(int n) { return n + 3; }\n}'
+        + '''
+final class LinkageLookupFixture {
+    private static int linkageOnlyStaticField = 3;
+    private int linkageOnly𐐀Field = 2;
+
+    private static int LONG_METHOD(LinkageLookupFixture item, int offset) {
+        return item.linkageOnly𐐀Field + offset;
+    }
+
+    private int linkageOnly𐐀Method(int increment) {
+        return linkageOnly𐐀Field += increment;
+    }
+
+    int run(int count) {
+        int result = 0;
+        for (int i = 0; i < count; i++) {
+            result += LONG_METHOD(this, i) + linkageOnly𐐀Method(linkageOnlyStaticField++);
+            result += linkageOnly𐐀Field;
+        }
+        return result;
+    }
+}
+'''.replace("LONG_METHOD", long_method),
         encoding="utf-8",
     )
     (work / "Harness.java").write_text("""
@@ -116,6 +143,9 @@ public class Harness {
             throw new AssertionError("modified UTF-8 native registration");
         System.out.println(Cases.construct(0));
         System.out.println(Cases.recover(0) + "|" + Cases.recover(1) + "|" + Cases.concat(4) + "|" + Cases.plain());
+        if (Modifier.isNative(LinkageLookupFixture.class.getDeclaredMethod("run", int.class).getModifiers()) != nativeExpected)
+            throw new AssertionError("JNI linkage fixture must run natively");
+        System.out.println(new LinkageLookupFixture().run(64));
     }
 }
 """, encoding="utf-8")
@@ -128,8 +158,15 @@ public class Harness {
     java = [jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED"]
     expected = run(*java, "-cp", f"{harness}{os.pathsep}{original}", "Harness")
     assert not expected.startswith(b"WARNING")
-    selection = ["--input", original, "--include", "Cases#*", "--exclude", "Cases#<*",
-                 "--exclude", "Cases#plain*", "--native-string-seed", "42", "--padding", "off"]
+    selection = ["--input", original, "--include", "Cases#*", "--include", "LinkageLookupFixture#run*",
+                 "--exclude", "Cases#<*", "--exclude", "Cases#plain*", "--padding", "off"]
+    unmasked = work / "unmasked.jar"
+    run(tool, "protect", *selection, *native_options, "--output", unmasked)
+    with zipfile.ZipFile(unmasked) as jar:
+        image = jar.read(next(name for name in jar.namelist() if name.endswith((".so", ".dll", ".dylib"))))
+        missing = [marker for marker in lookup_markers if modified_utf8(marker) not in image]
+        assert not missing, ("Missing plaintext lookup markers in unmasked image", missing)
+    selection += ["--native-string-seed", "42"]
     if zig:
         native_options = [*native_options, "--target", "all", "--zig", zig, "--native-jobs", "2"]
     for optimization in ("speed", "size"):
@@ -140,9 +177,12 @@ public class Harness {
         protected = [row["method"] for row in report if row.get("result") == "native-string-protected"]
         assert len(protected) == len(cases) + 5, protected
         assert "Cases#inlineField()Ljava/lang/String;" in protected
+        lookup = next(row for row in report if row.get("result") == "native-lookup-protected"
+                      and row.get("method") == "LinkageLookupFixture#run(I)I")
+        assert lookup["reason"] == "5 distinct encrypted JNI lookups", lookup
         retained_row = next(row for row in report if row.get("result") == "native-string-retained")
         assert "1 generated JVM bridge string loads" in retained_row["reason"], retained_row
-        assert "1 field ConstantValue strings, 1 string bootstrap arguments" in retained_row["reason"], retained_row
+        assert "1 field ConstantValue strings, 2 string bootstrap arguments" in retained_row["reason"], retained_row
         actual = run(*java, "-cp", f"{harness}{os.pathsep}{result}", "Harness", "native")
         assert actual == expected, (expected, actual)
         other = work / "repeat.jar"
@@ -157,7 +197,9 @@ public class Harness {
             share = jar.read(material)
             assert len(share) == 32
             for library in libraries:
-                assert share not in jar.read(library), "Archive key share leaked into native image"
+                image = jar.read(library)
+                assert share not in image, "Archive key share leaked into native image"
+                assert all(modified_utf8(marker) not in image for marker in lookup_markers), (library, "plaintext JNI lookup")
             data = jar.read(registration)
             assert data.startswith(b"\0\0\1")
             assert modified_utf8("등록메서드확인") not in data
@@ -203,7 +245,7 @@ public class Harness {
         report = [json.loads(row) for row in run(tool, "harden", *selection, *native_options,
                   "--jvm-string-seed", "31", "--output", jvm).splitlines()]
         assert any(row.get("result") == "jvm-strings" for row in report)
-        inspect_generated_jar(jvm, [retained[2], retained[3]], retained[:2], 1)
+        inspect_generated_jar(jvm, [*retained[1:], concat_literal], retained[:1], 1)
         assert run(*java, "-cp", f"{harness}{os.pathsep}{jvm}", "Harness", "native") == expected
         names = run(jdk / "javap", "-p", "-classpath", jvm, "Cases")
         assert b"$nativeobfuscator$string" not in names
@@ -212,6 +254,9 @@ public class Harness {
         jvm_options = ["--input", original, "--jvm-string-seed", "31"]
         run(tool, "protect-jvm", *jvm_options, "--output", jvm_only)
         run(tool, "verify-jvm", *jvm_options, "--staged", jvm_only)
+        with zipfile.ZipFile(jvm_only) as jar:
+            contents = jar.read("Cases.class")
+            assert modified_utf8(retained[1]) not in contents and modified_utf8(concat_literal) not in contents
         assert run(*java, "-cp", f"{harness}{os.pathsep}{jvm_only}", "Harness") == expected
         repeat = work / "jvm-repeat.jar"
         run(tool, "protect", *selection, *native_options, "--jvm-string-seed", "31", "--output", repeat)

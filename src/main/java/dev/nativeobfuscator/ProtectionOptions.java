@@ -158,9 +158,8 @@ final class ProtectionOptions {
         };
         if (vmSeed != null && analysis.enabled())
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance");
-        if (vmSeed != null && vmRatio == 100 && vmIncludes.isEmpty() && vmExcludes.isEmpty()
-                && (flowSeed != null || stringSeed != null))
-            throw new IllegalArgumentException("--native-vm-seed cannot be combined with native flow or native string masking without VM filters");
+        if (vmSeed != null && vmRatio == 100 && vmIncludes.isEmpty() && vmExcludes.isEmpty() && flowSeed != null)
+            throw new IllegalArgumentException("--native-vm-seed cannot be combined with native flow without VM filters");
         boolean requireLlvmChange = options.containsKey("--require-llvm-change");
         if (requireLlvmChange && llvm.plugin == null)
             throw new IllegalArgumentException("--require-llvm-change needs an LLVM protection profile and toolchain");
@@ -178,7 +177,7 @@ final class ProtectionOptions {
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
             flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
             options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
-            options.containsKey("--outline-constructors"), intrinsics);
+            options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
@@ -241,7 +240,8 @@ final class ProtectionOptions {
         if (llvm && sites > 0 && !customPasses && analysis.llvmSites() > 0)
             preset = extendedAnalysisPasses(preset, analysis);
         if (profile.equals("maximum") && !customPasses)
-            preset += ",native-dispatch<seed=" + seed + ";max=16;prefix=method_>";
+            preset += ",native-select<seed=" + seed + ";max=2;prefix=method_>,"
+                + "native-dispatch<seed=" + seed + ";max=16;prefix=method_>";
         String passes = options.getOrDefault("--llvm-passes", llvmScope.preset(preset));
         Path plugin = llvm && sites > 0 ? ConfigOptions.path(options, "--llvm-plugin") : null;
         if (plugin != null && !Files.isRegularFile(plugin))

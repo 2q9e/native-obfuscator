@@ -54,8 +54,10 @@ files, invalid names, and duplicate or malformed symbols fail the build.
 The exact selection and prefix must both match when supplied together. Options
 can appear in any order.
 
-`native-encode` substitutes scalar integer widths from 4 through 64 bits for
-addition, subtraction, and multiplication. For addition and subtraction, it
+`native-encode` substitutes integer addition, subtraction, and multiplication
+for scalar widths from 4 through 64 bits and fixed vectors of up to 16 lanes
+with element widths in the same range. All vector lanes use the same factor
+and compute independently. For addition and subtraction, the pass
 multiplies both operands by the same odd factor, computes the operation, then
 multiplies by the factor's modular inverse. For multiplication, it scales one
 operand, computes the product, then applies the inverse. In arithmetic modulo
@@ -83,9 +85,9 @@ branch can introduce input-dependent timing.
 
 `native-mix` accepts the same options and defaults to four sites per function.
 It substitutes scalar integer widths from 4 through 64 bits for `add`, `sub`,
-`mul`, `and`, `or`, and `xor` instructions. The seed and function name select
-the identity or the multiplication form and its offset or bit mask. Arithmetic
-wraps at the operand width.
+`mul`, `and`, `or`, `xor`, `shl`, `lshr`, and `ashr` instructions. The seed and
+function name select the identity and any offset or bit mask. Arithmetic wraps
+at the operand width.
 
 | Operation | Example identity |
 | --- | --- |
@@ -95,12 +97,15 @@ wraps at the operand width.
 | `and` | `(x + y) - (x \| y)` |
 | `or` | `(x + y) - (x & y)` |
 | `xor` | `(x \| y) - (x & y)` |
+| `shl`, `lshr`, `ashr` | `shift(x ^ m, y) ^ shift(m, y)` |
 
-Replacements that can reuse an operand require LLVM ValueTracking to prove
-that both operands are free of poison and `undef`. Multiplication by a
-nonzero integer constant uses its variable operand once, so it can also
-transform values such as loop PHIs whose definedness is unproven. When the
-product has a single unflagged add, subtract, or XOR consumer, an immediate
+LLVM ValueTracking must prove that reused operands are free of poison and
+`undef`. Most identities require that proof for both operands. Multiplication
+by a nonzero integer constant uses its variable operand once, so it can
+transform values such as loop PHIs whose definedness is unproven. Shift rewrites
+use the shifted value once and require a defined shift count. They preserve
+poison for counts outside the width and skip shifts carrying `exact`, `nuw`,
+or `nsw`. When a product has a single unflagged add, subtract, or XOR consumer, an immediate
 on its other input can absorb the product's sign-bit correction.
 Examples of eligible inputs include integer constants, `noundef` arguments,
 and results of `freeze`. The pass skips `optnone` and `naked` functions and
@@ -126,22 +131,55 @@ three blocks and thirteen IR instructions. Lowering can convert the branch
 to conditional selection. The selected path can affect timing.
 
 `native-compare` accepts the same options and defaults to one site per function.
-It splits an ordered branch comparison between two nonconstant scalar integers
-of width 4 through 64 bits. The seed and function name determine the split bit.
-If the upper portions differ, their ordering decides the branch. If they are
-equal, an unsigned comparison of the lower portions decides it. The upper
-comparison preserves the original signedness. Each site adds two blocks and
-one conditional branch in the IR, and lowering can use conditional selection.
-The compiler freezes operands it cannot prove defined before using them
-more than once. Eligibility requires the comparison to feed only the branch.
-The pass skips `samesign` comparisons and uses the same control-flow safety
-checks as route. Use the explicit pipeline `native-compare<seed=42;max=1;prefix=method_>`.
+It splits equality and ordered branch comparisons of scalar integers from 4
+through 64 bits. One operand can be an integer literal. The seed and function
+name determine the split bit. When the upper portions differ, equality returns
+false, inequality returns true, and ordered comparisons use the original
+signedness. When the upper portions agree, the lower portions are compared
+as unsigned integers. Each site adds two blocks and one conditional branch
+in the IR, and lowering can use conditional selection.
+The pass freezes operands it cannot prove defined before using them more than
+once. Eligibility requires the comparison to feed only the branch. The pass
+skips fully constant comparisons and `samesign` comparisons. It uses the same
+control-flow safety checks as route. Use the explicit pipeline
+`native-compare<seed=42;max=1;prefix=method_>`.
 
-Integer and comparison passes report rejected flags and types.
-Mix also reports `skipped_undefined`. Control-flow passes report unsafe
+`native-select` defaults to four sites per function. It sign-extends the
+condition into a mask, selects the bits of two XOR-encoded values, and removes
+the common mask from the result. The seed controls the encoding, arm order, and
+merge operation. Scalar integer results and fixed vectors of up to 16 lanes
+use 4- to 64-bit elements. A vector can choose its arms lane by lane or use a
+scalar condition for the entire vector. LLVM ValueTracking must prove the
+condition and both arms defined and non-poison before the pass combines them.
+The rewrite adds straight-line instructions and may change machine-code
+instruction selection. [LLVM select semantics](https://llvm.org/docs/LangRef.html#select-instruction)
+
+`native-switch` defaults to one site per function and handles integer
+switches with 4- to 64-bit selectors and up to 64 cases. It encodes the selector
+and every case with the same seeded odd multiplier and XOR mask. The mapping
+is bijective at the selector width. The pass leaves successor order, profile
+weights, loop edges, and PHIs in place, and skips dispatch tables generated by
+`native-dispatch`. Re-encoding a dense switch can change jump-table lowering.
+[LLVM switch semantics](https://llvm.org/docs/LangRef.html#switch-instruction)
+
+`native-intrinsic` defaults to four sites per function. It lowers
+`llvm.smin`, `llvm.smax`, `llvm.umin`, and `llvm.umax` to an integer comparison
+and a seeded masked choice. It lowers `llvm.fshl` and `llvm.fshr` to masked
+shifts and a correction. The funnel shift count is reduced modulo the
+element width, and a zero count selects the original high or low word without
+an out-of-range intermediate shift. Scalar integers and fixed vectors of up to
+16 lanes use 4- to 64-bit elements. LLVM must prove the call arguments defined
+and non-poison. Calls with extra attributes, operand bundles, metadata other
+than debug locations, or required tail-call behavior are retained. Use
+`native-intrinsic<seed=42;max=4;prefix=method_>` in an explicit pipeline.
+[LLVM integer intrinsics](https://llvm.org/docs/LangRef.html#llvm-smin-intrinsic) ·
+[LLVM funnel shifts](https://llvm.org/docs/LangRef.html#llvm-fshl-intrinsic)
+
+Integer, comparison, and intrinsic passes report rejected flags and types.
+Mix, select, and intrinsic passes also report `skipped_undefined`. Control-flow passes report unsafe
 blocks or functions, and passes requiring a selector report guard rejections.
-Dispatch reports control-flow sites rejected by its graph limits as
-`skipped_size` and those rejected by spill types as `skipped_type`.
+Switch and dispatch report sites rejected by their size limits as `skipped_size`.
+Dispatch reports unsupported spill types as `skipped_type`.
 Each selected function gets a report, including functions with zero candidates.
 When composing passes, each sees the previous pass's output and applies its
 own cap to eligible instructions in that IR.

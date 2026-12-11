@@ -28,6 +28,9 @@ constexpr PassDefinition Passes[] = {
     {"native-mix", Transform::Mix, 4},
     {"native-route", Transform::Route, 1},
     {"native-compare", Transform::Compare, 1},
+    {"native-select", Transform::Select, 4},
+    {"native-switch", Transform::Switch, 1},
+    {"native-intrinsic", Transform::Intrinsic, 4},
     {"native-dispatch", Transform::Dispatch, 16},
 };
 
@@ -146,15 +149,17 @@ void writeSiteRejections(llvm::raw_ostream &Stream, Transform Kind,
            << Statistics.FlagFilteredSites - Before.FlagFilteredSites;
   Stream << " skipped_type="
          << Statistics.TypeFilteredSites - Before.TypeFilteredSites;
-  if (Kind == Transform::Dispatch)
+  if (Kind == Transform::Dispatch || Kind == Transform::Switch)
     Stream << " skipped_size="
-           << Statistics.SizeFilteredSites - Before.SizeFilteredSites
-           << " skipped_spill=" << Statistics.SpillFilteredSites - Before.SpillFilteredSites
+           << Statistics.SizeFilteredSites - Before.SizeFilteredSites;
+  if (Kind == Transform::Dispatch)
+    Stream << " skipped_spill=" << Statistics.SpillFilteredSites - Before.SpillFilteredSites
            << " routers=" << Statistics.AddedRouters - Before.AddedRouters
            << " relays=" << Statistics.AddedRelays - Before.AddedRelays;
   Stream << " skipped_previous="
          << Statistics.PreviouslyChangedFunctions - Before.PreviouslyChangedFunctions;
-  if (Kind == Transform::Mix)
+  if (Kind == Transform::Mix || Kind == Transform::Select ||
+      Kind == Transform::Intrinsic)
     Stream << " skipped_undefined="
            << Statistics.UndefinedOperandSites - Before.UndefinedOperandSites;
   if (Kind == Transform::Diversify || Kind == Transform::Route ||
@@ -201,6 +206,15 @@ public:
         switch (Kind) {
         case Transform::Compare:
           FunctionChanged = rewriteComparisons(Function, Config.Rewrite, Statistics);
+          break;
+        case Transform::Select:
+          FunctionChanged = rewriteSelects(Function, Config.Rewrite, Statistics);
+          break;
+        case Transform::Switch:
+          FunctionChanged = rewriteSwitches(Function, Config.Rewrite, Statistics);
+          break;
+        case Transform::Intrinsic:
+          FunctionChanged = rewriteIntrinsics(Function, Config.Rewrite, Statistics);
           break;
         case Transform::Dispatch:
           FunctionChanged = rewriteDispatch(Function, *Functions, Config.Rewrite,

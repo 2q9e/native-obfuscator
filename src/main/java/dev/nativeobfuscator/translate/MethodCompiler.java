@@ -2,9 +2,11 @@ package dev.nativeobfuscator.translate;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -12,11 +14,14 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
 
+import static dev.nativeobfuscator.translate.NativeStrings.Lookup.*;
 import static org.objectweb.asm.Opcodes.*;
 
 /** Lowers verified stack frames to per-instruction C statements. */
 public final class MethodCompiler {
     private static final Type OBJECT_TYPE = Type.getObjectType("java/lang/Object");
+    private static final Type CLONEABLE_TYPE = Type.getObjectType("java/lang/Cloneable");
+    private static final Type SERIALIZABLE_TYPE = Type.getObjectType("java/io/Serializable");
 
     private enum ReferenceResult { UNTRACKED, OWNED, FRAMED }
 
@@ -41,8 +46,11 @@ public final class MethodCompiler {
         private final Map<MemberLookup, String> shared = new java.util.HashMap<>();
         private int slots;
         private int protectedStrings;
+        private final NativeStrings.Linkage linkage;
 
-        CallLookups(ClassNode owner, MethodNode method, Map<LabelNode, Integer> backEdges) {
+        CallLookups(ClassNode owner, MethodNode method, Map<LabelNode, Integer> backEdges,
+                    String symbol, Long stringSeed, byte[] stringShare) {
+            linkage = new NativeStrings.Linkage(owner.name + "#" + method.name + method.desc, symbol, stringSeed, stringShare);
             // Include the instruction interval covered by each backward transfer.
             backEdges.forEach((target, source) -> candidates.set(method.instructions.indexOf(target), source + 1));
             for (var insn : method.instructions) {
@@ -111,13 +119,17 @@ public final class MethodCompiler {
         return compile(owner, method, symbol, "", null);
     }
 
-    public record Compilation(String code, List<MethodNode> bridges, int protectedStrings) {
+    public record Compilation(String code, List<MethodNode> bridges, int protectedStrings, int protectedLookups) {
         public Compilation {
             bridges = List.copyOf(bridges);
         }
 
         public Compilation(String code, List<MethodNode> bridges) {
-            this(code, bridges, 0);
+            this(code, bridges, 0, 0);
+        }
+
+        public Compilation(String code, List<MethodNode> bridges, int protectedStrings) {
+            this(code, bridges, protectedStrings, 0);
         }
     }
 
@@ -219,9 +231,10 @@ public final class MethodCompiler {
         if (!method.tryCatchBlocks.isEmpty() && bridges == null)
             throw new Unsupported("exception handlers require JVM bridges");
         var handlers = ExceptionHandlers.plan(method);
+        var verifier = new TypedVerifier(owner, hierarchy);
         final Frame<BasicValue>[] frames;
         try {
-            frames = new Analyzer<>(new TypedVerifier(owner, hierarchy)).analyze(owner.name, method);
+            frames = new Analyzer<>(verifier).analyze(owner.name, method);
         } catch (AnalyzerException | RuntimeException e) {
             throw new Unsupported("bytecode verification failed: " + e.getMessage());
         }
@@ -238,7 +251,7 @@ public final class MethodCompiler {
         int baseCapacity = referenceCapacity(owner, method, frames, bridges) - 2 * callbacks.size();
         var backEdges = ReferenceLocals.backEdges(method);
         var locals = ReferenceLocals.plan(method, frames, baseCapacity > 2 || handlers.retainsThrowable(), backEdges);
-        var lookups = new CallLookups(owner, method, backEdges);
+        var lookups = new CallLookups(owner, method, backEdges, symbol, stringSeed, stringShare);
         boolean tracking = locals.tracking();
         var code = new StringBuilder();
         var type = Type.getMethodType(method.desc);
@@ -317,16 +330,16 @@ public final class MethodCompiler {
                     var callback = callbacks.get(insn);
                     if (callback != null) {
                         Frame<BasicValue> frame = frames[i];
-                        Type receiver = frame.getStack(frame.getStackSize() - 2).getType();
+                        Type receiver = bridgeReceiver(callback.call().owner, frame.getStack(frame.getStackSize() - 2), hierarchy);
                         MethodNode bridge = bridges.boxedCallback(callback, i, receiver);
-                        emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false, lookups.slot(i));
+                        emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false, lookups, lookups.slot(i));
                         i = method.instructions.indexOf(callback.unbox());
                     } else if (insn.getOpcode() == NEW && bridges != null) {
                         var allocation = (TypeInsnNode) insn;
                         MethodInsnNode constructor = JvmBridges.plainConstructor(allocation);
                         ConstructorExpression expression = null;
                         if (constructor == null) {
-                            expression = ConstructorExpression.plan(allocation, method, frames);
+                            expression = ConstructorExpression.plan(allocation, method, frames, hierarchy);
                             constructor = expression.constructor();
                         }
                         int end = method.instructions.indexOf(constructor);
@@ -337,21 +350,26 @@ public final class MethodCompiler {
                                 emit(code, owner, method, insns[argument], frames[argument], facts == null ? null : facts[argument],
                                     type.getReturnType(), argument,
                                     wrappingOperation, bridges, uncaught, ReferenceResult.UNTRACKED, lookups, transfer,
-                                    stringSeed, stringShare, symbol, customIntrinsics);
+                                    stringSeed, stringShare, symbol, customIntrinsics, hierarchy);
                             emitCall(code, owner, method, bridge.name, bridge.desc, frames[end], failure, references, true,
-                                false, lookups.slot(i), -2);
+                                false, lookups, lookups.slot(i), -2);
                         } else {
+                            // The expression bridge captures locals by their common type.
+                            // The alternative proof belongs to the outer native frame.
+                            for (int argument = i + 1; argument <= end; argument++)
+                                if (verifier.joinAssignments.contains(insns[argument]))
+                                    throw new Unsupported("constructor expression requires a reference assignment from merged types");
                             MethodNode bridge = bridges.construct(allocation, expression, i);
                             List<Integer> sourceLocals = expression.sourceLocals();
                             emitInvocation(code, owner, method, bridge.name, bridge.desc, failure, references, true,
-                                false, lookups.slot(i), "declaring", frames[i].getStackSize(),
+                                false, lookups, lookups.slot(i), "declaring", frames[i].getStackSize(),
                                 argument -> "l[" + sourceLocals.get(argument) + "]", false);
                         }
                         i = end;
                     } else {
                         emit(code, owner, method, insn, frames[i], facts == null ? null : facts[i], type.getReturnType(), i,
                             wrappingOperation, bridges, failure, references, lookups, transfer, stringSeed, stringShare,
-                            symbol, customIntrinsics);
+                            symbol, customIntrinsics, hierarchy);
                     }
                 } catch (Unsupported e) {
                     throw new Unsupported("instruction " + i + " (opcode " + insn.getOpcode() + "): " + e.getMessage());
@@ -359,7 +377,7 @@ public final class MethodCompiler {
             }
         }
         for (ExceptionHandlers.Route route : handlers.routes()) {
-            if (route.used) emitExceptionRoute(code, owner, method, bridges, handlers, route, returnOnFailure, tracking, transfer);
+            if (route.used) emitExceptionRoute(code, owner, method, bridges, handlers, route, returnOnFailure, tracking, transfer, lookups);
         }
         int capacity = baseCapacity + handlers.localReferences() + locals.liveCapacity();
         var setup = new StringBuilder();
@@ -383,8 +401,9 @@ public final class MethodCompiler {
             line(code, "}");
         }
         code.insert(capacityOffset, setup);
+        code.insert(0, lookups.linkage.declarations());
         return new Compilation(code.append("}\n\n").toString(), bridges == null ? List.of() : bridges.methods(),
-            lookups.protectedStrings);
+            lookups.protectedStrings, lookups.linkage.count());
     }
 
     private static void emitLocalCleanup(StringBuilder code, List<Integer> live, boolean protectStrings) {
@@ -400,15 +419,19 @@ public final class MethodCompiler {
 
     private static void emitExceptionRoute(StringBuilder code, ClassNode owner, MethodNode method,
                                            JvmBridges bridges, ExceptionHandlers handlers, ExceptionHandlers.Route route,
-                                           String uncaught, boolean tracking, java.util.function.Function<LabelNode, String> transfer) {
+                                           String uncaught, boolean tracking, java.util.function.Function<LabelNode, String> transfer,
+                                           CallLookups lookups) {
         MethodNode matcher = bridges.catchException(route.start, route.handlers);
         code.append(route.label()).append(": {\n");
         line(code, "jthrowable caught = (*env)->ExceptionOccurred(env);");
         line(code, "if (caught == NULL) { " + uncaught + " }");
         line(code, "(*env)->ExceptionClear(env);");
         Supplier<String> failure = () -> uncaught;
-        ensureDeclaringClass(code, owner, method, failure);
-        line(code, "jint handler = match_exception(env, declaring, caught, " + literal(matcher.name) + ");");
+        ensureDeclaringClass(code, owner, method, failure, lookups);
+        String lookup = lookups.linkage.lookup(STATIC_METHOD, matcher.name, matcher.desc);
+        line(code, "jmethodID match = " + lookup + ";");
+        pending(code, failure);
+        line(code, "jint handler = match_exception(env, declaring, caught, match);");
         pending(code, failure);
         line(code, "switch (handler) {");
         for (int i = 0; i < route.handlers.size(); i++) {
@@ -429,7 +452,7 @@ public final class MethodCompiler {
                              WrappingOperation wrappingOperation, JvmBridges bridges,
                              Supplier<String> failure, ReferenceResult references, CallLookups lookups,
                              java.util.function.Function<LabelNode, String> transfer, Long stringSeed, byte[] stringShare,
-                             String symbol, CustomIntrinsics customIntrinsics) throws Unsupported {
+                             String symbol, CustomIntrinsics customIntrinsics, ReferenceHierarchy hierarchy) throws Unsupported {
         int depth = frame.getStackSize();
         String out = "s[" + depth + "]";
         String a = "s[" + (depth - 1) + "]";
@@ -476,7 +499,7 @@ public final class MethodCompiler {
                     if (bridges == null) throw new Unsupported("constant requires JVM linkage");
                     MethodNode bridge = bridges.linkedConstant(constant, instructionIndex, type);
                     emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                        lookups.slot(instructionIndex));
+                        lookups, lookups.slot(instructionIndex));
                 }
             }
             case ILOAD, LLOAD, FLOAD, DLOAD, ALOAD ->
@@ -511,10 +534,11 @@ public final class MethodCompiler {
                  IASTORE, LASTORE, FASTORE, DASTORE, AASTORE, BASTORE, CASTORE, SASTORE ->
                 arrayAccess(code, insn, frame, facts, failure, references);
             case GETFIELD, PUTFIELD, GETSTATIC, PUTSTATIC ->
-                fieldAccess(code, owner, method, (FieldInsnNode)insn, frame, facts, failure, instructionIndex, bridges, references, lookups);
+                fieldAccess(code, owner, method, (FieldInsnNode)insn, frame, facts, failure, instructionIndex, bridges,
+                    references, lookups, hierarchy);
             case INVOKESTATIC, INVOKEVIRTUAL, INVOKESPECIAL, INVOKEINTERFACE ->
                 methodCall(code, owner, method, (MethodInsnNode)insn, frame, facts, failure, instructionIndex, bridges,
-                    references, lookups, customIntrinsics);
+                    references, lookups, customIntrinsics, hierarchy);
             case IADD, ISUB, IMUL, IAND, IOR, IXOR, LADD, LSUB, LMUL, LAND, LOR, LXOR -> {
                 boolean wide = op == LADD || op == LSUB || op == LMUL || op == LAND || op == LOR || op == LXOR;
                 String f = wide ? ".j" : ".i";
@@ -639,7 +663,7 @@ public final class MethodCompiler {
                     if (bridges == null) throw new Unsupported("array allocation requires a JVM bridge");
                     MethodNode bridge = bridges.allocateArray(insn, instructionIndex, type);
                     emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                        lookups.slot(instructionIndex));
+                        lookups, lookups.slot(instructionIndex));
                 }
             }
             case CHECKCAST, INSTANCEOF -> {
@@ -650,7 +674,7 @@ public final class MethodCompiler {
                 if (op == INSTANCEOF && object) {
                     line(code, a + ".i = " + a + ".r != NULL;");
                 } else if (op == INSTANCEOF && declaringClass) {
-                    ensureDeclaringClass(code, owner, method, failure);
+                    ensureDeclaringClass(code, owner, method, failure, lookups);
                     // JNI returns true for null, whereas JVM instanceof always returns false.
                     line(code, a + ".i = " + a + ".r != NULL && (*env)->IsInstanceOf(env, " + a + ".r, declaring);");
                     pending(code, failure);
@@ -659,7 +683,7 @@ public final class MethodCompiler {
                     line(code, "if (" + a + ".r == NULL) {");
                     line(code, "    " + a + ".i = 0;");
                     line(code, "} else {");
-                    line(code, "    jclass tested = (*env)->FindClass(env, " + literal(check.desc) + ");");
+                    line(code, "    jclass tested = " + lookups.linkage.lookup(CLASS, check.desc, null) + ";");
                     pending(code, failure);
                     line(code, "    " + a + ".i = (*env)->IsInstanceOf(env, " + a + ".r, tested);");
                     line(code, "    (*env)->DeleteLocalRef(env, tested);");
@@ -669,14 +693,14 @@ public final class MethodCompiler {
                     if (bridges == null) throw new Unsupported("reference type resolution requires a JVM bridge");
                     MethodNode bridge = bridges.typeCheck(check, instructionIndex);
                     emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                        lookups.slot(instructionIndex));
+                        lookups, lookups.slot(instructionIndex));
                 }
             }
             case ATHROW -> {
                 if (bridges == null) throw new Unsupported("explicit throw requires a JVM bridge");
                 MethodNode bridge = bridges.throwException(instructionIndex);
                 emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                    lookups.slot(instructionIndex));
+                    lookups, lookups.slot(instructionIndex));
                 line(code, zeroReturn(result));
             }
             case MONITORENTER -> {
@@ -696,17 +720,39 @@ public final class MethodCompiler {
                         + " with " + dynamic.bsmArgs.length + " static arguments");
                 MethodNode bridge = bridges.dynamic(dynamic, instructionIndex);
                 emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                    lookups.slot(instructionIndex));
+                    lookups, lookups.slot(instructionIndex));
             }
             default -> throw new Unsupported("unsupported operation");
         }
     }
 
 
+    private static final class ReferenceValue extends BasicValue {
+        // Null means that a merge exceeded the limit. Keep using the common type, but do
+        // not add alternatives back on a later merge, including on loop backedges.
+        private final Set<Type> alternatives;
+
+        ReferenceValue(Type type, Set<Type> alternatives) {
+            super(type);
+            this.alternatives = alternatives;
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof ReferenceValue reference && getType().equals(reference.getType())
+                && java.util.Objects.equals(alternatives, reference.alternatives);
+        }
+
+        @Override public int hashCode() {
+            return 31 * getType().hashCode() + java.util.Objects.hashCode(alternatives);
+        }
+    }
+
     /** Keeps exact descriptor types without loading application classes into the tool VM. */
     private static final class TypedVerifier extends BasicVerifier {
+        private static final int MAX_REFERENCE_ALTERNATIVES = 16;
         private final ClassNode owner;
         private final ReferenceHierarchy hierarchy;
+        private final Set<AbstractInsnNode> joinAssignments = new HashSet<>();
 
         TypedVerifier(ClassNode owner, ReferenceHierarchy hierarchy) {
             super(ASM9);
@@ -716,37 +762,53 @@ public final class MethodCompiler {
 
         @Override public BasicValue naryOperation(AbstractInsnNode instruction, List<? extends BasicValue> values)
                 throws AnalyzerException {
-            if (!(instruction instanceof MethodInsnNode call)) return super.naryOperation(instruction, values);
-            boolean constructor = call.getOpcode() == INVOKESPECIAL && call.name.equals("<init>");
-            if (!constructor && !JvmBridges.usesCallBridge(owner, call)) return super.naryOperation(instruction, values);
-            Type[] parameters = Type.getArgumentTypes(call.desc);
-            int firstArgument = call.getOpcode() == INVOKESTATIC ? 0 : 1;
+            Type[] parameters;
+            Type receiver = null;
             ArrayList<BasicValue> checked = null;
-            int start = constructor ? 1 : 0;
-            if (!constructor && call.getOpcode() == INVOKESPECIAL) {
-                validateSpecialCall(call, values.getFirst());
-                // BasicVerifier expects the named owner. The JVM requires the caller type,
-                // which was checked above and will be used in the bridge descriptor.
-                checked = new ArrayList<>(values);
-                checked.set(0, newValue(Type.getObjectType(call.owner)));
-                start = 1;
+            int start = 0;
+            if (instruction instanceof MethodInsnNode call) {
+                boolean constructor = call.getOpcode() == INVOKESPECIAL && call.name.equals("<init>");
+                if (!constructor && !JvmBridges.usesCallBridge(owner, call)) return super.naryOperation(instruction, values);
+                parameters = Type.getArgumentTypes(call.desc);
+                if (call.getOpcode() != INVOKESTATIC) receiver = Type.getObjectType(call.owner);
+                if (call.getOpcode() == INVOKESPECIAL) {
+                    start = 1;
+                    if (!constructor) {
+                        validateSpecialCall(call, values.getFirst());
+                        // BasicVerifier expects the named owner. The JVM requires the caller type,
+                        // which was checked above and will be used in the bridge descriptor.
+                        checked = new ArrayList<>(values);
+                        checked.set(0, newValue(receiver));
+                    }
+                }
+            } else if (instruction instanceof InvokeDynamicInsnNode dynamic) {
+                parameters = Type.getArgumentTypes(dynamic.desc);
+            } else {
+                return super.naryOperation(instruction, values);
             }
+            int firstArgument = receiver == null ? 0 : 1;
             for (int i = start; i < values.size(); i++) {
-                Type expected = i < firstArgument ? Type.getObjectType(call.owner) : parameters[i - firstArgument];
+                Type expected = i < firstArgument ? receiver : parameters[i - firstArgument];
                 BasicValue value = values.get(i);
-                BasicValue operand = widenReference(value, expected);
+                BasicValue operand = widenReference(instruction, value, expected);
                 if (operand == value) continue;
-                // Validate this use only. Later instructions and bridge parameters retain
-                // the original operand type, so the JVM checks the same typed invocation.
                 if (checked == null) checked = new ArrayList<>(values);
                 checked.set(i, operand);
             }
-            return super.naryOperation(instruction, checked == null ? values : checked);
+            BasicValue result = super.naryOperation(instruction, checked == null ? values : checked);
+            if (instruction instanceof MethodInsnNode call && primitiveArrayClone(call))
+                return newValue(Type.getType(call.owner));
+            return result;
         }
 
-        private BasicValue widenReference(BasicValue value, Type expected) {
-            if (value.isReference() && isReferenceType(expected) && !referenceSubtype(value.getType(), expected)
-                && hierarchy.proves(value.getType(), expected)) return newValue(expected);
+        private BasicValue widenReference(AbstractInsnNode instruction, BasicValue value, Type expected) {
+            if (value.isReference() && isReferenceType(expected) && !referenceSubtype(value.getType(), expected)) {
+                if (hierarchy.proves(value.getType(), expected)) return newValue(expected);
+                if (provesAlternatives(value, expected, hierarchy)) {
+                    joinAssignments.add(instruction);
+                    return newValue(expected);
+                }
+            }
             return value;
         }
 
@@ -761,8 +823,8 @@ public final class MethodCompiler {
                 throw new AnalyzerException(call, "invokespecial receiver is not assignable to the caller class");
         }
         @Override public BasicValue newValue(Type type) {
-            if (type != null && (type.getSort() == Type.ARRAY || type.getSort() == Type.OBJECT || isNarrow(type)))
-                return new BasicValue(type);
+            if (type != null && isReferenceType(type)) return new ReferenceValue(type, Set.of(type));
+            if (isNarrow(type)) return new BasicValue(type);
             return super.newValue(type);
         }
         @Override public BasicValue copyOperation(AbstractInsnNode insn, BasicValue value) throws AnalyzerException {
@@ -779,8 +841,8 @@ public final class MethodCompiler {
         }
         @Override public BasicValue unaryOperation(AbstractInsnNode insn, BasicValue value) throws AnalyzerException {
             if (insn instanceof FieldInsnNode field) {
-                if (insn.getOpcode() == PUTSTATIC) value = widenReference(value, Type.getType(field.desc));
-                if (insn.getOpcode() == GETFIELD) value = widenReference(value, Type.getObjectType(field.owner));
+                if (insn.getOpcode() == PUTSTATIC) value = widenReference(insn, value, Type.getType(field.desc));
+                if (insn.getOpcode() == GETFIELD) value = widenReference(insn, value, Type.getObjectType(field.owner));
             }
             BasicValue result = super.unaryOperation(insn, value);
             return switch (insn.getOpcode()) {
@@ -793,8 +855,8 @@ public final class MethodCompiler {
         @Override public BasicValue binaryOperation(AbstractInsnNode insn, BasicValue left, BasicValue right) throws AnalyzerException {
             if (insn.getOpcode() == PUTFIELD) {
                 var field = (FieldInsnNode) insn;
-                left = widenReference(left, Type.getObjectType(field.owner));
-                right = widenReference(right, Type.getType(field.desc));
+                left = widenReference(insn, left, Type.getObjectType(field.owner));
+                right = widenReference(insn, right, Type.getType(field.desc));
             }
             BasicValue result = super.binaryOperation(insn, left, right);
             return switch (insn.getOpcode()) {
@@ -806,7 +868,7 @@ public final class MethodCompiler {
         }
         @Override public void returnOperation(AbstractInsnNode insn, BasicValue value, BasicValue expected)
                 throws AnalyzerException {
-            if (insn.getOpcode() == ARETURN && expected != null) value = widenReference(value, expected.getType());
+            if (insn.getOpcode() == ARETURN && expected != null) value = widenReference(insn, value, expected.getType());
             super.returnOperation(insn, value, expected);
         }
         @Override public BasicValue ternaryOperation(AbstractInsnNode insn, BasicValue array, BasicValue index,
@@ -829,8 +891,15 @@ public final class MethodCompiler {
         @Override protected BasicValue getElementValue(BasicValue value) throws AnalyzerException {
             Type type = value.getType();
             if (type != null && isNull(type)) return value;
-            if (type != null && type.getSort() == Type.ARRAY)
-                return newValue(arrayComponent(type));
+            if (type != null && type.getSort() == Type.ARRAY) {
+                Type component = arrayComponent(type);
+                if (value instanceof ReferenceValue reference && reference.alternatives != null) {
+                    var elements = new HashSet<Type>();
+                    for (Type alternative : reference.alternatives) elements.add(arrayComponent(alternative));
+                    return new ReferenceValue(component, Set.copyOf(elements));
+                }
+                return new ReferenceValue(component, null);
+            }
             throw new AnalyzerException(null, "array operand requires a proven array type");
         }
         @Override protected boolean isSubTypeOf(BasicValue value, BasicValue expected) {
@@ -845,8 +914,19 @@ public final class MethodCompiler {
         @Override public BasicValue merge(BasicValue left, BasicValue right) {
             if (left.equals(right)) return left;
             if (isStackInt(left.getType()) && isStackInt(right.getType())) return BasicValue.INT_VALUE;
-            if (left.isReference() && right.isReference())
-                return newValue(mergeReferenceTypes(left.getType(), right.getType()));
+            if (left.isReference() && right.isReference()) {
+                if (isNull(left.getType())) return right;
+                if (isNull(right.getType())) return left;
+                Type common = mergeReferenceTypes(left.getType(), right.getType(), hierarchy);
+                if (left instanceof ReferenceValue first && first.alternatives != null
+                    && right instanceof ReferenceValue second && second.alternatives != null) {
+                    var joined = new HashSet<>(first.alternatives);
+                    joined.addAll(second.alternatives);
+                    if (joined.size() <= MAX_REFERENCE_ALTERNATIVES)
+                        return new ReferenceValue(common, Set.copyOf(joined));
+                }
+                return new ReferenceValue(common, null);
+            }
             return BasicValue.UNINITIALIZED_VALUE;
         }
     }
@@ -886,10 +966,12 @@ public final class MethodCompiler {
         return Type.INT_TYPE.equals(type) || isNarrow(type);
     }
 
-    private static boolean referenceSubtype(Type actual, Type expected) {
+    static boolean referenceSubtype(Type actual, Type expected) {
         if (actual.equals(expected) || isNull(actual)) return true;
         if (expected.equals(OBJECT_TYPE)) return true;
-        if (actual.getSort() == Type.ARRAY && expected.getSort() == Type.ARRAY) {
+        if (actual.getSort() == Type.ARRAY) {
+            if (expected.getSort() != Type.ARRAY)
+                return expected.equals(CLONEABLE_TYPE) || expected.equals(SERIALIZABLE_TYPE);
             Type left = arrayComponent(actual);
             Type right = arrayComponent(expected);
             if (isReferenceType(left) && isReferenceType(right))
@@ -898,21 +980,47 @@ public final class MethodCompiler {
         return false;
     }
 
-    private static Type bridgeParameter(Type expected, Type actual) {
-        return isReferenceType(expected) && !referenceSubtype(actual, expected) ? actual : expected;
+    private static boolean provesAlternatives(BasicValue value, Type expected, ReferenceHierarchy hierarchy) {
+        if (!(value instanceof ReferenceValue reference) || reference.alternatives == null
+            || reference.alternatives.size() < 2) return false;
+        for (Type candidate : reference.alternatives)
+            if (!referenceSubtype(candidate, expected) && !hierarchy.proves(candidate, expected)) return false;
+        return true;
     }
 
-    private static Type mergeReferenceTypes(Type left, Type right) {
+    private static Type bridgeParameter(Type expected, BasicValue value, ReferenceHierarchy hierarchy) {
+        Type actual = value.getType();
+        if (!isReferenceType(expected) || referenceSubtype(actual, expected)) return expected;
+        return bridgeType(expected, value, hierarchy);
+    }
+
+    private static Type bridgeReceiver(String owner, BasicValue value, ReferenceHierarchy hierarchy) {
+        return bridgeType(Type.getObjectType(owner), value, hierarchy);
+    }
+
+    private static Type bridgeType(Type expected, BasicValue value, ReferenceHierarchy hierarchy) {
+        Type actual = value.getType();
+        // Preserve the original narrower descriptor whenever it is sufficient, including
+        // the reference required by JVM protected-access checks on the receiver.
+        if (provesAlternatives(value, expected, hierarchy)
+            && !referenceSubtype(actual, expected) && !hierarchy.proves(actual, expected)) return expected;
+        return actual;
+    }
+
+    private static Type mergeReferenceTypes(Type left, Type right, ReferenceHierarchy hierarchy) {
         if (left.equals(right) || isNull(right)) return left;
         if (isNull(left)) return right;
+        if (left.getSort() == Type.OBJECT && right.getSort() == Type.OBJECT)
+            return Type.getObjectType(hierarchy.commonSuperclass(left.getInternalName(), right.getInternalName()));
         if (left.getSort() == Type.ARRAY && right.getSort() == Type.ARRAY) {
             Type leftComponent = arrayComponent(left);
             Type rightComponent = arrayComponent(right);
-            // If both arrays contain references, their component types have a
-            // safe common supertype even when neither component class is available.
+            // Reference array covariance preserves the merged component type.
             if (isReferenceType(leftComponent) && isReferenceType(rightComponent))
-                return Type.getType("[" + mergeReferenceTypes(leftComponent, rightComponent).getDescriptor());
+                return Type.getType("[" + mergeReferenceTypes(leftComponent, rightComponent, hierarchy).getDescriptor());
         }
+        if (referenceSubtype(left, right)) return right;
+        if (referenceSubtype(right, left)) return left;
         return OBJECT_TYPE;
     }
 
@@ -929,11 +1037,11 @@ public final class MethodCompiler {
     }
 
     private static void ensureDeclaringClass(StringBuilder code, ClassNode owner, MethodNode method,
-                                             Supplier<String> failure) {
+                                             Supplier<String> failure, CallLookups lookups) {
         if ((method.access & ACC_STATIC) != 0) return;
         // This local reference belongs to the native invocation and survives its JVM callbacks.
         line(code, "if (declaring == NULL) {");
-        line(code, "declaring = (*env)->FindClass(env, " + literal(owner.name) + ");");
+        line(code, "declaring = " + lookups.linkage.lookup(CLASS, owner.name, null) + ";");
         pending(code, failure);
         line(code, "}");
     }
@@ -955,7 +1063,13 @@ public final class MethodCompiler {
 
     private static boolean isIdentityCast(ClassNode owner, TypeInsnNode check, Type receiver) {
         return check.desc.equals("java/lang/Object") || (check.desc.equals(owner.name)
-            && (isNull(receiver) || Type.getObjectType(owner.name).equals(receiver)));
+            && (isNull(receiver) || Type.getObjectType(owner.name).equals(receiver)))
+            || (isPrimitiveArray(check.desc) && referenceSubtype(receiver, Type.getType(check.desc)));
+    }
+
+    private static boolean primitiveArrayClone(MethodInsnNode call) {
+        return call.getOpcode() == INVOKEVIRTUAL && !call.itf && call.name.equals("clone")
+            && call.desc.equals("()Ljava/lang/Object;") && isPrimitiveArray(call.owner);
     }
 
     private static int referenceCapacity(ClassNode owner, MethodNode method, Frame<BasicValue>[] frames, JvmBridges bridges) {
@@ -1074,7 +1188,7 @@ public final class MethodCompiler {
         line(code, "}");
     }
 
-    private static String narrowed(Type type, String expression) {
+    static String narrowed(Type type, String expression) {
         return switch (type.getSort()) {
             case Type.BOOLEAN -> "(jboolean)((uint32_t)(" + expression + ") & 1U)";
             case Type.BYTE -> "(jbyte)narrow_i(" + expression + ", 255U, 128U)";
@@ -1084,7 +1198,7 @@ public final class MethodCompiler {
         };
     }
 
-    private static String suffix(Type type) {
+    static String suffix(Type type) {
         return switch (type.getSort()) {
             case Type.VOID -> "Void";
             case Type.BOOLEAN -> "Boolean";
@@ -1099,23 +1213,10 @@ public final class MethodCompiler {
         };
     }
 
-    private static String literal(String value) {
-        // JNI takes modified UTF-8. Octal escapes prevent adjacent digits extending an escape.
-        var encoded = new StringBuilder("\"");
-        for (int i = 0; i < value.length(); i++) {
-            int c = value.charAt(i);
-            if (c >= 1 && c <= 127) encoded.append(String.format("\\%03o", c));
-            else if (c <= 2047) {
-                encoded.append(String.format("\\%03o\\%03o", 0xc0 | (c >> 6), 0x80 | (c & 63)));
-            } else encoded.append(String.format("\\%03o\\%03o\\%03o", 0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)));
-        }
-        return encoded.append('"').toString();
-    }
-
     private static void fieldAccess(StringBuilder code, ClassNode owner, MethodNode method, FieldInsnNode insn,
                                     Frame<BasicValue> frame, Frame<BasicValue> facts, Supplier<String> failure,
                                     int instructionIndex, JvmBridges bridges,
-                                    ReferenceResult references, CallLookups lookups) throws Unsupported {
+                                    ReferenceResult references, CallLookups lookups, ReferenceHierarchy hierarchy) throws Unsupported {
         boolean statik = insn.getOpcode() == GETSTATIC || insn.getOpcode() == PUTSTATIC;
         boolean store = insn.getOpcode() == PUTFIELD || insn.getOpcode() == PUTSTATIC;
         int depth = frame.getStackSize();
@@ -1129,20 +1230,19 @@ public final class MethodCompiler {
         Type type = Type.getType(insn.desc);
         if (JvmBridges.usesFieldBridge(declaration)) {
             if (bridges == null) throw new Unsupported("symbolic and volatile field operations require a JVM bridge");
-            Type receiver = statik ? null : frame.getStack(depth - (store ? 2 : 1)).getType();
-            Type value = store ? bridgeParameter(type, frame.getStack(depth - 1).getType()) : null;
+            Type receiver = statik ? null : bridgeReceiver(insn.owner, frame.getStack(depth - (store ? 2 : 1)), hierarchy);
+            Type value = store ? bridgeParameter(type, frame.getStack(depth - 1), hierarchy) : null;
             MethodNode bridge = bridges.field(insn, instructionIndex, receiver, value);
             emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                lookups.slot(instructionIndex));
+                lookups, lookups.slot(instructionIndex));
             return;
         }
         int receiverIndex = depth - (store ? 2 : 1);
         String receiver = statik ? "declaring" : stack(receiverIndex) + ".r";
         if (!statik && !NonNullValues.at(facts, receiverIndex)) nullCheck(code, receiver, failure);
         line(code, "{");
-        ensureDeclaringClass(code, owner, method, failure);
-        String lookup = "(*env)->Get" + (statik ? "Static" : "") + "FieldID(env, declaring, "
-            + literal(insn.name) + ", " + literal(insn.desc) + ");";
+        ensureDeclaringClass(code, owner, method, failure, lookups);
+        String lookup = lookups.linkage.lookup(statik ? STATIC_FIELD : FIELD, insn.name, insn.desc) + ";";
         emitMemberLookup(code, "jfieldID", lookup, lookups.memberSlot(instructionIndex, MemberLookup.field(insn)), failure);
         String api = (store ? "Set" : "Get") + (statik ? "Static" : "") + suffix(type) + "Field";
         String call = "(*env)->" + api + "(env, " + receiver + ", member" +
@@ -1160,8 +1260,13 @@ public final class MethodCompiler {
     private static void methodCall(StringBuilder code, ClassNode owner, MethodNode method, MethodInsnNode insn,
                                    Frame<BasicValue> frame, Frame<BasicValue> facts, Supplier<String> failure,
                                    int instructionIndex, JvmBridges bridges,
-                                    ReferenceResult references, CallLookups lookups, CustomIntrinsics customIntrinsics) throws Unsupported {
+                                    ReferenceResult references, CallLookups lookups, CustomIntrinsics customIntrinsics,
+                                    ReferenceHierarchy hierarchy) throws Unsupported {
         if (insn.name.startsWith("<")) throw new Unsupported("constructor calls require uninitialized-object tracking");
+        if (primitiveArrayClone(insn)) {
+            primitiveArrayClone(code, frame, facts, failure, references, lookups, instructionIndex);
+            return;
+        }
         if (insn.getOpcode() == INVOKEVIRTUAL && !insn.itf && insn.owner.equals("java/lang/String")
             && (insn.name.equals("length") && insn.desc.equals("()I")
                 || insn.name.equals("isEmpty") && insn.desc.equals("()Z"))) {
@@ -1206,10 +1311,11 @@ public final class MethodCompiler {
                 throw new Unsupported("call resolution requires a JVM bridge");
             Type[] parameters = Type.getArgumentTypes(insn.desc);
             int firstArgument = frame.getStackSize() - parameters.length;
-            Type receiver = insn.getOpcode() == INVOKESTATIC ? null : frame.getStack(firstArgument - 1).getType();
+            Type receiver = insn.getOpcode() == INVOKESTATIC ? null
+                : bridgeReceiver(insn.owner, frame.getStack(firstArgument - 1), hierarchy);
             if (insn.getOpcode() == INVOKESPECIAL) receiver = Type.getObjectType(owner.name);
             for (int i = 0; i < parameters.length; i++)
-                parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i).getType());
+                parameters[i] = bridgeParameter(parameters[i], frame.getStack(firstArgument + i), hierarchy);
             MethodNode bridge = bridges.call(insn, instructionIndex, receiver, parameters);
             var custom = insn.owner.equals(owner.name) ? null : customIntrinsics.mapping(insn);
             String intrinsic = custom == null ? integerIntrinsic(insn, firstArgument) : null;
@@ -1242,7 +1348,7 @@ public final class MethodCompiler {
             }
             // The first successful call at each loop site performs JVM linkage and class initialization.
             emitCall(code, owner, method, bridge.name, bridge.desc, frame, failure, references, true, false,
-                ready == null ? lookups.slot(instructionIndex) : null);
+                lookups, ready == null ? lookups.slot(instructionIndex) : null);
             if (ready != null) {
                 line(code, "    " + ready + " = JNI_TRUE;");
                 line(code, "}");
@@ -1259,7 +1365,30 @@ public final class MethodCompiler {
         boolean nonNull = !statik && NonNullValues.at(facts, frame.getStackSize() - Type.getArgumentCount(insn.desc) - 1);
         emitCall(code, owner, method, insn.name, insn.desc, frame, failure, references, statik,
             !statik && (declaration.access & ACC_PRIVATE) != 0,
-            lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
+            lookups, lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
+    }
+
+    private static void primitiveArrayClone(StringBuilder code, Frame<BasicValue> frame, Frame<BasicValue> facts,
+                                            Supplier<String> failure, ReferenceResult references, CallLookups lookups,
+                                            int instructionIndex) {
+        int receiver = frame.getStackSize() - 1;
+        String value = stack(receiver) + ".r";
+        if (!NonNullValues.at(facts, receiver)) nullCheck(code, value, failure);
+        line(code, "{");
+        String cache = lookups.slot(instructionIndex);
+        line(code, "jmethodID member" + (cache == null ? ";" : " = " + cache + ";"));
+        line(code, cache == null ? "{" : "if (member == NULL) {");
+        // Primitive array classes introduce no application linkage. Object.clone copies
+        // the JVM array itself and can reuse the bootstrap method ID in later iterations.
+        line(code, "jclass declaring = " + lookups.linkage.lookup(CLASS, "java/lang/Object", null) + ";");
+        pending(code, failure);
+        line(code, "member = " + lookups.linkage.lookup(METHOD, "clone", "()Ljava/lang/Object;") + ";");
+        line(code, "(*env)->DeleteLocalRef(env, declaring);");
+        pending(code, failure);
+        if (cache != null) line(code, cache + " = member;");
+        line(code, "}");
+        emitReferenceResult(code, value, "(*env)->CallObjectMethodA(env, " + value + ", member, NULL)", failure, references);
+        line(code, "}");
     }
 
     private static PrimitiveIntrinsics.Lowering customIntrinsic(CustomIntrinsics.Mapping mapping,
@@ -1319,19 +1448,19 @@ public final class MethodCompiler {
 
     private static void emitCall(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
                                  Frame<BasicValue> frame, Supplier<String> failure, ReferenceResult references,
-                                 boolean statik, boolean nonvirtual, String cache) throws Unsupported {
-        emitCall(code, owner, method, name, descriptor, frame, failure, references, statik, nonvirtual, cache, 0);
+                                 boolean statik, boolean nonvirtual, CallLookups lookups, String cache) throws Unsupported {
+        emitCall(code, owner, method, name, descriptor, frame, failure, references, statik, nonvirtual, lookups, cache, 0);
     }
 
     private static void emitCall(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
                                  Frame<BasicValue> frame, Supplier<String> failure, ReferenceResult references,
-                                 boolean statik, boolean nonvirtual, String cache, int resultOffset) throws Unsupported {
-        emitCall(code, owner, method, name, descriptor, frame, failure, references, statik, nonvirtual, cache, resultOffset, false);
+                                 boolean statik, boolean nonvirtual, CallLookups lookups, String cache, int resultOffset) throws Unsupported {
+        emitCall(code, owner, method, name, descriptor, frame, failure, references, statik, nonvirtual, lookups, cache, resultOffset, false);
     }
 
     private static void emitCall(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
                                  Frame<BasicValue> frame, Supplier<String> failure, ReferenceResult references,
-                                 boolean statik, boolean nonvirtual, String cache, int resultOffset, boolean nonNull)
+                                 boolean statik, boolean nonvirtual, CallLookups lookups, String cache, int resultOffset, boolean nonNull)
             throws Unsupported {
         Type[] parameters = Type.getArgumentTypes(descriptor);
         int base = frame.getStackSize() - parameters.length - (statik ? 0 : 1);
@@ -1343,21 +1472,20 @@ public final class MethodCompiler {
                 && !(Type.SHORT_TYPE.equals(parameter) && Type.BYTE_TYPE.equals(actual)))
                 throw new Unsupported("argument " + (i + 1) + " is not proven to fit JNI descriptor " + parameter);
         }
-        emitInvocation(code, owner, method, name, descriptor, failure, references, statik, nonvirtual, cache,
+        emitInvocation(code, owner, method, name, descriptor, failure, references, statik, nonvirtual, lookups, cache,
             statik ? "declaring" : stack(base) + ".r", base + resultOffset,
             argument -> stack(base + (statik ? 0 : 1) + argument), nonNull);
     }
 
     private static void emitInvocation(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
                                        Supplier<String> failure, ReferenceResult references, boolean statik, boolean nonvirtual,
-                                       String cache, String receiver, int resultSlot, IntFunction<String> argumentSlot, boolean nonNull) {
+                                       CallLookups lookups, String cache, String receiver, int resultSlot, IntFunction<String> argumentSlot, boolean nonNull) {
         Type returned = Type.getReturnType(descriptor);
         Type[] parameters = Type.getArgumentTypes(descriptor);
         if (!statik && !nonNull) nullCheck(code, receiver, failure);
         line(code, "{");
-        ensureDeclaringClass(code, owner, method, failure);
-        String lookup = "(*env)->Get" + (statik ? "Static" : "") + "MethodID(env, declaring, "
-            + literal(name) + ", " + literal(descriptor) + ");";
+        ensureDeclaringClass(code, owner, method, failure, lookups);
+        String lookup = lookups.linkage.lookup(statik ? STATIC_METHOD : METHOD, name, descriptor) + ";";
         emitMemberLookup(code, "jmethodID", lookup, cache, failure);
         line(code, "jvalue arguments[" + Math.max(1, parameters.length) + "] = {{0}};");
         for (int i = 0; i < parameters.length; i++) {
@@ -1568,9 +1696,7 @@ public final class MethodCompiler {
                 if (x <= -0x1p63) return INT64_MIN;
                 return (jlong)x;
             }
-            static inline jint match_exception(JNIEnv *env, jclass declaring, jthrowable caught, const char *name) {
-                jmethodID match = (*env)->GetStaticMethodID(env, declaring, name, "(Ljava/lang/Throwable;)I");
-                if ((*env)->ExceptionCheck(env)) return -1;
+            static inline jint match_exception(JNIEnv *env, jclass declaring, jthrowable caught, jmethodID match) {
                 jvalue argument = {.l = caught};
                 return (*env)->CallStaticIntMethodA(env, declaring, match, &argument);
             }

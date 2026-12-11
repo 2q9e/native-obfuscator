@@ -75,6 +75,7 @@ public final class Main {
                 --max-jvm-bridge-instructions N  Limit generated Java bridge code per selected input method.
                 --allow-custom-invokedynamic  Keep eligible third-party dynamic calls and constants in JVM bridges.
                 --outline-constructors        Convert eligible constructor suffixes to native helpers.
+                --pin-default-serial-uid     Preserve a provable default UID when converting serializable classes.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
 
@@ -499,7 +500,7 @@ public final class Main {
         return 0;
     }
 
-    private record Coverage(Protector.Config config, Set<String> methods) {}
+    private record Coverage(Protector.Config config, Set<String> methods, Set<String> vmMethods) {}
 
     private static final class SelectionSummary {
         int inputMethods;
@@ -543,14 +544,17 @@ public final class Main {
         int count;
         try {
             var expected = new java.util.TreeSet<String>();
+            var vmMethods = new java.util.HashSet<String>();
             count = runProtection(config.withOutput(candidate), gson, decision -> {
                 selection.record(decision);
                 if (decision.result().equals("selected")) expected.add(decision.method());
+                if (decision.result().equals("native-vm-selected")) vmMethods.add(decision.method());
             });
             report = Workflow.verify(config.input(), candidate, expected, targetKeys(config.targets()),
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
                 config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(), config.intrinsicPolicy());
+                config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
+                config.intrinsicPolicy(), vmMethods, config.pinDefaultSerialUid());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -638,7 +642,8 @@ public final class Main {
         return Workflow.verify(config.input(), staged, coverage.methods, verificationTargets(config),
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
             config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
-            config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(), config.intrinsicPolicy());
+            config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
+            config.intrinsicPolicy(), coverage.vmMethods(), config.pinDefaultSerialUid());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)
@@ -660,11 +665,12 @@ public final class Main {
             throws IOException, InterruptedException {
         Protector.Config config = ProtectionOptions.resolve(parsed.coverage());
         var eligible = new java.util.TreeSet<String>();
-        var decisions = new ArrayList<Protector.Decision>();
-        runProtection(config, gson, decisions::add);
-        decisions.stream().filter(decision -> decision.result().equals("eligible"))
-            .map(Protector.Decision::method).forEach(eligible::add);
-        return new Coverage(config, Set.copyOf(eligible));
+        var vmMethods = new java.util.HashSet<String>();
+        runProtection(config, gson, decision -> {
+            if (decision.result().equals("eligible")) eligible.add(decision.method());
+            if (decision.result().equals("native-vm-eligible")) vmMethods.add(decision.method());
+        });
+        return new Coverage(config, Set.copyOf(eligible), Set.copyOf(vmMethods));
     }
 
     private static String required(Map<String, String> options, String key) {

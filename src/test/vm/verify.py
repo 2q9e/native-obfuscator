@@ -60,9 +60,13 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         "VirtualFixture#vmPair(II)I", "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
         "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
         "VirtualFixture#vmWideDivide(JJ)J", "VirtualFixture#vmWideRemainder(JJ)J", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
+        "VirtualFixture#vmInstance(IJ)J", "VirtualFixture#vmSynchronized(I)I", "VirtualFixture#vmVoid(I)V",
+        "VirtualFixture#vmStateful(JFDI)J", "VirtualFixture#vmInstanceState(I)J",
         *(f"VirtualFixture#vm{name}(I)I" for name in ("Byte", "Char", "Short", "Increment")),
         *(f"StackFixture#vm{name}(IIII)I" for name in
           ("Nop", "Pop", "Pop2", "Swap", "Dup", "DupX1", "DupX2", "Dup2", "Dup2X1", "Dup2X2")),
+        *(f"StackFixture#vmWide{name}(JDII)J" for name in
+          ("Pop2", "DupX2", "Dup2", "Dup2X1", "Dup2X2Bottom", "Dup2X2Top", "Dup2X2Both")),
         "StackFixture#vmRawReturnZ(I)Z", "StackFixture#vmRawReturnB(I)B",
         "StackFixture#vmRawReturnC(I)C", "StackFixture#vmRawReturnS(I)S",
     }
@@ -107,15 +111,32 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
 
     jni_only = "VirtualFixture#unsupportedCall(I)I"
     pair = "VirtualFixture#vmPair(II)I"
+    member = "VirtualFixture#vmStateful(JFDI)J"
+    volatile_member = "VirtualFixture#unsupportedVolatile()I"
     coverage = run(tool, "analyze", "--input", original, "--compare-native-vm", "--native-vm-seed", seed,
-                   "--include", pair, "--include", jni_only)
+                   "--include", pair, "--include", jni_only, "--include", member, "--include", volatile_member)
     *methods, summary = map(json.loads, coverage.stdout.splitlines())
     compared = {row["method"]: row for row in methods}
     assert summary["status"] == "native-coverage-compared"
-    assert summary["bothEligible"] == 1 and summary["jniOnly"] == 1, summary
+    assert summary["bothEligible"] == 3 and summary["jniOnly"] == 1, summary
     assert compared[pair]["vm"]["result"] == "eligible" and "bridges" in compared[pair]["jni"]
     assert compared[jni_only]["vm"]["result"] == "retained"
     assert compared[jni_only]["vm"]["reason"] in summary["vmRejections"]
+    assert compared[member]["vm"]["result"] == "eligible"
+    assert compared[volatile_member]["vm"]["result"] == "eligible"
+    assert compared[volatile_member]["vm"]["bridges"]["operations"]["fieldAccesses"] == 1
+
+    encrypted_options = [*common, "--native-string-seed", "42"]
+    encrypted = work / "vm-encrypted.jar"
+    result = run(tool, "harden", *encrypted_options, "--output", encrypted)
+    assert vm_methods(result) == selected
+    assert any(row.get("method") == member and row.get("result") == "native-lookup-protected"
+               for row in map(json.loads, result.stdout.splitlines()))
+    run(tool, "verify", *encrypted_options, "--staged", encrypted)
+    assert run(jdk / "java", *native_opts, "-jar", encrypted, "native").stdout == baseline
+    with ZipFile(encrypted) as archive:
+        image = archive.read(next(name for name in archive.namelist() if name.endswith((".so", ".dll", ".dylib"))))
+        assert b"vmMemberNumericContributions" not in image
 
     zero_config = work / "vm-ratio-zero.json"
     zero_settings = json.loads(config.read_text(encoding="utf-8"))

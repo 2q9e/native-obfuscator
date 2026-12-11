@@ -146,7 +146,7 @@ final class Workflow {
             throws IOException, InterruptedException {
         return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
             markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, nativeBundle,
-            nativeStringSeed, false, null, false, null);
+            nativeStringSeed, false, null, false, null, Set.of(), false);
     }
 
     static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
@@ -154,7 +154,8 @@ final class Workflow {
                                      int markers, long markerSeed, AnalysisConfig analysis, String clang,
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
                                      JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed,
-                                     boolean customDynamic, byte[] vmPolicy, boolean outlineConstructors, byte[] intrinsicPolicy)
+                                     boolean customDynamic, byte[] vmPolicy, boolean outlineConstructors, byte[] intrinsicPolicy,
+                                     Set<String> expectedVmMethods, boolean pinDefaultSerialUid)
             throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
@@ -236,7 +237,7 @@ final class Workflow {
         }
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy,
-            customDynamic, outlineConstructors);
+            customDynamic, outlineConstructors, nativeStringSeed, expectedVmMethods, pinDefaultSerialUid);
         var layout = analysis.enabled() ? AnalysisNames.from(originalEntries, analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),
             generation.classes().keySet(), layout);
@@ -471,7 +472,7 @@ final class Workflow {
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
                         "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy,
-                        nativeStringSeed, customDynamic, outlineConstructors);
+                        nativeStringSeed, customDynamic, outlineConstructors, expectedVmMethods, pinDefaultSerialUid);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
                     if (jvmCandidates.entries().contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass, jvmCandidates.archiveNames()).bytes();
                     if (!sameClass(expectedClass, actual))

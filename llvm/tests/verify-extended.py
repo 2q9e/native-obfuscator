@@ -108,22 +108,28 @@ def test(args, work):
         expected = {"flags": "skipped_flags", "width": "skipped_type",
                     "vector": "skipped_type", "optnone": "skipped_optnone",
                     "naked": "skipped_unsafe_control_flow"}
+        no_candidates = ["identity", "exact"]
         if pass_name == "native-mix":
             expected.update({name: "skipped_undefined" for name in ("unknown", "undef", "poison")})
             expected["disjoint"] = "skipped_flags"
+            expected.update(shift_no_wrap="skipped_flags", shift_exact="skipped_flags",
+                            shift_undefined_count="skipped_undefined")
+            assert reports["method_shift_oversized"]["transformed"] == 1
+            simplified, _ = run(opt, "-passes=instcombine,verify", "-S", output, "-o", "-")
+            assert "ret i32 poison" in function_bodies(simplified)["method_shift_oversized"]
         else:
             expected.update({name: "skipped_unsafe_control_flow" for name in UNSAFE_ROUTE})
             expected.update(unknown="skipped_guard", constant="skipped_guard",
                             address_taken="skipped_unsafe_blocks")
+            no_candidates.extend(("disjoint", "shift_no_wrap", "shift_exact",
+                                  "shift_undefined_count", "shift_oversized"))
         for name, reason in expected.items():
             assert reports[f"method_{name}"][reason] == 1, (pass_name, name, reason)
-        excluded = [f"method_{name}" for name in (*expected, "identity", "exact")]
-        if pass_name == "native-route":
-            excluded.append("method_disjoint")
+        excluded = [f"method_{name}" for name in (*expected, *no_candidates)]
         for name in (*excluded, "unselected"):
             assert original[name] == rejected[name], (pass_name, name)
-        for name in ("method_identity", "method_exact"):
-            assert reports[name]["candidates"] == 0
+        for name in no_candidates:
+            assert reports[f"method_{name}"]["candidates"] == 0
         assert reports["method_frozen"]["transformed"] == 1
         if pass_name == "native-route":
             assert reports["method_undef"]["transformed"] == 1
@@ -311,9 +317,9 @@ def test_compare(args, work, tool, driver, triple):
     for seed in (42, 43):
         output = work / f"compare-{seed}.bc"
         reports, totals = rewrite(seed, output)
-        assert totals["eligible"] == totals["transformed"] == 33, totals
+        assert totals["eligible"] == totals["transformed"] == 34, totals
         assert reports["method_shared"]["skipped_guard"] == 1
-        assert reports["method_constant"]["skipped_guard"] == 1
+        assert reports["method_constant"]["transformed"] == 1
         assert reports["method_same_sign"]["skipped_flags"] == 1
         assert reports["method_pointer"]["skipped_type"] == 1
         ir, _ = run(tool("opt"), "-S", output, "-o", "-")
@@ -328,6 +334,8 @@ def test_compare(args, work, tool, driver, triple):
             if name == "method_compare_loop":
                 assert after.count("freeze i32") == 2
                 assert "[ %next, %native.compare.join ]" in after
+            elif name == "method_constant":
+                assert after.count("freeze i32") == 1, name
             else:
                 assert " freeze " not in after, name
         variants.append(output)
@@ -404,7 +412,7 @@ def test_compare(args, work, tool, driver, triple):
 
     disabled = work / "compare-disabled.bc"
     _, totals = rewrite(42, disabled, cap=0)
-    assert totals["transformed"] == 0 and totals["skipped_cap"] == 33
+    assert totals["transformed"] == 0 and totals["skipped_cap"] == 34
     disabled_ir, _ = run(tool("opt"), "-S", disabled, "-o", "-")
     assert disabled_ir.splitlines()[1:] == original.splitlines()[1:]
     repeated = work / "compare-repeat.bc"

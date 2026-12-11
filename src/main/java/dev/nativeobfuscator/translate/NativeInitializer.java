@@ -1,12 +1,14 @@
 package dev.nativeobfuscator.translate;
 
-import java.util.BitSet;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
-import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.BasicInterpreter;
+import org.objectweb.asm.tree.analysis.Frame;
 
 import static org.objectweb.asm.Opcodes.*;
 
@@ -30,19 +32,11 @@ public final class NativeInitializer {
         while (terminal != null && terminal.getOpcode() < 0) terminal = terminal.getPrevious();
         if (terminal == null || terminal.getOpcode() != RETURN)
             throw unsupported("requires a field store followed by return");
-        int returnIndex = instructions.indexOf(terminal);
 
-        // Forward edges let us check reachability in instruction order. MethodCompiler verifies the
-        // types of stack operands and locals on both sides of a merge before lowering them.
-        var targets = new BitSet();
-        boolean reachable = true;
         boolean stored = false;
         for (var instruction : instructions) {
-            int index = instructions.indexOf(instruction);
-            reachable |= targets.get(index);
             int opcode = instruction.getOpcode();
             if (opcode < 0) continue;
-            if (!reachable) throw unsupported("contains unreachable instructions");
             if ((opcode == GETSTATIC || opcode == PUTSTATIC) && instruction instanceof FieldInsnNode access) {
                 var field = JvmBridges.declaredField(owner, access);
                 int sort = Type.getType(access.desc).getSort();
@@ -50,14 +44,8 @@ public final class NativeInitializer {
                         != (ACC_PRIVATE | ACC_STATIC) || sort < Type.BOOLEAN || sort > Type.DOUBLE)
                     throw unsupported("only own private mutable nonvolatile primitive fields are supported");
                 stored |= opcode == PUTSTATIC;
-            } else if (instruction instanceof JumpInsnNode jump && primitiveBranch(opcode)) {
-                int target = instructions.indexOf(jump.label);
-                if (target <= index || target >= returnIndex)
-                    throw unsupported("branches must target a later instruction through the final return");
-                targets.set(target);
-                reachable = opcode != GOTO;
             } else if (opcode == RETURN) {
-                if (index != returnIndex) throw unsupported("requires a single final return");
+                if (instruction != terminal) throw unsupported("requires a single final return");
             } else if (!(opcode == LDC && instruction instanceof LdcInsnNode literal
                     && (literal.cst instanceof Integer || literal.cst instanceof Long
                         || literal.cst instanceof Float || literal.cst instanceof Double))
@@ -66,14 +54,22 @@ public final class NativeInitializer {
             }
         }
         if (!stored) throw unsupported("requires a field store followed by return");
+        checkReachability(owner, method);
     }
 
-    private static boolean primitiveBranch(int opcode) {
-        return switch (opcode) {
-            case IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE, IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE, IF_ICMPGT,
-                IF_ICMPLE, GOTO -> true;
-            default -> false;
-        };
+    private static void checkReachability(ClassNode owner, MethodNode method) throws MethodCompiler.Unsupported {
+        // Follow both jump and switch edges to a fixed point, including loop backedges.
+        // MethodCompiler verifies exact stack types and local types before lowering.
+        final Frame<?>[] frames;
+        try {
+            frames = new Analyzer<>(new BasicInterpreter()).analyze(owner.name, method);
+        } catch (AnalyzerException | RuntimeException failure) {
+            throw unsupported("bytecode verification failed: " + failure.getMessage());
+        }
+        for (int i = 0; i < frames.length; i++) {
+            if (frames[i] == null && method.instructions.get(i).getOpcode() >= 0)
+                throw unsupported("contains unreachable instructions");
+        }
     }
 
     private static boolean primitiveInstruction(int opcode) {
@@ -85,6 +81,9 @@ public final class NativeInitializer {
                 FCONST_0, FCONST_1, FCONST_2, DCONST_0, DCONST_1, FLOAD, DLOAD, FSTORE, DSTORE,
                 FADD, DADD, FSUB, DSUB, FMUL, DMUL, FDIV, DDIV, FREM, DREM, FNEG, DNEG,
                 LCMP, FCMPL, FCMPG, DCMPL, DCMPG,
+                IFEQ, IFNE, IFLT, IFGE, IFGT, IFLE, IF_ICMPEQ, IF_ICMPNE, IF_ICMPLT, IF_ICMPGE,
+                IF_ICMPGT, IF_ICMPLE, GOTO, TABLESWITCH, LOOKUPSWITCH,
+                POP, POP2, DUP, DUP_X1, DUP_X2, DUP2, DUP2_X1, DUP2_X2, SWAP,
                 I2L, I2F, I2D, L2I, L2F, L2D, F2I, F2L, F2D, D2I, D2L, D2F, I2B, I2C, I2S -> true;
             default -> false;
         };

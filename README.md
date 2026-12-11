@@ -1,6 +1,6 @@
 # Native Obfuscator
 
-Native Obfuscator protects Java and Kotlin JARs with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output JAR and can apply LLVM passes for arithmetic and control flow. It reads Minecraft loader metadata to keep entry points and Mixin targets compatible.
+Native Obfuscator protects Java and Kotlin JARs with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output JAR and can apply LLVM passes for arithmetic and control flow. The [native numeric VM](docs/usage.md#native-numeric-vm) can virtualize selected methods that use primitive arithmetic, arrays, and same-class static members. The tool reads Minecraft loader metadata to keep entry points and Mixin targets compatible.
 
 The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protection, Minecraft loader compatibility, release audits, and signed attestations.
 For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key and checks its integrity throughout execution. A signed release inventory can bind the complete manifest classpath.

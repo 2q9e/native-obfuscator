@@ -12,12 +12,15 @@ import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassTooLargeException;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.ConstantDynamic;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.MethodTooLargeException;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
@@ -28,6 +31,11 @@ final class JvmStringMask implements Opcodes {
     private static final int MIX_FIRST = 0x85ebca6b;
     private static final int MIX_SECOND = 0xc2b2ae35;
     private static final String DECODER_DESCRIPTOR = "(Ljava/lang/String;I)Ljava/lang/String;";
+    private static final String BOOTSTRAP_DESCRIPTOR = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+        + "Ljava/lang/Class;Ljava/lang/String;I)Ljava/lang/String;";
+    private static final Handle STRING_CONCAT = new Handle(H_INVOKESTATIC, "java/lang/invoke/StringConcatFactory",
+        "makeConcatWithConstants", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
+        + "Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;", false);
     private static final byte[] DOMAIN = "dev.nativeobfuscator.string-mask.v2\0".getBytes(StandardCharsets.US_ASCII);
     private static final Set<String> MOD_ANNOTATIONS = Set.of(
         "Lcpw/mods/fml/common/Mod;", "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;");
@@ -44,14 +52,20 @@ final class JvmStringMask implements Opcodes {
             var random = new SplittableRandom(seedForEntry(entry, seed));
             String decoder = availableName(node, random);
             boolean interfaceOwner = (node.access & ACC_INTERFACE) != 0;
+            boolean supportsBootstrap = (node.version & U2_MAX) >= V11 && node.methods.size() < U2_MAX - 1;
+            Handle bootstrap = new Handle(H_INVOKESTATIC, node.name, decoder, BOOTSTRAP_DESCRIPTOR, interfaceOwner);
             boolean changed = false;
+            boolean bootstrapUsed = false;
             for (var method : node.methods) {
-                if (method.name.startsWith("<") || method.maxStack == U2_MAX
-                    || (method.access & (ACC_NATIVE | ACC_ABSTRACT)) != 0
+                if (method.name.startsWith("<") || (method.access & (ACC_NATIVE | ACC_ABSTRACT)) != 0
                     || (interfaceOwner && (method.access & (ACC_SYNTHETIC | ACC_BRIDGE)) != 0)) continue;
-                boolean methodChanged = false;
+                boolean needsStackSlot = false;
                 for (var instruction : method.instructions.toArray()) {
-                    if (!(instruction instanceof LdcInsnNode literal) || !(literal.cst instanceof String text)
+                    if (supportsBootstrap && instruction instanceof InvokeDynamicInsnNode concat
+                        && STRING_CONCAT.equals(concat.bsm)) {
+                        bootstrapUsed |= maskConcat(concat, bootstrap, random);
+                    }
+                    if (method.maxStack == U2_MAX || !(instruction instanceof LdcInsnNode literal) || !(literal.cst instanceof String text)
                         || text.isEmpty()) continue;
                     int key = random.nextInt();
                     String encoded = mask(text, key);
@@ -61,26 +75,41 @@ final class JvmStringMask implements Opcodes {
                     method.instructions.insert(literal, push);
                     method.instructions.insert(push,
                         new MethodInsnNode(INVOKESTATIC, node.name, decoder, DECODER_DESCRIPTOR, interfaceOwner));
-                    methodChanged = true;
+                    needsStackSlot = true;
                 }
-                if (methodChanged) {
+                if (needsStackSlot) {
                     // The replacement needs one extra stack slot until its static call returns.
                     method.maxStack++;
                     changed = true;
                 }
             }
-            if (!changed) return input;
+            if (!changed && !bootstrapUsed) return input;
 
             // Rebuild the constant pool so literals unused after rewriting do not survive in it.
             var writer = new ClassWriter(0);
             node.accept(writer);
             writeDecoder(writer, decoder);
+            if (bootstrapUsed) writeBootstrap(writer, node.name, decoder, interfaceOwner);
             return writer.toByteArray();
         } catch (ClassTooLargeException | MethodTooLargeException limit) {
             return input;
         } catch (RuntimeException failure) {
             throw new IOException("Cannot mask JVM string literals in " + entry, failure);
         }
+    }
+
+    private static boolean maskConcat(InvokeDynamicInsnNode concat, Handle bootstrap, SplittableRandom random) {
+        boolean changed = false;
+        for (int i = 0; i < concat.bsmArgs.length; i++) {
+            if (!(concat.bsmArgs[i] instanceof String text) || text.isEmpty()) continue;
+            int key = random.nextInt();
+            String encoded = mask(text, key);
+            if (encoded == null) continue;
+            // The JVM resolves the text before invoking the original StringConcatFactory bootstrap.
+            concat.bsmArgs[i] = new ConstantDynamic("text", "Ljava/lang/String;", bootstrap, encoded, key);
+            changed = true;
+        }
+        return changed;
     }
 
     private static boolean eligible(ClassNode node) {
@@ -190,6 +219,17 @@ final class JvmStringMask implements Opcodes {
         method.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;", false);
         method.visitInsn(ARETURN);
         method.visitMaxs(6, 4);
+        method.visitEnd();
+    }
+
+    private static void writeBootstrap(ClassWriter writer, String owner, String decoder, boolean interfaceOwner) {
+        var method = writer.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, decoder, BOOTSTRAP_DESCRIPTOR, null, null);
+        method.visitCode();
+        method.visitVarInsn(ALOAD, 3);
+        method.visitVarInsn(ILOAD, 4);
+        method.visitMethodInsn(INVOKESTATIC, owner, decoder, DECODER_DESCRIPTOR, interfaceOwner);
+        method.visitInsn(ARETURN);
+        method.visitMaxs(2, 5);
         method.visitEnd();
     }
 

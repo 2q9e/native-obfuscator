@@ -66,7 +66,7 @@ llvm::APInt encodingFactor(unsigned Width, uint64_t &State) {
 llvm::Value *buildEncoding(llvm::IRBuilder<> &Builder,
                            const llvm::BinaryOperator &Operation,
                            const llvm::APInt &Factor) {
-  auto *Type = llvm::cast<llvm::IntegerType>(Operation.getType());
+  auto *Type = Operation.getType();
   auto *Scale = llvm::ConstantInt::get(Type, Factor);
   auto *Inverse = llvm::ConstantInt::get(Type, modularInverse(Factor));
   // Work in Z/(2^N), where an odd scale has a modular inverse. For add/sub,
@@ -140,6 +140,15 @@ static bool hasNonzeroConstantMultiplier(const llvm::BinaryOperator &Operation) 
         Constant && !Constant->isZero())
       return true;
   return false;
+}
+
+static bool hasRequiredMixOperands(const llvm::BinaryOperator &Operation) {
+  // Constant products use every nonconstant operand once. Shift identities
+  // reuse only the shift count. Other identities can repeat either operand.
+  return hasNonzeroConstantMultiplier(Operation) ||
+         (llvm::isGuaranteedNotToBeUndefOrPoison(Operation.getOperand(1)) &&
+          (Operation.isShift() ||
+           llvm::isGuaranteedNotToBeUndefOrPoison(Operation.getOperand(0))));
 }
 
 static llvm::Value *absorbProductCorrection(llvm::BinaryOperator &Original,
@@ -254,6 +263,21 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
     auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
     return Builder.CreateSub(Union, Common);
   }
+  case llvm::Instruction::Shl:
+  case llvm::Instruction::LShr:
+  case llvm::Instruction::AShr: {
+    auto Bits = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Type->getBitWidth());
+    if (Bits.isZero())
+      Bits.setAllBits();
+    auto *Mask = llvm::ConstantInt::get(Type, Bits);
+    auto Opcode = Operation.getOpcode();
+    auto *Masked = Builder.CreateXor(Left, Mask, "native.mix.masked");
+    // A bit shift distributes over XOR, including replicated sign bits.
+    // Both shifts preserve poison for a count outside the operand width.
+    auto *Shifted = Builder.CreateBinOp(Opcode, Masked, Right, "native.mix.shifted");
+    auto *Correction = Builder.CreateBinOp(Opcode, Mask, Right, "native.mix.correction");
+    return Builder.CreateXor(Shifted, Correction);
+  }
   default:
     llvm_unreachable("unsupported native-mix operation");
   }
@@ -300,6 +324,7 @@ static std::optional<unsigned> findGuard(const llvm::BinaryOperator &Operation,
 bool rewriteIntegerOperations(llvm::Function &Function,
                               const TransformOptions &Config,
                               RewriteStatistics &Statistics) {
+  bool IsEncode = Config.Kind == Transform::Encode;
   bool IsMix = Config.Kind == Transform::Mix;
   bool IsRoute = Config.Kind == Transform::Route;
   bool UseBranches = IsRoute || Config.Kind == Transform::Diversify;
@@ -325,11 +350,16 @@ bool rewriteIntegerOperations(llvm::Function &Function,
     if (!Operation)
       continue;
     unsigned Opcode = Operation->getOpcode();
-    if (!isArithmetic(Opcode) && !(IsMix && isBitwise(Opcode)))
+    if (!isArithmetic(Opcode) &&
+        !(IsMix && (isBitwise(Opcode) || Operation->isShift())))
       continue;
     ++Statistics.CandidateSites;
 
-    if (!hasSupportedWidth(Operation->getType())) {
+    auto *Type = Operation->getType();
+    auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type);
+    if (!hasSupportedWidth(Type) &&
+        !(IsEncode && Vector && Vector->getNumElements() <= 16 &&
+          hasSupportedWidth(Vector->getElementType()))) {
       ++Statistics.TypeFilteredSites;
       continue;
     }
@@ -337,11 +367,7 @@ bool rewriteIntegerOperations(llvm::Function &Function,
       ++Statistics.FlagFilteredSites;
       continue;
     }
-    // Constant-product mixing uses the variable input once. Unlike the
-    // general identities it does not require a definedness proof for it.
-    if (IsMix && !hasNonzeroConstantMultiplier(*Operation) &&
-        (!llvm::isGuaranteedNotToBeUndefOrPoison(Operation->getOperand(0)) ||
-         !llvm::isGuaranteedNotToBeUndefOrPoison(Operation->getOperand(1)))) {
+    if (IsMix && !hasRequiredMixOperands(*Operation)) {
       ++Statistics.UndefinedOperandSites;
       continue;
     }
@@ -411,9 +437,8 @@ bool rewriteIntegerOperations(llvm::Function &Function,
           Binary->eraseFromParent();
       }
     } else {
-      auto *Type = llvm::cast<llvm::IntegerType>(Operation->getType());
       Result = buildEncoding(Builder, *Operation,
-                             encodingFactor(Type->getBitWidth(), State));
+          encodingFactor(Operation->getType()->getScalarSizeInBits(), State));
     }
     if (auto *ResultInstruction = llvm::dyn_cast<llvm::Instruction>(Result))
       ResultInstruction->takeName(Operation);

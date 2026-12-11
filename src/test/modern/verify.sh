@@ -63,6 +63,7 @@ import zipfile
 work = pathlib.Path(sys.argv[1])
 condy = "modern/CondyFixture#calcCondy()I"
 primitive_null = "modern/CondyFixture#calcPrimitiveNull()I"
+cast_too_deep = "modern/CondyFixture#calcCastTooDeep()J"
 nested_static_final = "modern/CondyFixture#calcNestedStaticFinal()J"
 concat_static_final = "modern/CondyFixture#calcConcatStaticFinal()Ljava/lang/String;"
 qualified_enum = "modern/VerifyModern#calcQualifiedEnum(Lmodern/VerifyModern$SwitchLabel;)I"
@@ -77,6 +78,9 @@ supported_bootstraps = {
     "modern/CondyFixture#calcCastLong()J",
     "modern/CondyFixture#calcBadCast()Ljava/lang/Number;",
     "modern/CondyFixture#calcCastString()Ljava/lang/String;",
+    "modern/CondyFixture#calcNestedCast()I",
+    "modern/CondyFixture#calcNestedCastMissing()Ljava/lang/Object;",
+    "modern/CondyFixture#calcCastDepthLimit()J",
     "modern/CondyFixture#calcPrimitiveClassI()Ljava/lang/Class;",
     "modern/CondyFixture#calcPrimitiveClassinvalid()Ljava/lang/Class;",
     "modern/CondyFixture#calcConcatClass()Ljava/lang/String;",
@@ -85,6 +89,7 @@ supported_bootstraps = {
     "modern/CondyFixture#calcConcatDay()Ljava/lang/String;",
     "modern/CondyFixture#calcStaticFinalValue(Z)Ljava/lang/Object;",
     "modern/CondyFixture#calcStaticFinalNumber()J",
+    "modern/CondyFixture#calcStaticFinalLinkedHolder()J",
     "modern/CondyFixture#calcStaticFinalImplicit()Lmodern/VerifyModern$StaticFinalValue;",
     "modern/CondyFixture#calcStaticFinalPrimitive()I",
     "modern/CondyFixture#calcStaticFinalMissing()Lmodern/VerifyModern$StaticFinalValue;",
@@ -106,7 +111,7 @@ for report, supported, unsupported in (
     decisions = [json.loads(line) for line in (work / f"{report}.jsonl").read_text(encoding="utf-8").splitlines()]
     expected = {unicode: supported, record: supported, qualified_enum: supported}
     expected.update(dict.fromkeys(
-        (condy, primitive_null, nested_static_final, concat_static_final, custom_enum_label), unsupported))
+        (condy, primitive_null, cast_too_deep, nested_static_final, concat_static_final, custom_enum_label), unsupported))
     expected.update(dict.fromkeys(bridges | dynamic_null | supported_bootstraps, supported))
     if report == "protection":
         assert decisions[-1]["verification"]["structurallyValid"], decisions[-1]
@@ -118,6 +123,7 @@ for report, supported, unsupported in (
     reasons = {decision["method"]: decision["reason"] for decision in decisions}
     assert "constant requires JVM linkage" in reasons[condy], decisions
     assert "constant requires JVM linkage" in reasons[primitive_null], decisions
+    assert "constant requires JVM linkage" in reasons[cast_too_deep], decisions
     assert "constant requires JVM linkage" in reasons[nested_static_final], decisions
     assert "dynamic call-site linkage is not verified for this bootstrap" in reasons[concat_static_final], decisions
     assert "dynamic call-site linkage is not verified for this bootstrap" in reasons[custom_enum_label], decisions

@@ -1,11 +1,14 @@
 package dev.nativeobfuscator.translate;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.StringJoiner;
 import javax.crypto.Cipher;
 import javax.crypto.spec.ChaCha20ParameterSpec;
@@ -30,21 +33,126 @@ public final class NativeStrings {
     record Material(byte[] key, byte[] nonce) {}
     public record Registration(byte[] bytes, String keyWords) {}
 
+    enum Lookup {
+        CLASS("jclass", "FindClass"),
+        FIELD("jfieldID", "GetFieldID"), STATIC_FIELD("jfieldID", "GetStaticFieldID"),
+        METHOD("jmethodID", "GetMethodID"), STATIC_METHOD("jmethodID", "GetStaticMethodID");
+
+        private final String result;
+        private final String jni;
+
+        Lookup(String result, String jni) {
+            this.result = result;
+            this.jni = jni;
+        }
+    }
+
+    /** Emits one helper per distinct JNI lookup in a method. */
+    static final class Linkage {
+        private record Site(Lookup lookup, String name, String descriptor) {}
+
+        private final String method;
+        private final String symbol;
+        private final Long seed;
+        private final byte[] share;
+        private final Map<Site, String> helpers = new LinkedHashMap<>();
+        private final StringBuilder declarations = new StringBuilder();
+
+        Linkage(String method, String symbol, Long seed, byte[] share) {
+            this.method = method;
+            this.symbol = symbol;
+            this.seed = seed;
+            this.share = share;
+        }
+
+        String lookup(Lookup lookup, String name, String descriptor) {
+            if (seed == null) return jniCall(lookup, cString(name), descriptor == null ? null : cString(descriptor));
+            String helper = helpers.computeIfAbsent(new Site(lookup, name, descriptor), this::declare);
+            return helper + (descriptor == null ? "(env)" : "(env, declaring)");
+        }
+
+        StringBuilder declarations() { return declarations; }
+        int count() { return helpers.size(); }
+
+        private String declare(Site site) {
+            byte[] name = modifiedUtf8(site.name());
+            byte[] descriptor = site.descriptor() == null ? new byte[0] : modifiedUtf8(site.descriptor());
+            int descriptorOffset = name.length + 1;
+            int length = site.descriptor() == null ? descriptorOffset : descriptorOffset + descriptor.length + 1;
+            byte[] plain = Arrays.copyOf(name, length);
+            System.arraycopy(descriptor, 0, plain, descriptorOffset, descriptor.length);
+            int index = helpers.size();
+            var material = material("native-linkage/v1", method, symbol, index, seed, plain);
+            byte[] cipher = crypt(material.key(), material.nonce(), plain);
+            String helper = symbol + "_link_" + index;
+            Lookup lookup = site.lookup();
+            String nameExpression = "(const char *)text";
+            String descExpression = site.descriptor() == null ? null : "(const char *)text + " + descriptorOffset;
+            declarations.append("static inline ").append(lookup.result).append(' ').append(helper)
+                .append(site.descriptor() == null ? "(JNIEnv *env) {\n" : "(JNIEnv *env, jclass declaring) {\n")
+                .append("    static const volatile unsigned char cipher[] = {").append(cBytes(cipher)).append("};\n")
+                .append("    static const volatile uint32_t words[] = {").append(keyWords(material, share)).append("};\n")
+                .append("    unsigned char local[").append(Math.min(length, 256)).append("];\n")
+                .append("    unsigned char *text = masked_linkage(env, cipher, sizeof cipher, words, local, sizeof local);\n")
+                .append("    if (text == NULL) return NULL;\n")
+                .append("    ").append(lookup.result).append(" result = ").append(jniCall(lookup, nameExpression, descExpression))
+                .append(";\n    chacha_clear(text, sizeof cipher);\n    if (text != local) free(text);\n")
+                .append("    return result;\n}\n\n");
+            return helper;
+        }
+
+        private static String jniCall(Lookup lookup, String name, String descriptor) {
+            return "(*env)->" + lookup.jni + "(env, " + (descriptor == null ? name : "declaring, " + name + ", " + descriptor)
+                + ")";
+        }
+    }
+
+    private static byte[] modifiedUtf8(String value) {
+        var bytes = new ByteArrayOutputStream(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            int unit = value.charAt(i);
+            if (unit >= 1 && unit <= 127) {
+                bytes.write(unit);
+            } else if (unit <= 2047) {
+                bytes.write(0xc0 | (unit >> 6));
+                bytes.write(0x80 | (unit & 63));
+            } else {
+                bytes.write(0xe0 | (unit >> 12));
+                bytes.write(0x80 | ((unit >> 6) & 63));
+                bytes.write(0x80 | (unit & 63));
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private static String cString(String value) {
+        // Fixed-width octal escapes cannot absorb adjacent digits.
+        var encoded = new StringBuilder("\"");
+        for (byte unit : modifiedUtf8(value)) {
+            int bits = unit & 0xff;
+            encoded.append('\\').append(bits >> 6).append((bits >> 3) & 7).append(bits & 7);
+        }
+        return encoded.append('"').toString();
+    }
+
     static Encoded encode(String text, String method, String symbol, int instructionIndex, long seed, byte[] share) {
         if (text.length() > MAX_UNITS) throw new IllegalArgumentException("Invalid class-file string length");
         byte[] plain = utf16(text);
         var material = material(method, symbol, instructionIndex, seed, plain);
         byte[] cipher = crypt(material.key(), material.nonce(), plain);
+        String declaration = "static const volatile unsigned char masked[] = {" + cBytes(cipher) + "};"
+            + " static const volatile uint32_t masked_words[] = {" + keyWords(material, share) + "};";
+        String call = "masked_string(env, masked, " + plain.length + ", masked_words, &string_intern)";
+        return new Encoded(declaration, call);
+    }
+
+    private static String cBytes(byte[] cipher) {
         var bytes = new StringBuilder();
         for (int i = 0; i < cipher.length; i++) {
             if (i != 0) bytes.append(i % 16 == 0 ? ",\n        " : ", ");
             bytes.append(cipher[i] & 0xff);
         }
-        if (cipher.length == 0) bytes.append('0');
-        String declaration = "static const volatile unsigned char masked[] = {" + bytes + "};"
-            + " static const volatile uint32_t masked_words[] = {" + keyWords(material, share) + "};";
-        String call = "masked_string(env, masked, " + plain.length + ", masked_words, &string_intern)";
-        return new Encoded(declaration, call);
+        return cipher.length == 0 ? "0" : bytes.toString();
     }
 
     static Material material(String method, String symbol, int instructionIndex, long seed, byte[] plain) {
@@ -153,6 +261,32 @@ public final class NativeStrings {
                 for (int i = 0; i < 8; i++) state[4 + i] = params[i] ^ chacha_archive_share[i];
                 state[12] = UINT32_C(1);
                 for (int i = 0; i < 3; i++) state[13 + i] = params[8 + i];
+            }
+
+            static inline unsigned char *masked_linkage(JNIEnv *env, const volatile unsigned char *cipher, size_t length,
+                                                  const volatile uint32_t *params, unsigned char *local, size_t capacity) {
+                unsigned char *text = length <= capacity ? local : malloc(length);
+                if (text == NULL) {
+                    jclass error = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
+                    if (error != NULL) {
+                        (*env)->ThrowNew(env, error, "Native linkage buffer");
+                        (*env)->DeleteLocalRef(env, error);
+                    }
+                    return NULL;
+                }
+                uint32_t state[16], block[16];
+                chacha_init(state, params);
+                for (size_t offset = 0; offset < length;) {
+                    chacha_block(state, block);
+                    state[12]++;
+                    for (unsigned i = 0; i < 64 && offset < length; i++, offset++) {
+                        uint32_t key = block[i / 4] >> (8 * (i %% 4));
+                        text[offset] = cipher[offset] ^ (unsigned char)key;
+                    }
+                }
+                chacha_clear(block, sizeof block);
+                chacha_clear(state, sizeof state);
+                return text;
             }
 
             static void decode_string(const volatile unsigned char *cipher, jsize length,

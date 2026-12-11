@@ -69,6 +69,19 @@ public final class VerifyModern {
                 check(failure.getCause() instanceof BootstrapMethodError, "dynamic cast linkage failure");
             }
         }
+        var nestedCast = fixture.getDeclaredMethod("calcNestedCast");
+        var missingNestedCast = fixture.getDeclaredMethod("calcNestedCastMissing");
+        var depthLimit = fixture.getDeclaredMethod("calcCastDepthLimit");
+        var tooDeep = fixture.getDeclaredMethod("calcCastTooDeep");
+        for (var method : new Method[]{nestedCast, missingNestedCast, depthLimit}) {
+            check(Modifier.isNative(method.getModifiers()) == protectedJar, method.getName() + " JNI flag");
+        }
+        check(!Modifier.isNative(tooDeep.getModifiers()), "over-limit dynamic cast chain retained");
+        check(nestedCast.invoke(null).equals(42) && depthLimit.invoke(null).equals(42L)
+            && tooDeep.invoke(null).equals(42L), "nested primitive cast values");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            checkLinkageFailure(missingNestedCast, NoClassDefFoundError.class);
+        }
         var primitive = fixture.getDeclaredMethod("calcPrimitiveClassI");
         check(Modifier.isNative(primitive.getModifiers()) == protectedJar, "primitive class JNI flag");
         check(primitive.invoke(null) == int.class, "primitive class value");
@@ -173,6 +186,7 @@ public final class VerifyModern {
     private static String verifyStaticFinal(Class<?> fixture, boolean protectedJar) throws ReflectiveOperationException {
         var value = fixture.getDeclaredMethod("calcStaticFinalValue", boolean.class);
         var number = fixture.getDeclaredMethod("calcStaticFinalNumber");
+        var linkedHolder = fixture.getDeclaredMethod("calcStaticFinalLinkedHolder");
         var implicit = fixture.getDeclaredMethod("calcStaticFinalImplicit");
         var primitive = fixture.getDeclaredMethod("calcStaticFinalPrimitive");
         var missing = fixture.getDeclaredMethod("calcStaticFinalMissing");
@@ -182,7 +196,8 @@ public final class VerifyModern {
         var nested = fixture.getDeclaredMethod("calcNestedStaticFinal");
         var concat = fixture.getDeclaredMethod("calcConcatStaticFinal");
         var customCalls = fixture.getDeclaredField("declaringClassBootstrapCalls");
-        for (Method method : new Method[]{value, number, implicit, primitive, missing, inaccessible, mutable, initFailure}) {
+        for (Method method : new Method[]{value, number, linkedHolder, implicit, primitive, missing, inaccessible, mutable,
+                initFailure}) {
             check(Modifier.isNative(method.getModifiers()) == protectedJar, method.getName() + " JNI flag");
         }
         check(!Modifier.isNative(nested.getModifiers()), "custom declaring-class bootstrap retained in Java");
@@ -202,6 +217,7 @@ public final class VerifyModern {
                 && implicit.invoke(null) == resolved, "static final reference identity through both overloads");
         long expectedNumber = 0x1234_5678_9abc_def0L;
         check(number.invoke(null).equals(expectedNumber), "explicit static final long value");
+        check(linkedHolder.invoke(null).equals(expectedNumber), "dynamic declaring class for the static final value");
         check(primitive.invoke(null).equals(Integer.MAX_VALUE), "implicit static final primitive wrapper field");
         check(nested.invoke(null).equals(expectedNumber) && nested.invoke(null).equals(expectedNumber)
                 && customCalls.getInt(null) == 1, "retained custom bootstrap linked lazily once");

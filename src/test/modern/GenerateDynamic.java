@@ -42,10 +42,13 @@ public final class GenerateDynamic implements Opcodes {
     private static void addConstants(ClassWriter writer) {
         var bootstrap = new Handle(H_INVOKESTATIC, "modern/VerifyDynamic", "constant",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)Ljava/lang/Object;", false);
+        var cast = new Handle(H_INVOKESTATIC, "java/lang/invoke/ConstantBootstraps", "explicitCast",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;", false);
         var leaf = new ConstantDynamic("leaf", "I", bootstrap, 7);
         var reference = new ConstantDynamic("reference", "Ljava/lang/String;", bootstrap, 7);
         addConstant(writer, "calcConstantInt", leaf, IRETURN);
-        addConstant(writer, "calcConstantLong", new ConstantDynamic("wide", "J", bootstrap, leaf), LRETURN);
+        var wide = new ConstantDynamic("wide", "J", bootstrap, leaf);
+        addConstant(writer, "calcConstantLong", new ConstantDynamic("outer", "J", cast, wide), LRETURN);
         addConstant(writer, "calcConstantReference", reference, ARETURN);
         addConstant(writer, "calcSharedReference", reference, ARETURN);
         addConstant(writer, "calcConstantFailure", new ConstantDynamic("failure", "I", bootstrap, 7), IRETURN);

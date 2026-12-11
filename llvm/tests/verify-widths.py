@@ -13,7 +13,8 @@ import tempfile
 WIDTHS = (4, 5, 7, 9, 17, 24, 33, 48, 63, 64)
 ARITHMETIC = ("add", "sub", "mul")
 BITWISE = ("and", "or", "xor")
-RELATIONS = ("slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")
+SHIFTS = ("shl", "lshr", "ashr")
+RELATIONS = ("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")
 INTEGER_PASSES = ("native-encode", "native-diversify", "native-mix", "native-route")
 
 
@@ -47,7 +48,8 @@ def llvm_binary_function(opcode, width):
     right = "%right" if width == 64 else "%b"
     widened = "" if width == 64 else f"  %wide = zext {size} %value to i64"
     result = "%value" if width == 64 else "%wide"
-    return f"""define {size} @{name}({size} noundef %left, {size} noundef %right) {{
+    left_attributes = "" if opcode in SHIFTS else "noundef "
+    return f"""define {size} @{name}({size} {left_attributes}%left, {size} noundef %right) {{
 entry:
   %value = {opcode} {size} %left, %right
   ret {size} %value
@@ -61,8 +63,17 @@ entry:
 }}"""
 
 
-def llvm_compare_function(predicate, width):
-    name = f"method_cmp_{predicate}_{width}"
+def comparison_cases(width):
+    # A threshold with both the sign bit and low bits set exercises signed
+    # upper comparison as well as the unsigned lower comparison on a tie.
+    threshold = (1 << (width - 1)) | 3
+    for predicate in RELATIONS:
+        yield f"cmp_{predicate}_{width}", predicate, None, None
+        yield f"cmp_{predicate}_{width}_left", predicate, threshold, None
+        yield f"cmp_{predicate}_{width}_right", predicate, None, threshold
+
+
+def llvm_compare_function(name, predicate, width, left_constant, right_constant):
     size = f"i{width}"
     narrow = "" if width == 64 else (
         f"  %a = trunc i64 %left to {size}\n"
@@ -70,9 +81,11 @@ def llvm_compare_function(predicate, width):
     )
     left = "%left" if width == 64 else "%a"
     right = "%right" if width == 64 else "%b"
-    return f"""define i32 @{name}({size} noundef %left, {size} noundef %right) {{
+    left_input = "%left" if left_constant is None else left_constant
+    right_input = "%right" if right_constant is None else right_constant
+    return f"""define i32 @method_{name}({size} noundef %left, {size} noundef %right) {{
 entry:
-  %condition = icmp {predicate} {size} %left, %right
+  %condition = icmp {predicate} {size} {left_input}, {right_input}
   br i1 %condition, label %yes, label %no
 yes:
   ret i32 1
@@ -80,9 +93,9 @@ no:
   ret i32 0
 }}
 
-define i64 @api_cmp_{predicate}_{width}(i64 noundef %left, i64 noundef %right) {{
+define i64 @api_{name}(i64 noundef %left, i64 noundef %right) {{
 entry:
-{narrow}  %value = call i32 @{name}({size} noundef {left}, {size} noundef {right})
+{narrow}  %value = call i32 @method_{name}({size} noundef {left}, {size} noundef {right})
   %wide = zext i32 %value to i64
   ret i64 %wide
 }}"""
@@ -114,13 +127,15 @@ no:
 def make_ir():
     functions = []
     for width in WIDTHS:
-        for opcode in (*ARITHMETIC, *BITWISE):
+        for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS):
             functions.append(llvm_binary_function(opcode, width))
-        for predicate in RELATIONS:
-            functions.append(llvm_compare_function(predicate, width))
+        for name, predicate, left_constant, right_constant in comparison_cases(width):
+            functions.append(llvm_compare_function(name, predicate, width,
+                                                   left_constant, right_constant))
     for width in (3, 65):
         functions.extend((rejected_integer_function(width),
                           rejected_compare_function(width)))
+    functions.append(llvm_compare_function("cmp_constant_pair", "eq", 32, 7, 9))
     return 'source_filename = "native-widths"\n\n' + "\n\n".join(functions) + "\n"
 
 
@@ -133,7 +148,7 @@ def cases_for_width(width):
     sign = 1 << (width - 1)
     edges = {
         0, 1, 2, 3, mask, max(0, mask - 1), mask // 2,
-        sign - 1, sign, sign + 1, (1 << 63), (1 << 64) - 1,
+        sign - 1, sign, sign + 1, sign + 2, sign + 3, sign + 4, (1 << 63), (1 << 64) - 1,
     }
     if width < 64:
         edges.add(1 << width)
@@ -161,10 +176,18 @@ def expected_expression(opcode, width):
         return f"left | right"
     if opcode == "xor":
         return f"left ^ right"
+    if opcode == "shl":
+        return f"(left << right) & {mask}"
+    if opcode == "lshr":
+        return "left >> right"
+    if opcode == "ashr":
+        sign = number(1 << (width - 1))
+        return (f"(left >> right) | ((left & {sign}) "
+                f"? ({mask} ^ ({mask} >> right)) : UINT64_C(0))")
 
-    signed = opcode.startswith("s")
-    relation = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}[opcode[1:]]
-    if signed:
+    relations = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+    relation = relations[opcode if opcode in ("eq", "ne") else opcode[1:]]
+    if opcode.startswith("s"):
         sign = number(1 << (width - 1))
         left, right = f"(left ^ {sign})", f"(right ^ {sign})"
     else:
@@ -175,6 +198,7 @@ def expected_expression(opcode, width):
 def make_c_harness():
     declarations = []
     tests = []
+    checks = []
     arrays = []
     total_pairs = 0
 
@@ -187,17 +211,24 @@ def make_c_harness():
         )
         arrays.append(f"static const struct Pair pairs_{width}[] = {{\n  {values}\n}};")
 
-        for opcode in (*ARITHMETIC, *BITWISE):
-            name = f"api_{opcode}_{width}"
+        operations = [(f"{opcode}_{width}", opcode, None, None)
+                      for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS)]
+        for operation, opcode, left_constant, right_constant in (
+                *operations, *comparison_cases(width)):
+            name = f"api_{operation}"
+            checks.append(f"  result |= check_{name}();")
             declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
+            left = "raw_left & mask" if left_constant is None else number(left_constant)
+            right = "raw_right & mask" if right_constant is None else number(right_constant)
+            shift_count = f" % {width}" if opcode in SHIFTS else ""
             expected = expected_expression(opcode, width)
             tests.append(f"""static int check_{name}(void) {{
   const uint64_t mask = {number((1 << width) - 1)};
   for (size_t index = 0; index < sizeof(pairs_{width}) / sizeof(pairs_{width}[0]); ++index) {{
     uint64_t raw_left = pairs_{width}[index].left;
-    uint64_t raw_right = pairs_{width}[index].right;
-    uint64_t left = raw_left & mask;
-    uint64_t right = raw_right & mask;
+    uint64_t raw_right = pairs_{width}[index].right{shift_count};
+    uint64_t left = {left};
+    uint64_t right = {right};
     uint64_t expected = {expected};
     uint64_t observed = {name}(raw_left, raw_right);
     if (observed != expected) {{
@@ -208,35 +239,6 @@ def make_c_harness():
   }}
   return 0;
 }}""")
-
-        for predicate in RELATIONS:
-            name = f"api_cmp_{predicate}_{width}"
-            declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
-            expected = expected_expression(predicate, width)
-            tests.append(f"""static int check_{name}(void) {{
-  const uint64_t mask = {number((1 << width) - 1)};
-  for (size_t index = 0; index < sizeof(pairs_{width}) / sizeof(pairs_{width}[0]); ++index) {{
-    uint64_t raw_left = pairs_{width}[index].left;
-    uint64_t raw_right = pairs_{width}[index].right;
-    uint64_t left = raw_left & mask;
-    uint64_t right = raw_right & mask;
-    uint64_t expected = {expected};
-    uint64_t observed = {name}(raw_left, raw_right);
-    if (observed != expected) {{
-      fprintf(stderr, "{name} mismatch at pair %zu: got %016llx expected %016llx\\n",
-              index, (unsigned long long)observed, (unsigned long long)expected);
-      return 1;
-    }}
-  }}
-  return 0;
-}}""")
-
-    checks = []
-    for width in WIDTHS:
-        for opcode in (*ARITHMETIC, *BITWISE):
-            checks.append(f"  result |= check_api_{opcode}_{width}();")
-        for predicate in RELATIONS:
-            checks.append(f"  result |= check_api_cmp_{predicate}_{width}();")
 
     source = """#include <inttypes.h>
 #include <stddef.h>
@@ -282,13 +284,18 @@ def verify_isolated(pass_name, log, original, transformed):
     if pass_name in INTEGER_PASSES:
         expected = [f"method_{opcode}_{width}"
                     for width in WIDTHS
-                    for opcode in ((*ARITHMETIC, *BITWISE)
+                    for opcode in ((*ARITHMETIC, *BITWISE, *SHIFTS)
                                    if pass_name == "native-mix" else ARITHMETIC)]
         rejected = ("method_reject3", "method_reject65")
     else:
-        expected = [f"method_cmp_{predicate}_{width}"
-                    for width in WIDTHS for predicate in RELATIONS]
+        expected = [f"method_{name}" for width in WIDTHS
+                    for name, *_ in comparison_cases(width)]
         rejected = ("method_cmp_reject3", "method_cmp_reject65")
+        constant = "method_cmp_constant_pair"
+        report = reports.get(constant, {})
+        if (report.get("skipped_guard") != 1 or report.get("transformed") != 0 or
+                original[constant] != transformed[constant]):
+            raise AssertionError(f"{pass_name} changed fully constant comparison: {report}")
 
     for name in expected:
         if reports.get(name, {}).get("transformed") != 1:
@@ -373,6 +380,19 @@ def main():
             transformed = function_bodies(ir)
             verify_isolated(pass_name, log, original, transformed)
             variants[pass_name] = output
+            if pass_name == "native-mix":
+                repeat = work / "native-mix-repeat.bc"
+                run(opt, f"-load-pass-plugin={args.plugin}", "-verify-each",
+                    f"-passes={pipeline}", baseline, "-o", repeat)
+                assert output.read_bytes() == repeat.read_bytes()
+
+                alternate = work / "native-mix-other-seed.bc"
+                other_pipeline = pipeline.replace("seed=42", "seed=43")
+                run(opt, f"-load-pass-plugin={args.plugin}", "-verify-each",
+                    f"-passes={other_pipeline}", baseline, "-o", alternate)
+                alternate_ir, _ = run(opt, "-S", alternate, "-o", "-")
+                assert function_bodies(alternate_ir)["method_shl_64"] != transformed["method_shl_64"]
+                variants["native-mix-other-seed"] = alternate
 
         composed = work / "native-encode-native-mix.bc"
         composition = (

@@ -44,6 +44,13 @@ final class FilePadding {
 
     static Generation generate(Map<String, byte[]> input, int count, long seed, Set<String> plannedNativeMethods,
                                ReferenceHierarchy hierarchy, boolean customDynamic, boolean outlineConstructors) throws IOException {
+        return generate(input, count, seed, plannedNativeMethods, hierarchy, customDynamic, outlineConstructors,
+            null, Set.of(), false);
+    }
+
+    static Generation generate(Map<String, byte[]> input, int count, long seed, Set<String> plannedNativeMethods,
+                               ReferenceHierarchy hierarchy, boolean customDynamic, boolean outlineConstructors,
+                               Long stringSeed, Set<String> vmMethods, boolean pinDefaultSerialUid) throws IOException {
         if (count < 0 || count > 1000) throw new IllegalArgumentException("padding count must be between 0 and 1000");
         var classes = new LinkedHashMap<String, byte[]>();
         var selected = new LinkedHashMap<String, String>();
@@ -75,7 +82,7 @@ final class FilePadding {
                 byte[] finalReference = entry.getValue();
                 if (!planned.isEmpty())
                     finalReference = Protector.rewriteExpected(finalReference, CALIBRATION_LOADER, 0, planned,
-                        hierarchy, null, customDynamic, outlineConstructors);
+                        hierarchy, stringSeed, customDynamic, outlineConstructors, vmMethods, pinDefaultSerialUid);
                 if (!planned.isEmpty() || alreadyNative) {
                     finalReference = DebugMetadata.stripClass(entry.getKey(), finalReference, fabric);
                     node = new ClassNode();

@@ -141,6 +141,11 @@ the file when you only use it with one command.
   The same option encrypts per-class JNI registration resources with distinct
   key and nonce derivation for each class. The loader checks the stored bytes
   against the native registration digest before decoding them for JNI.
+  The native library also encrypts class, field, method, and generated bridge
+  lookup names and descriptors emitted by method translation. It decodes them
+  as modified UTF-8 immediately before the JNI lookup, clears the temporary
+  buffer, and keeps the successful field or method ID when the site uses an
+  invocation-local cache.
   Java declarations still carry the names and descriptors required by the JVM.
   Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
@@ -156,7 +161,8 @@ the file when you only use it with one command.
   method, and distinct loads share the JNI lookup for `String.intern()` within
   that invocation. Each invocation has independent state, so unloading a class
   loader requires no string cache cleanup.
-- JSON lines report protected native load sites and separately count retained
+- JSON lines report protected native load sites and distinct encrypted JNI
+  lookups. They also count retained
   JVM loads, generated bridge loads, field constant values, bootstrap string
   arguments, and concatenation recipes. These counts precede the optional JVM
   string pass, which reports its own result.
@@ -166,7 +172,9 @@ the file when you only use it with one command.
   direct loads in a converted method. The original field constant and copies
   in other classes remain independently visible. Changing field or bootstrap
   data can change initialization, linkage, or what existing callers observe.
-  `--jvm-string-seed` separately covers eligible loads in JVM bodies and bridges.
+  `--jvm-string-seed` covers eligible loads in JVM bodies and bridges and the
+  direct string arguments of standard concat bootstraps on Java 11 or newer
+  class files.
 - The native library ships the material it needs to decrypt its literals.
   Anyone who can inspect the binary or observe the running application can
   recover them. Keep credentials, API keys, and other secrets out of shipped
@@ -185,28 +193,40 @@ nonvolatile primitive fields. The JVM still initializes the class, registers the
 methods, and invokes a private native helper from the initializer. It also
 owns initialization locking and error propagation.
 
-Initializers with final field writes, field access across classes, calls,
-object allocation, loops, or exception handlers remain in Java with
-`--unsupported retain`.
+Primitive initializers can use loops, conditional branches, dense and sparse
+switches, and stack operations used by chained assignments. Initializers with
+final field writes, field access across classes, calls, object allocation, or
+exception handlers remain in Java with `--unsupported retain`.
 Class annotation selection still leaves initializers out.
 
-## Optional integer VM
+## Native numeric VM
 
-Use the experimental `--native-vm-seed 42` to virtualize explicitly selected static numeric
-kernels. The seed controls the instruction encoding. The generated native
-function executes a custom instruction stream. This mode supports primitive numeric parameters and results,
-up to 256 executable instructions and 64 stack slots and local slots each.
+Use `--native-vm-seed 42` to virtualize selected numeric method bodies. The
+seed controls the instruction encoding. The generated native function executes
+a custom instruction stream. Both static and instance methods are eligible,
+including synchronized methods. The JVM owns the method monitor. Eligible
+bodies can take `int`, `long`, `float`, `double`, and one-dimensional primitive
+arrays and return a primitive value or `void`. The VM accepts up to 256
+executable instructions, with up to 64 JVM stack slots and 64 JVM local slots.
 It handles conditional branches, backward jumps, dense and sparse switches,
 and multiple returns. The compiler checks stack types, depth, and local
 initialization across reachable paths. The stack interpreter also checks depth
 and capacity before rearranging stack values. Both interpreters throw
 `InternalError` on an invalid opcode or if execution leaves the instruction
 table without returning. Some adjacent local loads share one
-dispatch, with the operand encoding selected by the seed. Calls and exception
-handlers remain unsupported.
+dispatch, with the operand encoding selected by the seed.
 It handles integer arithmetic, shifts, bitwise operations, local increments,
-integer narrowing, and category-1 stack operations. Division and remainder
+integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.
+
+The VM can read and write borrowed arrays of all eight primitive element types
+and compare their references for identity or against `null`. It checks null and
+bounds before element access. It also supports calls to static methods declared
+in the same class with `int`, `long`, `float`, or `double` parameters and a
+primitive or `void` result. Static primitive field reads and mutable field
+writes are supported for nonvolatile fields declared in the same class. JNI
+member IDs are cached for the invocation. A Java exception at a field or call
+site leaves the VM and propagates to the JVM caller.
 Select the same methods and seed in `harden`, `verify`, and `apply`
 (grouped JSON key `native.vmSeed`). Standard staged verification checks
 the selected declarations, archive structure, and native registrations.
@@ -227,11 +247,11 @@ stack mode. The ratio accepts integers from 0 through 100 and replaces
 of `--native-vm-ratio`, which decides whether a method uses the VM at all.
 Repeat the register ratio for staged verification.
 
-The verified VM subset also handles float and double arithmetic, comparisons,
-negation, primitive numeric conversions, and float/double returns. This remains
-a restricted bytecode subset; unsupported calls and exception handlers follow
-the configured unsupported or VM-fallback policy. Float and double behavior is
-checked against the JVM using edge values, NaNs, infinities, and seeded inputs.
+The VM also handles float and double arithmetic, comparisons, negation, and
+numeric conversions. Differential tests cover edge values, NaNs, infinities,
+and seeded inputs. Bodies that use the instance receiver as an object,
+allocate arrays or objects, dispatch virtual or cross-class calls, or catch
+exceptions follow the configured unsupported or VM-fallback policy.
 
 `--native-vm-include` and `--native-vm-exclude` are repeatable signature globs
 that narrow virtualization within the normal method selection. Exclusions
@@ -242,9 +262,9 @@ uses an unsupported operation. Its report includes the VM rejection reason.
 methods left in that scope; the rest use ordinary JNI. Selection is stable for
 the same seed and method signature, and staged verification binds the ratio.
 Use an integer from 0 to 100. The default is 100. A ratio below 100 can be
-combined with native flow or string masking for the methods routed to JNI.
-With VM filters, native branch dispatch and string masking can apply to the
-ordinary JNI methods in the same build. Analysis resistance remains a separate
+combined with native flow or string masking for methods routed to JNI.
+Use `--native-string-seed` with any VM mode to encrypt its JNI lookup strings.
+Analysis resistance remains a separate
 native mode. Repeat the VM settings for `verify` and `apply`. The grouped
 JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
 `native.vmExclude`, and `native.vmRatio`.
@@ -273,12 +293,13 @@ arguments, then runs the eligible suffix. This preserves Java's requirement
 that superclass or delegated construction and final-field writes happen in the
 constructor. `harden`, `verify`, and `apply` must use the same option.
 
-The retained prefix is deliberately limited to straight-line setup with direct
-argument loads and primitive constants. Branches or exception handlers that
-cross the split, local-variable changes before the split, monitors, unsupported
-constructor-call arguments, and suffixes that cannot be verified remain on the
-JVM or fail according to `--unsupported`. Use `analyze --outline-constructors`
-to see which constructors are eligible before building.
+The retained prefix can compute primitive constructor arguments and can use
+branches and switches for final-field assignment after receiver initialization.
+It must reach the split with an empty operand stack and unchanged locals.
+Branches or exception handlers that cross the split, local-variable changes in
+the prefix, explicit monitors in the prefix, and suffixes that cannot be
+verified follow `--unsupported`. Use `analyze --outline-constructors` to see
+which constructors are eligible before building.
 
 ## Custom C intrinsics
 
@@ -581,12 +602,15 @@ and encoding. Use the same seed for verification.
 Set `--jvm-string-seed 42` (JSON `jvmStringSeed`) to mask eligible JVM string loads.
 The generated decoder has a seeded name and restores an interned string when the instruction
 runs. A key per literal site and a changing mask per UTF-16 code unit avoid repeating one XOR
-key across an entire literal. Field constants, annotation values, bootstrap arguments,
-constructors and class initializers stay outside the pass. Eligible Kotlin
+key across an entire literal. On Java 11 or newer class files, eligible
+`StringConcatFactory.makeConcatWithConstants` recipes and direct string arguments
+also use the decoder. The JVM resolves and caches the decoded values when it
+links the concatenation site. Field constants, annotation values, other bootstrap
+arguments, constructors and class initializers stay outside the pass. Eligible Kotlin
 interface bodies can use their own private decoder on Java 9 or newer
 classfiles. Synthetic and bridge methods on those interfaces stay outside
-the pass. The JAR contains everything needed
-to reverse the mask. It adds allocation and decoding work on each use. Keep secrets out of the
+the pass. The JAR contains everything needed to reverse the mask. Direct loads
+add allocation and decoding work on each use. Keep secrets out of the
 release and use the same tool version and seed for staged verification.
 
 For a workflow without native code, run `native-obfuscator protect-jvm --input input.jar --output protected.jar --jvm-layout-seed 42`.

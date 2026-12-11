@@ -28,6 +28,13 @@ public final class GenerateVmChecks {
         stackMethod(writer, "vmDup2", DUP2, 2, 4);
         stackMethod(writer, "vmDup2X1", DUP2_X1, 3, 5);
         stackMethod(writer, "vmDup2X2", DUP2_X2, 4, 6);
+        wideStackMethod(writer, "vmWidePop2", POP2, "J", "");
+        wideStackMethod(writer, "vmWideDupX2", DUP_X2, "JI", "IJI");
+        wideStackMethod(writer, "vmWideDup2", DUP2, "D", "DD");
+        wideStackMethod(writer, "vmWideDup2X1", DUP2_X1, "ID", "DID");
+        wideStackMethod(writer, "vmWideDup2X2Bottom", DUP2_X2, "JIK", "IKJIK");
+        wideStackMethod(writer, "vmWideDup2X2Top", DUP2_X2, "IKJ", "JIKJ");
+        wideStackMethod(writer, "vmWideDup2X2Both", DUP2_X2, "JD", "DJD");
         rawReturn(writer, "vmRawReturnZ", "(I)Z");
         rawReturn(writer, "vmRawReturnB", "(I)B");
         rawReturn(writer, "vmRawReturnC", "(I)C");
@@ -64,6 +71,40 @@ public final class GenerateVmChecks {
         method.visitCode();
         method.visitVarInsn(ILOAD, 0);
         method.visitInsn(IRETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+    }
+
+    private static void wideStackMethod(ClassWriter writer, String name, int opcode, String inputs, String outputs) {
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, "(JDII)J", null, null);
+        method.visitCode();
+        // Leave an untouched value below the permutation and hash the resulting stack top first.
+        method.visitLdcInsn(103L);
+        for (int i = 0; i < inputs.length(); i++) {
+            switch (inputs.charAt(i)) {
+                case 'J' -> method.visitVarInsn(LLOAD, 0);
+                case 'D' -> method.visitVarInsn(DLOAD, 2);
+                case 'I' -> method.visitVarInsn(ILOAD, 4);
+                case 'K' -> method.visitVarInsn(ILOAD, 5);
+                default -> throw new AssertionError(inputs);
+            }
+        }
+        method.visitInsn(opcode);
+        method.visitLdcInsn(13L);
+        method.visitVarInsn(LSTORE, 6);
+        String remaining = "J" + outputs;
+        for (int i = remaining.length() - 1; i >= 0; i--) {
+            char type = remaining.charAt(i);
+            if (type == 'D') method.visitInsn(D2L);
+            if (type == 'I' || type == 'K') method.visitInsn(I2L);
+            method.visitVarInsn(LLOAD, 6);
+            method.visitLdcInsn(31L);
+            method.visitInsn(LMUL);
+            method.visitInsn(LADD);
+            method.visitVarInsn(LSTORE, 6);
+        }
+        method.visitVarInsn(LLOAD, 6);
+        method.visitInsn(LRETURN);
         method.visitMaxs(0, 0);
         method.visitEnd();
     }
@@ -165,6 +206,23 @@ public final class GenerateVmChecks {
         badWide.instructions.add(new InsnNode(LADD));
         badWide.instructions.add(new InsnNode(LRETURN));
         reject(badWide, "type verification failed");
+
+        var malformedPermutation = new MethodNode(ACC_STATIC, "malformedPermutation", "()J", null, null);
+        malformedPermutation.visitInsn(LCONST_0);
+        malformedPermutation.visitInsn(DUP);
+        malformedPermutation.visitInsn(LRETURN);
+        malformedPermutation.visitMaxs(4, 0);
+        reject(malformedPermutation, "type verification failed");
+
+        var invalidReceiver = new MethodNode(0, "invalidReceiver", "()I", null, null);
+        invalidReceiver.visitVarInsn(ILOAD, 0);
+        invalidReceiver.visitInsn(IRETURN);
+        invalidReceiver.visitMaxs(1, 1);
+        reject(invalidReceiver, "type verification failed");
+
+        var invalidVoid = constantMethod(1, 1);
+        invalidVoid.desc = "(I)V";
+        reject(invalidVoid, "return does not match its signature");
     }
 
     private static void checkLimits() throws Unsupported {
@@ -190,7 +248,9 @@ public final class GenerateVmChecks {
     }
 
     private static void compile(MethodNode method) throws Unsupported {
-        IntegerVm.compile(new ClassNode(), method, "vm_check", 0);
+        var owner = new ClassNode();
+        owner.name = "VerificationFixture";
+        IntegerVm.compile(owner, method, "vm_check", 0);
     }
 
     private static void reject(MethodNode method, String reason) {
