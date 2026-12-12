@@ -576,7 +576,7 @@ public final class GenerateChecks {
         byteAsInt.visitInsn(IRETURN);
         byteAsInt.visitMaxs(0, 0);
         byteAsInt.visitEnd();
-        var rawCall = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "rejectRawCall", "(I)I", null, null);
+        var rawCall = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "covRawCall", "(I)I", null, null);
         rawCall.visitCode();
         rawCall.visitVarInsn(ILOAD, 0);
         rawCall.visitMethodInsn(INVOKESTATIC, "RawOps", "byteAsInt", "(B)I", false);

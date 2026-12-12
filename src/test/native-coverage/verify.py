@@ -55,7 +55,7 @@ report = run(tool + ["protect", "--output", protected] + selection + flags)
 (work / "report.jsonl").write_text(report.stdout)
 (work / "build.log").write_text(report.stderr)
 decisions = [json.loads(line) for line in report.stdout.splitlines()]
-raw_methods = {"covRawZ", "covRawB", "covRawC", "covRawS", "covSpecial", "covReferenceCapacity",
+raw_methods = {"covRawZ", "covRawB", "covRawC", "covRawS", "covRawCall", "covSpecial", "covReferenceCapacity",
                "covLinkageRaw", "covLinkageMissing", "covExternalNull", "covExternalProtected", "covExternalMissingField",
                "covCastMissing", "covAllocateMissingArray", "covPlainConcat", "covAncestorSuper", "covNullSuper",
                "covMissingSuper", "covMethodTypeLiteral", "covHandleLiteral", "covMissingHandle",
@@ -73,6 +73,7 @@ for direct_call in ("covSameClassSubtype", "covSameClassInterfaceChoice"):
     assert bridge_surface[direct_call] == {"methods": 0, "instructions": 0, "operations": {}}, bridge_surface[direct_call]
 assert bridge_surface["covExternalSystemField"] == {
     "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
+assert bridge_surface["covRawCall"]["operations"] == {"methodCalls": 1}, bridge_surface["covRawCall"]
 assert bridge_surface["covDirectTypeTests"]["methods"] == 0, bridge_surface["covDirectTypeTests"]
 assert bridge_surface["covPrimitiveArrayTypes"]["methods"] == 0, bridge_surface["covPrimitiveArrayTypes"]
 for direct_clone in ("covPrimitiveArrayClone", "covPrimitiveMatrixClone", "covPrimitiveCloneLoop"):
@@ -105,7 +106,7 @@ assert synchronized_declarations == {"covStaticMonitor", "covInstanceMonitor", "
 retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisions if d.get("result") == "retained"}
 serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal",
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
-assert set(retained) == {"rejectRawCall", "rejectUnknownHierarchy",
+assert set(retained) == {"rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
                          "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
@@ -122,7 +123,6 @@ assert "bytecode verification failed" in retained["rejectUnknownReturn"]
 assert "bytecode verification failed" in retained["rejectUnknownField"]
 assert "exceeds 128 instructions" in retained["rejectLongAllocation"]
 assert "control-flow or exception boundary" in retained["rejectSplitAllocation"]
-assert "not proven to fit JNI descriptor B" in retained["rejectRawCall"]
 assert "dynamic call-site linkage" in retained["rejectMalformedLambdaLayout"]
 verified = run(tool + ["verify", "--staged", protected] + selection + flags)
 (work / "verify.jsonl").write_text(verified.stdout)
@@ -243,7 +243,7 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-dynamic:dynamic:null/-9223372036854775798/1223",
                 "constructor-array:array", "reference-monitor:true/true", "nested-monitor:true", "nested-construction:nested",
                 "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true",
-                "same-class-subtype:15", "same-class-interface-choice:13/23/-1",
+                "same-class-subtype:15", "same-class-interface-choice:13/23/-1", "raw-narrow-call:257/-257",
                 "platform-call:3/[7, 3, 1]", "platform-assignments:true", "unknown-call:last", "unknown-assignments:true",
                 "conditional-allocation:7/9", "branch-allocation:-1/64/52/52266",
                 "array-initializer:ok", "field-receiver:19", "fixed-arrays:127/0/true/5/false",

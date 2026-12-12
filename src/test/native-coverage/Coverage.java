@@ -831,7 +831,7 @@ public class Coverage {
             // The constructor runs even when no object result is left on the stack.
         }
         show(() -> new RawOps().covSpecial(Integer.MIN_VALUE));
-        show(() -> RawOps.rejectRawCall(257));
+        show(() -> "raw-narrow-call:" + RawOps.covRawCall(257) + "/" + RawOps.covRawCall(-257));
         show(() -> covCallArray(new int[]{-17}, 0));
         show(() -> covCallArray(null, 0));
         show(() -> covCallArray(new int[0], 0));

@@ -213,7 +213,9 @@ public final class MethodCompiler {
         boolean rebuild = !method.tryCatchBlocks.isEmpty();
         for (AbstractInsnNode instruction : method.instructions) {
             if (rebuild) break;
-            rebuild = JvmBridges.requiresBridge(owner, instruction, customDynamic);
+            rebuild = JvmBridges.requiresBridge(owner, instruction, customDynamic)
+                || instruction instanceof MethodInsnNode call && JvmBridges.supportsCall(call)
+                    && java.util.Arrays.stream(Type.getArgumentTypes(call.desc)).anyMatch(MethodCompiler::isNarrow);
         }
         return rebuild ? compileWithBridges(owner, method, "rebuild_bridges", "", null, hierarchy, null, stringSeed,
             null, customDynamic).bridges() : List.of();
@@ -1308,12 +1310,21 @@ public final class MethodCompiler {
             return;
         }
         MethodNode declaration = JvmBridges.declaredMethod(owner, insn);
-        if (declaration == null || JvmBridges.usesCallBridge(owner, insn)) {
+        boolean statik = insn.getOpcode() == INVOKESTATIC;
+        boolean symbolic = declaration == null || JvmBridges.usesCallBridge(owner, insn);
+        Type[] parameters = Type.getArgumentTypes(insn.desc);
+        if (!symbolic) {
+            if (insn.itf || insn.getOpcode() == INVOKEINTERFACE)
+                throw new Unsupported("interface method resolution is not verified");
+            if (statik != ((declaration.access & ACC_STATIC) != 0))
+                throw new Unsupported("call staticness disagrees with opcode");
+        }
+        // A Java bridge can pass the complete int-stack value through the original invocation.
+        if (symbolic || bridges != null && unprovenNarrowArgument(parameters, frame) >= 0) {
             if (bridges == null || !JvmBridges.supportsCall(insn))
                 throw new Unsupported("call resolution requires a JVM bridge");
-            Type[] parameters = Type.getArgumentTypes(insn.desc);
             int firstArgument = frame.getStackSize() - parameters.length;
-            Type receiver = insn.getOpcode() == INVOKESTATIC ? null
+            Type receiver = statik ? null
                 : bridgeReceiver(insn.owner, frame.getStack(firstArgument - 1), hierarchy);
             if (insn.getOpcode() == INVOKESPECIAL) receiver = Type.getObjectType(owner.name);
             for (int i = 0; i < parameters.length; i++)
@@ -1357,14 +1368,7 @@ public final class MethodCompiler {
             }
             return;
         }
-        boolean statik = insn.getOpcode() == INVOKESTATIC;
-        boolean special = insn.getOpcode() == INVOKESPECIAL;
-        if (insn.itf || insn.getOpcode() == INVOKEINTERFACE)
-            throw new Unsupported("interface method resolution is not verified");
-        if (statik != ((declaration.access & ACC_STATIC) != 0)) throw new Unsupported("call staticness disagrees with opcode");
-        if (special && (declaration.access & ACC_PRIVATE) == 0)
-            throw new Unsupported("non-private invokespecial dispatch is not verified");
-        boolean nonNull = !statik && NonNullValues.at(facts, frame.getStackSize() - Type.getArgumentCount(insn.desc) - 1);
+        boolean nonNull = !statik && NonNullValues.at(facts, frame.getStackSize() - parameters.length - 1);
         emitCall(code, owner, method, insn.name, insn.desc, frame, failure, references, statik,
             !statik && (declaration.access & ACC_PRIVATE) != 0,
             lookups, lookups.memberSlot(instructionIndex, MemberLookup.method(insn)), 0, nonNull);
@@ -1466,17 +1470,25 @@ public final class MethodCompiler {
             throws Unsupported {
         Type[] parameters = Type.getArgumentTypes(descriptor);
         int base = frame.getStackSize() - parameters.length - (statik ? 0 : 1);
-        // JVM int-stack arguments can contain values the corresponding JNI type would truncate.
-        for (int i = 0; i < parameters.length; i++) {
-            Type parameter = parameters[i];
-            Type actual = frame.getStack(base + (statik ? 0 : 1) + i).getType();
-            if (isNarrow(parameter) && !parameter.equals(actual) && !Type.BOOLEAN_TYPE.equals(actual)
-                && !(Type.SHORT_TYPE.equals(parameter) && Type.BYTE_TYPE.equals(actual)))
-                throw new Unsupported("argument " + (i + 1) + " is not proven to fit JNI descriptor " + parameter);
-        }
+        int unproven = unprovenNarrowArgument(parameters, frame);
+        if (unproven >= 0)
+            throw new Unsupported("argument " + (unproven + 1) + " is not proven to fit JNI descriptor " + parameters[unproven]);
         emitInvocation(code, owner, method, name, descriptor, failure, references, statik, nonvirtual, lookups, cache,
             statik ? "declaring" : stack(base) + ".r", base + resultOffset,
             argument -> stack(base + (statik ? 0 : 1) + argument), nonNull);
+    }
+
+    private static int unprovenNarrowArgument(Type[] parameters, Frame<BasicValue> frame) {
+        // JVM int-stack arguments can contain values the corresponding JNI type would truncate.
+        int first = frame.getStackSize() - parameters.length;
+        for (int i = 0; i < parameters.length; i++) {
+            Type parameter = parameters[i];
+            Type actual = frame.getStack(first + i).getType();
+            if (isNarrow(parameter) && !parameter.equals(actual) && !Type.BOOLEAN_TYPE.equals(actual)
+                && !(Type.SHORT_TYPE.equals(parameter) && Type.BYTE_TYPE.equals(actual)))
+                return i;
+        }
+        return -1;
     }
 
     private static void emitInvocation(StringBuilder code, ClassNode owner, MethodNode method, String name, String descriptor,
