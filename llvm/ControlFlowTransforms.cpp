@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace nativeobfuscator {
 
@@ -583,7 +584,10 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
     ++Statistics.UnsafeControlFlowFunctions;
     return false;
   }
-  llvm::SmallVector<ConditionalBranch *, 4> Sites;
+  llvm::SmallVector<std::pair<unsigned, ConditionalBranch *>, 4> Sites;
+  uint64_t State = functionState(Function, Config.Seed);
+  uint64_t Selection = State ^ UINT64_C(0x80571eca9d23bf61);
+  unsigned Eligible = 0;
   for (llvm::BasicBlock &Block : Function) {
     auto *Branch = conditionalBranch(Block.getTerminator());
     if (!Branch)
@@ -592,7 +596,8 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
     if (!Comparison)
       continue;
     ++Statistics.CandidateSites;
-    if (!hasSupportedWidth(Comparison->getOperand(0)->getType())) {
+    auto *Type = llvm::dyn_cast<llvm::IntegerType>(Comparison->getOperand(0)->getType());
+    if (!Type || Type->getBitWidth() < 2 || Type->getBitWidth() > 64) {
       ++Statistics.TypeFilteredSites;
       continue;
     }
@@ -619,17 +624,24 @@ bool rewriteComparisons(llvm::Function &Function, const TransformOptions &Config
       continue;
     }
     ++Statistics.EligibleSites;
-    if (Sites.size() == Config.MaxSites) {
-      ++Statistics.CapSkippedSites;
+    ++Eligible;
+    if (Sites.size() < Config.MaxSites) {
+      Sites.emplace_back(Eligible, Branch);
       continue;
     }
-    Sites.push_back(Branch);
+    ++Statistics.CapSkippedSites;
+    if (Config.MaxSites != 0) {
+      auto Slot = nextRandom(Selection) % Eligible;
+      if (Slot < Config.MaxSites)
+        Sites[Slot] = {Eligible, Branch};
+    }
   }
 
-  uint64_t State = functionState(Function, Config.Seed);
-  for (auto *Branch : Sites)
-    splitComparison(*Branch, *llvm::cast<llvm::ICmpInst>(Branch->getCondition()),
-                    State);
+  llvm::sort(Sites, [](const auto &A, const auto &B) { return A.first < B.first; });
+  for (const auto &Site : Sites) {
+    auto *Branch = Site.second;
+    splitComparison(*Branch, *llvm::cast<llvm::ICmpInst>(Branch->getCondition()), State);
+  }
   Statistics.TransformedSites += static_cast<unsigned>(Sites.size());
   if (!Sites.empty())
     ++Statistics.ChangedFunctions;
@@ -721,9 +733,28 @@ static bool hasSupportedIntegerShape(llvm::Type *Type) {
          hasSupportedWidth(Type->getScalarType());
 }
 
+static llvm::Type *selectBitType(llvm::Type *Type) {
+  if (llvm::isa<llvm::ScalableVectorType>(Type))
+    return nullptr;
+  auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type);
+  if (Vector && Vector->getNumElements() > 16)
+    return nullptr;
+  auto *Element = Type->getScalarType();
+  if (auto *Integer = llvm::dyn_cast<llvm::IntegerType>(Element))
+    return Integer->getBitWidth() <= 64 ? Type : nullptr;
+  if (!(Element->isFloatTy() || Element->isDoubleTy()))
+    return nullptr;
+  auto *Bits = llvm::IntegerType::get(Element->getContext(), Element->getScalarSizeInBits());
+  if (Vector)
+    return llvm::FixedVectorType::get(Bits, Vector->getNumElements());
+  return Bits;
+}
+
 static ValueSite checkSelect(const llvm::SelectInst &Select) {
-  if (!hasSupportedIntegerShape(Select.getType()))
+  if (!selectBitType(Select.getType()))
     return ValueSite::UnsupportedType;
+  if (Select.getType()->isFPOrFPVectorTy() && Select.getFastMathFlags().any())
+    return ValueSite::Flags;
   // The bitwise mux reads both inputs. A select need only define the input
   // chosen by its condition. Prove every arm and condition bit is defined.
   for (const auto &Operand : Select.operands())
@@ -792,8 +823,14 @@ static llvm::Value *maskedChoice(llvm::IRBuilder<> &Builder,
 static void maskSelect(llvm::SelectInst &Select, uint64_t &State) {
   llvm::IRBuilder<> Builder(&Select);
   Builder.SetCurrentDebugLocation(Select.getDebugLoc());
-  Select.replaceAllUsesWith(maskedChoice(Builder, Select.getCondition(),
-      Select.getTrueValue(), Select.getFalseValue(), State, "native.select"));
+  auto *Type = Select.getType();
+  auto *Bits = selectBitType(Type);
+  // Operate on the full representation so NaN payloads and signed zero keep
+  // the exact bits of the chosen arm.
+  auto *Left = Builder.CreateBitCast(Select.getTrueValue(), Bits);
+  auto *Right = Builder.CreateBitCast(Select.getFalseValue(), Bits);
+  auto *Choice = maskedChoice(Builder, Select.getCondition(), Left, Right, State, "native.select");
+  Select.replaceAllUsesWith(Builder.CreateBitCast(Choice, Type));
   Select.eraseFromParent();
 }
 

@@ -9,6 +9,52 @@ define i32 @scalar(i32 %condition, i32 %a, i32 %b) {
   ret i32 %value
 }
 
+define i1 @method_boolean(i1 noundef %condition, i1 noundef %a, i1 noundef %b) {
+  %value = select i1 %condition, i1 %a, i1 %b
+  ret i1 %value
+}
+
+define i32 @boolean_select(i32 %condition, i32 %a, i32 %b) {
+  %bit = trunc i32 %condition to i1
+  %left = trunc i32 %a to i1
+  %right = trunc i32 %b to i1
+  %value = call i1 @method_boolean(i1 %bit, i1 %left, i1 %right)
+  %result = zext i1 %value to i32
+  ret i32 %result
+}
+
+define float @method_float(i1 noundef %condition, float noundef %a, float noundef %b) {
+  %value = select i1 %condition, float %a, float %b
+  ret float %value
+}
+
+define i32 @float_select(i32 %condition, i32 %a, i32 %b) {
+  %bit = trunc i32 %condition to i1
+  %left = bitcast i32 %a to float
+  %right = bitcast i32 %b to float
+  %value = call float @method_float(i1 %bit, float %left, float %right)
+  %result = bitcast float %value to i32
+  ret i32 %result
+}
+
+define <2 x double> @method_vector_double(<2 x i1> noundef %condition, <2 x double> noundef %a, <2 x double> noundef %b) {
+  %value = select <2 x i1> %condition, <2 x double> %a, <2 x double> %b
+  ret <2 x double> %value
+}
+
+define void @vector_double_select(i32 %condition, ptr %a, ptr %b, ptr %out) {
+  %bit0 = trunc i32 %condition to i1
+  %shifted = lshr i32 %condition, 1
+  %bit1 = trunc i32 %shifted to i1
+  %lane0 = insertelement <2 x i1> poison, i1 %bit0, i32 0
+  %mask = insertelement <2 x i1> %lane0, i1 %bit1, i32 1
+  %left = load <2 x double>, ptr %a, align 8
+  %right = load <2 x double>, ptr %b, align 8
+  %value = call <2 x double> @method_vector_double(<2 x i1> %mask, <2 x double> %left, <2 x double> %right)
+  store <2 x double> %value, ptr %out, align 8
+  ret void
+}
+
 define <4 x i32> @method_vector(<4 x i1> noundef %condition, <4 x i32> noundef %a, <4 x i32> noundef %b) {
   %value = select <4 x i1> %condition, <4 x i32> %a, <4 x i32> %b
   ret <4 x i32> %value

@@ -417,6 +417,36 @@ def test_compare(args, work, tool, driver, triple):
     assert totals["transformed"] == 0 and totals["skipped_cap"] == 34
     disabled_ir, _ = run(tool("opt"), "-S", disabled, "-o", "-")
     assert disabled_ir.splitlines()[1:] == original.splitlines()[1:]
+
+    cap_source = work / "compare-capped.ll"
+    cap_source.write_text("""define i32 @method_capped(i32 noundef %value) {
+entry:
+  %first = icmp slt i32 %value, 17
+  br i1 %first, label %small, label %next
+next:
+  %second = icmp ult i32 %value, 49
+  br i1 %second, label %middle, label %large
+small:
+  ret i32 1
+middle:
+  ret i32 2
+large:
+  ret i32 3
+}
+""", encoding="utf-8")
+    chosen = set()
+    for seed in range(8):
+        pipeline = f"native-compare<seed={seed};max=1>,verify"
+        ir, log = run(*driver, f"-passes={pipeline}", "-verify-each", "-S", cap_source, "-o", "-")
+        functions = function_bodies(ir)
+        capped, _ = verify_reports(log, "native-compare", functions)
+        info = capped["method_capped"]
+        assert info["eligible"] == 2 and info["transformed"] == info["skipped_cap"] == 1, info
+        remaining = re.findall(r"%(first|second) = icmp", functions["method_capped"])
+        assert len(remaining) == 1, functions["method_capped"]
+        chosen.update(remaining)
+    assert chosen == {"first", "second"}, chosen
+
     repeated = work / "compare-repeat.bc"
     rewrite(42, repeated)
     assert repeated.read_bytes() == variants[1].read_bytes()

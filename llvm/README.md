@@ -140,10 +140,11 @@ three blocks and thirteen IR instructions. Lowering can convert the branch
 to conditional selection. The selected path can affect timing.
 
 `native-compare` accepts the same options and defaults to one site per function.
-It splits equality and ordered branch comparisons of scalar integers from 4
+It splits equality and ordered branch comparisons of scalar integers from 2
 through 64 bits. One operand can be an integer literal. The seed and function
-name determine the split bit. When the upper portions differ, equality returns
-false, inequality returns true, and ordered comparisons use the original
+name determine the split bit and which comparisons are selected when the cap
+is smaller than the number of eligible sites. When the upper portions differ,
+equality returns false, inequality returns true, and ordered comparisons use the original
 signedness. When the upper portions agree, the lower portions are compared
 as unsigned integers. Each site adds two blocks and one conditional branch
 in the IR, and lowering can use conditional selection.
@@ -156,10 +157,13 @@ control-flow safety checks as route. Use the explicit pipeline
 `native-select` defaults to four sites per function. It sign-extends the
 condition into a mask, selects the bits of two XOR-encoded values, and removes
 the common mask from the result. The seed controls the encoding, arm order, and
-merge operation. Scalar integer results and fixed vectors of up to 16 lanes
-use 4- to 64-bit elements. A vector can choose its arms lane by lane or use a
-scalar condition for the entire vector. LLVM ValueTracking must prove the
-condition and both arms defined and non-poison before the pass combines them.
+merge operation. Scalar results and fixed vectors of up to 16 lanes support
+1- to 64-bit integers, `float`, and `double`. For floating-point results,
+integer masks operate on the bit representations and preserve signed zero
+and NaN payloads. Floating-point selects carrying fast-math flags are skipped.
+A vector can choose its arms lane by lane or use a scalar condition for the
+entire vector. LLVM ValueTracking must prove the condition and both arms
+defined and non-poison before the pass combines them.
 The rewrite adds straight-line instructions and may change machine-code
 instruction selection. [LLVM select semantics](https://llvm.org/docs/LangRef.html#select-instruction)
 

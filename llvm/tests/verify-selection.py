@@ -57,6 +57,10 @@ define float @method_floating(i1 noundef %condition, float noundef %left, float 
   %value = select fast i1 %condition, float %left, float %right
   ret float %value
 }
+define float @method_float_poison(i1 noundef %condition, float noundef %left) {
+  %value = select i1 %condition, float %left, float poison
+  ret float %value
+}
 define ptr @method_pointer(i1 noundef %condition, ptr noundef %left, ptr noundef %right) {
   %value = select i1 %condition, ptr %left, ptr %right
   ret ptr %value
@@ -110,12 +114,14 @@ done:
 !0 = !{}
 """)
     ir, log = run_passes(opt, plugin, source, work / "rejected-output.ll", "native-select,native-switch,native-encode")
-    for name in ("poison_arm", "undef_lane", "unknown", "poison_from_flag"):
+    for name in ("poison_arm", "undef_lane", "unknown", "poison_from_flag", "float_poison"):
         info = counts(log, "native-select", f"method_{name}")
         assert info["skipped_undefined"] == 1 and info["transformed"] == 0, info
-    for name in ("floating", "pointer", "scalable", "excess_lanes"):
+    for name in ("pointer", "scalable", "excess_lanes"):
         info = counts(log, "native-select", f"method_{name}")
         assert info["skipped_type"] == 1 and info["transformed"] == 0, info
+    info = counts(log, "native-select", "method_floating")
+    assert info["skipped_flags"] == 1 and info["transformed"] == 0, info
     for name, reason in (("empty_switch", "guard"), ("codec_router", "guard"),
                          ("small_switch", "type"), ("large_switch", "size")):
         info = counts(log, "native-switch", f"method_{name}")
@@ -140,11 +146,12 @@ def verify(args, work):
     ir, log = run_passes(opt, args.plugin, source, result, combined)
     assert (ir, log) == run_passes(opt, args.plugin, source, work / "repeat.ll", combined)
     other, _ = run_passes(opt, args.plugin, source, work / "reseeded.ll", combined.replace("42", "51"))
-    for name in ("scalar", "vector", "splat", "chain"):
+    for name in ("scalar", "vector", "splat", "chain", "float", "vector_double", "boolean"):
         function = f"method_{name}"
         rewritten = body(ir, function)
         assert " = select " not in rewritten and "native.select.value" in rewritten, rewritten
-        assert rewritten != body(other, function)
+        if name != "boolean":
+            assert rewritten != body(other, function)
         assert counts(log, "native-select", function)["transformed"] == (3 if name == "chain" else 1)
     for name in ("switch", "switch_loop", "switch_narrow", "switch_wide"):
         function = f"method_{name}"

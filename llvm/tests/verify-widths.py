@@ -11,6 +11,7 @@ import tempfile
 
 
 WIDTHS = (4, 5, 7, 9, 17, 24, 33, 48, 63, 64)
+COMPARE_WIDTHS = (2, 3, *WIDTHS)
 ARITHMETIC = ("add", "sub", "mul")
 BITWISE = ("and", "or", "xor")
 SHIFTS = ("shl", "lshr", "ashr")
@@ -78,8 +79,8 @@ def vector_cases():
     # Symmetric counts match packed integer offsets on either host byte order.
     yield "vector_lshr_exact", "lshr", (0, 1, 1, 0)
     yield "vector_ashr_exact", "ashr", (15, 3, 3, 15)
-
     yield "vector_mul_literal", "mul", (6, 0, 0, 6)
+
 
 def vector_literal(elements):
     return "<" + ", ".join(f"i16 {element}" for element in elements) + ">"
@@ -175,12 +176,12 @@ def make_ir():
             functions.append(llvm_binary_function(f"{opcode}_{width}", opcode, width))
         for name, opcode, count in exact_shift_cases(width):
             functions.append(llvm_binary_function(name, opcode, width, count))
+    for width in COMPARE_WIDTHS:
         for name, predicate, left_constant, right_constant in comparison_cases(width):
             functions.append(llvm_compare_function(name, predicate, width,
                                                    left_constant, right_constant))
-    for width in (3, 65):
-        functions.extend((rejected_integer_function(width),
-                          rejected_compare_function(width)))
+    functions.extend(rejected_integer_function(width) for width in (3, 65))
+    functions.extend(rejected_compare_function(width) for width in (1, 65))
     functions.append(llvm_compare_function("cmp_constant_pair", "eq", 32, 7, 9))
     functions.extend(llvm_vector_function(*case) for case in vector_cases())
     return 'source_filename = "native-widths"\n\n' + "\n\n".join(functions) + "\n"
@@ -249,7 +250,7 @@ def make_c_harness():
     arrays = []
     total_pairs = 0
 
-    for width in WIDTHS:
+    for width in COMPARE_WIDTHS:
         pairs = cases_for_width(width)
         total_pairs += len(pairs)
         values = ",\n  ".join(
@@ -258,12 +259,13 @@ def make_c_harness():
         )
         arrays.append(f"static const struct Pair pairs_{width}[] = {{\n  {values}\n}};")
 
-        operations = [(f"{opcode}_{width}", opcode, None, None)
-                      for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS)]
-        exact_shifts = [(name, opcode, None, count)
-                        for name, opcode, count in exact_shift_cases(width)]
-        for operation, opcode, left_constant, right_constant in (
-                *operations, *exact_shifts, *comparison_cases(width)):
+        operations = list(comparison_cases(width))
+        if width in WIDTHS:
+            operations.extend((f"{opcode}_{width}", opcode, None, None)
+                              for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS))
+            operations.extend((name, opcode, None, count)
+                              for name, opcode, count in exact_shift_cases(width))
+        for operation, opcode, left_constant, right_constant in operations:
             name = f"api_{operation}"
             checks.append(f"  result |= check_{name}();")
             declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
@@ -378,9 +380,9 @@ def verify_isolated(pass_name, log, original, transformed):
                                    if pass_name == "native-mix" else ARITHMETIC)]
         rejected = ("method_reject3", "method_reject65")
     else:
-        expected = [f"method_{name}" for width in WIDTHS
+        expected = [f"method_{name}" for width in COMPARE_WIDTHS
                     for name, *_ in comparison_cases(width)]
-        rejected = ("method_cmp_reject3", "method_cmp_reject65")
+        rejected = ("method_cmp_reject1", "method_cmp_reject65")
         constant = "method_cmp_constant_pair"
         report = reports.get(constant, {})
         if (report.get("skipped_guard") != 1 or report.get("transformed") != 0 or
@@ -509,11 +511,11 @@ define <2 x i8> @method_vector_product_correction(<2 x i8> %x) {
     reports, _ = parse_reports(log, "native-mix")
     for name, _, _, _, rejection in cases:
         verify_mix_site(f"method_{name}", reports, original, transformed, rejection)
-    for name, opcode, size, count in (
-            ("method_exact_constant_left", "lshr", "i4", 1),
     corrected = transformed["method_vector_product_correction"]
     assert corrected.count(" = xor ") == 1, corrected
     assert "add <2 x i8> %product, <i8 -127, i8 2>" in corrected, corrected
+    for name, opcode, size, count in (
+            ("method_exact_constant_left", "lshr", "i4", 1),
             ("method_vector_exact_constant_left", "ashr", "<2 x i8>", "<i8 1, i8 7>")):
         verify_exact_shift(name, transformed[name], opcode, size, count)
 
