@@ -146,6 +146,7 @@ def verify(args, work):
     ir, log = run_passes(opt, args.plugin, source, result, combined)
     assert (ir, log) == run_passes(opt, args.plugin, source, work / "repeat.ll", combined)
     other, _ = run_passes(opt, args.plugin, source, work / "reseeded.ll", combined.replace("42", "51"))
+    selection_forms = set()
     for name in ("scalar", "vector", "splat", "chain", "float", "vector_double", "boolean"):
         function = f"method_{name}"
         rewritten = body(ir, function)
@@ -153,11 +154,22 @@ def verify(args, work):
         if name != "boolean":
             assert rewritten != body(other, function)
         assert counts(log, "native-select", function)["transformed"] == (3 if name == "chain" else 1)
+        if name not in ("chain", "boolean"):
+            selection_forms.add("native.select.encoded.true" in rewritten)
+    assert selection_forms == {False, True}
+    float_offsets = work / "float-offsets.ll"
+    with_float_offsets, _ = run_passes(opt, args.plugin, source, float_offsets,
+                                       "native-select<seed=7;functions=method_float>")
+    assert "native.select.encoded.true = add i32 " in body(with_float_offsets, "method_float")
     for name in ("switch", "switch_loop", "switch_narrow", "switch_wide"):
         function = f"method_{name}"
         previous = body(original, function)
         rewritten = body(ir, function)
         assert "native.switch.selector" in rewritten and rewritten != body(other, function), rewritten
+        assert " = add " in rewritten and "native.switch.input = xor " in rewritten, rewritten
+        assert "native.switch.scaled = mul " in rewritten, rewritten
+        if name != "switch_loop":
+            assert rewritten.count("%selector") == 2, rewritten
         assert re.findall(r"label %\w+", previous) == re.findall(r"label %\w+", rewritten), rewritten
         assert re.findall(r" = phi [^\n]+", previous) == re.findall(r" = phi [^\n]+", rewritten), rewritten
         assert counts(log, "native-switch", function)["transformed"] == 1
@@ -179,9 +191,25 @@ def verify(args, work):
 
     composed = work / "composed.ll"
     run_passes(opt, args.plugin, source, composed, f"{combined},native-dispatch<max=16;functions=method_switch_loop>")
+    optimized, optimized_other = work / "optimized.ll", work / "optimized-reseeded.ll"
+    for fixture, output in ((result, optimized), (work / "reseeded.ll", optimized_other)):
+        run(opt, "-passes=default<O2>,verify", "-S", fixture, "-o", output)
+        optimized_ir = output.read_text()
+        splat = body(optimized_ir, "method_splat")
+        assert re.search(r" = add <4 x i32> %[ab], <i32", splat), splat
+        assert " = select " not in splat, splat
+        wide_switch = body(optimized_ir, "method_switch_wide")
+        assert " = add i64 %selector, " in wide_switch, wide_switch
+        assert " = xor i64 " in wide_switch and " = mul i64 " in wide_switch, wide_switch
+        assert "switch i64 " in wide_switch, wide_switch
+    for name in ("method_splat", "method_switch_wide"):
+        assert body(optimized.read_text(), name) != body(optimized_other.read_text(), name), name
+
     harness = root / "selection.c"
     for name, fixture in (("baseline", source), ("capped", work / "capped.ll"), ("transformed", result),
-                          ("reseeded", work / "reseeded.ll"), ("composed", composed)):
+                          ("reseeded", work / "reseeded.ll"), ("composed", composed),
+                          ("float-offsets", float_offsets),
+                          ("optimized", optimized), ("optimized-reseeded", optimized_other)):
         obj, binary = work / f"{name}.o", work / name
         run(llc, "-O=2", "-filetype=obj", "-relocation-model=pic", fixture, "-o", obj)
         run(args.cc, "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", harness, obj, "-o", binary)
@@ -192,7 +220,7 @@ def verify(args, work):
         obj = work / f"{target}.o"
         run(llc, "-O=2", "-filetype=obj", f"-mtriple={target}", result, "-o", obj)
         assert obj.stat().st_size > 0
-    print("Select and switch masks, caps, flags, PHIs, reproducibility, and six cross objects passed.")
+    print("Select and switch forms, optimization, caps, PHIs, reproducibility, and six cross objects passed.")
 
 
 if __name__ == "__main__":

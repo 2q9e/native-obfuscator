@@ -809,14 +809,27 @@ static llvm::Value *maskedChoice(llvm::IRBuilder<> &Builder,
     Mask = Builder.CreateVectorSplat(llvm::cast<llvm::FixedVectorType>(Type)->getNumElements(),
                                      Mask, Name + ".splat");
   auto *Key = integerMask(Type, State);
-  auto *EncodedTrue = Builder.CreateXor(TrueValue, Key);
-  auto *EncodedFalse = Builder.CreateXor(FalseValue, Key);
+  auto *Delta = Type->getScalarSizeInBits() >= 4 && (nextRandom(State) & 1)
+      ? integerMask(Type, State)
+      : nullptr;
+  auto *EncodedTrue = Delta
+      ? Builder.CreateAdd(TrueValue, Builder.CreateAdd(Key, Delta), Name + ".encoded.true")
+      : Builder.CreateXor(TrueValue, Key);
+  auto *EncodedFalse = Delta
+      ? Builder.CreateAdd(FalseValue, Key, Name + ".encoded.false")
+      : Builder.CreateXor(FalseValue, Key);
   auto *Left = Builder.CreateAnd(EncodedTrue, Mask, Name + ".true");
   auto *Right = Builder.CreateAnd(EncodedFalse, Builder.CreateNot(Mask), Name + ".false");
   // The two arms occupy disjoint bits. Addition and OR each recover the
-  // chosen encoded value with no carry, and XOR removes the common key.
+  // chosen encoded value with no carry.
   auto *Masked = (nextRandom(State) & 1) ? Builder.CreateAdd(Left, Right)
                                         : Builder.CreateOr(Left, Right);
+  if (Delta) {
+    // The mask is all ones or all zeros in each lane. Subtract the offset
+    // applied to the chosen arm, using modular arithmetic on its bits.
+    auto *Offset = Builder.CreateAdd(Key, Builder.CreateAnd(Mask, Delta), Name + ".offset");
+    return Builder.CreateSub(Masked, Offset, Name + ".value");
+  }
   return Builder.CreateXor(Masked, Key, Name + ".value");
 }
 
@@ -856,19 +869,31 @@ static void encodeSwitch(llvm::SwitchInst &Switch, uint64_t &State) {
   llvm::IRBuilder<> Builder(&Switch);
   Builder.SetCurrentDebugLocation(Switch.getDebugLoc());
   auto *Type = llvm::cast<llvm::IntegerType>(Switch.getCondition()->getType());
-  auto Factor = encodingFactor(Type->getBitWidth(), State);
-  auto Mask = nonzeroMask(Type->getBitWidth(), State);
-  // Odd multiplication modulo 2^W and fixed XOR are both bijections. The
-  // selector keeps one use, and poison still reaches the switch condition.
-  auto *Scaled = Builder.CreateMul(Switch.getCondition(),
-                                    llvm::ConstantInt::get(Type, Factor),
-                                    "native.switch.scaled");
-  Switch.setCondition(Builder.CreateXor(Scaled, llvm::ConstantInt::get(Type, Mask),
+  unsigned Width = Type->getBitWidth();
+  auto Factor = encodingFactor(Width, State);
+  auto OutputMask = nonzeroMask(Width, State);
+  // A contiguous low mask and a 12-bit offset fit scalar immediates on
+  // AArch64 and x86-64 without extra constant materialization.
+  unsigned MaskLimit = std::min(Width - 1, 31U);
+  unsigned MaskStart = nextRandom(State) % MaskLimit;
+  unsigned MaskEnd = MaskStart + 1 + nextRandom(State) % (MaskLimit - MaskStart);
+  auto InputMask = llvm::APInt::getBitsSet(Width, MaskStart, MaskEnd);
+  auto Offset = llvm::APInt(64, (nextRandom(State) & UINT64_C(0xfff)) | 1).zextOrTrunc(Width);
+  // Both XORs, odd multiplication, and modular addition are bijections.
+  // Keep one use of the original selector and propagate poison to the switch.
+  auto *Shifted = Builder.CreateAdd(Switch.getCondition(), Builder.getInt(Offset),
+                                     "native.switch.offset");
+  auto *Mixed = Builder.CreateXor(Shifted, Builder.getInt(InputMask),
+                                   "native.switch.input");
+  auto *Scaled = Builder.CreateMul(Mixed, Builder.getInt(Factor), "native.switch.scaled");
+  Switch.setCondition(Builder.CreateXor(Scaled, Builder.getInt(OutputMask),
                                         "native.switch.selector"));
   // Keep case order, destinations and profile weights. In particular,
   // all parallel and loop edges still carry the same PHI operands.
-  for (auto Case : Switch.cases())
-    Case.setValue(Builder.getInt((Case.getCaseValue()->getValue() * Factor) ^ Mask));
+  for (auto Case : Switch.cases()) {
+    auto MixedCase = (Case.getCaseValue()->getValue() + Offset) ^ InputMask;
+    Case.setValue(Builder.getInt((MixedCase * Factor) ^ OutputMask));
+  }
 }
 
 bool rewriteSwitches(llvm::Function &Function, const TransformOptions &Config,
@@ -939,11 +964,14 @@ static llvm::Value *maskedFunnel(llvm::IRBuilder<> &Builder,
         : Builder.CreateLShr(Low, Shift);
     return Add ? Builder.CreateAdd(Left, Right) : Builder.CreateOr(Left, Right);
   };
-  auto *Key = integerMask(Type, State);
-  auto *High = Builder.CreateXor(Call.getArgOperand(0), Key, "native.intrinsic.high");
-  auto *Low = Builder.CreateXor(Call.getArgOperand(1), Key, "native.intrinsic.low");
+  auto *HighKey = integerMask(Type, State);
+  auto *LowKey = llvm::ConstantExpr::getXor(HighKey, integerMask(Type, State));
+  auto *High = Builder.CreateXor(Call.getArgOperand(0), HighKey, "native.intrinsic.high");
+  auto *Low = Builder.CreateXor(Call.getArgOperand(1), LowKey, "native.intrinsic.low");
   auto *Encoded = Funnel(High, Low);
-  auto *Correction = Funnel(Key, Key);
+  // Each lane has distinct keys. The funnel distributes XOR over its two
+  // disjoint bit ranges, so the correction uses the same keys and count.
+  auto *Correction = Funnel(HighKey, LowKey);
   return Builder.CreateXor(Encoded, Correction, "native.intrinsic.funnel");
 }
 

@@ -421,6 +421,19 @@ def verify(args, work):
     assert "tail call" not in ir
     assert not re.search(r"\bcall\b[^\n]* @llvm\.(?:[su](?:min|max)|fsh[lr]|abs)\.", ir)
     assert "%native.intrinsic.abs.negated = sub nsw <4 x i32>" in ir
+    for operation in ("fshl", "fshr"):
+        for suffix in ("32", "v4i32"):
+            function = f"method_{operation}_{suffix}"
+            keys_by_seed = []
+            for variant in (ir, other):
+                method = re.search(rf"(?ms)^define [^\n]+ @{function}\(.*?^}}", variant)[0]
+                high, low = (re.search(rf"%native.intrinsic.{part} = xor .+ %{arg}, (.+)", method)[1]
+                             for part, arg in (("high", "a"), ("low", "b")))
+                high_lanes, low_lanes = (re.findall(r"-?\d+", key.replace("i32 ", "")) for key in (high, low))
+                assert len(high_lanes) == len(low_lanes) == (4 if suffix == "v4i32" else 1), method
+                assert all(a != b for a, b in zip(high_lanes, low_lanes)), method
+                keys_by_seed.append((high, low))
+            assert keys_by_seed[0] != keys_by_seed[1], function
     types = [*(f"i{width}" for width in WIDTHS), *(f"v{lanes}i{width}" for lanes, width in VECTOR_SHAPES)]
     assert Counter(re.findall(r"^declare .+ @llvm\.ctpop\.(\w+)\(", ir, re.M)) == Counter(types)
     subcalls = re.findall(r"^  .+ = call .+ @llvm\.ctpop\.(\w+)\((.*)$", ir, re.M)
@@ -469,7 +482,8 @@ def verify(args, work):
     check_rejections(transform, work)
     check_zero_counts(transform, work)
 
-    for variant in ("baseline", "transformed", "reseeded", "cap1", "cap4"):
+    run(opt, "-passes=default<O2>,verify", "-S", work / "transformed.ll", "-o", work / "optimized.ll")
+    for variant in ("baseline", "transformed", "reseeded", "optimized", "cap1", "cap4"):
         obj, executable = work / f"{variant}.o", work / variant
         run(llc, "-O=2", "-filetype=obj", "-relocation-model=pic", work / f"{variant}.ll", "-o", obj)
         run(args.cc, "-std=c17", "-Wall", "-Wextra", "-Werror", "-O2", harness_path, obj, "-o", executable)
