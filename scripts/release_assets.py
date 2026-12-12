@@ -140,7 +140,7 @@ def spdx(tag, epoch, jars, components, repository):
     repo_url = f"https://github.com/{repository}"
     project_id = "SPDXRef-NativeObfuscator"
     packages = [package_entry(
-        "native-obfuscator", revision, ROOT_JAR, jars[ROOT_JAR], "MIT", project_id,
+        "native-obfuscator", revision, ROOT_JAR, jars[ROOT_JAR], "LicenseRef-NativeObfuscator-Proprietary", project_id,
         f"{repo_url}/releases/download/{tag}/native-obfuscator-{tag}.zip",
         f"pkg:github/{repository}@{quote(tag, safe='')}",
     )]
@@ -162,6 +162,11 @@ def spdx(tag, epoch, jars, components, repository):
         "documentNamespace": f"{repo_url}/releases/tag/{tag}/spdx-{fingerprint}",
         "creationInfo": {"created": datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "creators": ["Tool: native-obfuscator-release"]},
+        "hasExtractedLicensingInfos": [{
+            "licenseId": "LicenseRef-NativeObfuscator-Proprietary",
+            "name": "Native Obfuscator - Proprietary License",
+            "extractedText": (Path(__file__).resolve().parents[1] / "LICENSE").read_text(encoding="utf-8"),
+        }],
         "packages": packages, "relationships": relationships,
     }
 
