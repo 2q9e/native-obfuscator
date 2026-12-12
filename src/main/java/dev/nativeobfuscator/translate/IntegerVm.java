@@ -40,6 +40,8 @@ public final class IntegerVm {
     private static final int MAX_INSTRUCTIONS = 256;
     private static final int MAX_STACK = 64;
     private static final int MAX_LOCALS = 64;
+    private static final int MAX_SUPERINSTRUCTIONS = 12;
+    private static final int MAX_SUPERINSTRUCTION_LENGTH = 5;
 
     public enum Mode { STACK, REGISTER, DUAL }
 
@@ -67,7 +69,7 @@ public final class IntegerVm {
         FLOAT_TO_DOUBLE(1, 1), DOUBLE_TO_FLOAT(1, 1),
         VOID_RETURN(0, 0), STATIC_MEMBER(0, 0), ARRAY_ACCESS(0, 0),
         REF_NULL(1, 0), REF_NON_NULL(1, 0), REF_EQ(2, 0), REF_NE(2, 0),
-        REF_RETURN(1, 0), RECLAIM_REFERENCES(0, 0);
+        REF_RETURN(1, 0), RECLAIM_REFERENCES(0, 0), SUPERINSTRUCTION(0, 0);
 
         final int pops;
         final int pushes;
@@ -121,6 +123,7 @@ public final class IntegerVm {
     private record SwitchTable(int fallback, int[] keys, int[] targets) {}
     private record Program(List<Instruction> instructions, List<SwitchTable> switches, List<Long> constants,
                            Map<Integer, Integer> referenceCleanups, VmExceptions exceptions) {}
+    private record StackProgram(Program program, List<List<Instruction>> superinstructions) {}
     private record RegisterInstruction(Op op, int destination, int left, int right, int immediate) {}
     private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches,
                                    List<Long> constants, VmExceptions exceptions) {}
@@ -215,7 +218,7 @@ public final class IntegerVm {
             return new Compilation(helperSource + emitRegister(symbol, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
                 lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays),
                 members.bridges(), members.protectedStrings(), protectedLookups);
-        Program optimized = fuse(program, seed ^ symbol.hashCode());
+        StackProgram optimized = fuse(program, seed ^ symbol.hashCode());
         if (mode == Mode.DUAL) {
             String stack = symbol + "_vm_stack";
             String registers = symbol + "_vm_register";
@@ -448,18 +451,26 @@ public final class IntegerVm {
         return entry;
     }
 
-    private static Program fuse(Program program, long seed) {
+    private static StackProgram fuse(Program program, long seed) {
         var source = program.instructions();
         var entry = branchTargets(program);
         var random = new SplittableRandom(seed);
         int[] remap = new int[source.size()];
         var fused = new ArrayList<Instruction>(source.size());
+        var superinstructions = new ArrayList<List<Instruction>>();
         for (int i = 0; i < source.size(); i++) {
             remap[i] = fused.size();
             Integer cleanup = program.referenceCleanups().get(i);
             if (cleanup != null) fused.add(new Instruction(Op.RECLAIM_REFERENCES, cleanup));
             var first = source.get(i);
-            if (first.op() == Op.LOAD && i + 1 < source.size() && !entry.get(i + 1)
+            int end = superinstructions.size() < MAX_SUPERINSTRUCTIONS
+                ? superinstructionEnd(program, entry, i, random) : i;
+            if (end > i) {
+                fused.add(new Instruction(Op.SUPERINSTRUCTION, superinstructions.size()));
+                superinstructions.add(List.copyOf(source.subList(i, end)));
+                i = end - 1;
+            } else if (first.op() == Op.LOAD && i + 1 < source.size() && !entry.get(i + 1)
+                && !program.referenceCleanups().containsKey(i + 1)
                 && source.get(i + 1).op() == Op.LOAD) {
                 int second = source.get(++i).operand();
                 boolean reverse = random.nextBoolean();
@@ -479,7 +490,38 @@ public final class IntegerVm {
         }
         var exceptions = program.exceptions().remap(pc -> remap[pc] + (program.referenceCleanups().containsKey(pc) ? 1 : 0),
             pc -> remap[pc]);
-        return new Program(fused, tables, program.constants(), Map.of(), exceptions);
+        return new StackProgram(new Program(fused, tables, program.constants(), Map.of(), exceptions), superinstructions);
+    }
+
+    private static int superinstructionEnd(Program program, BitSet entry, int start, SplittableRandom random) {
+        var instructions = program.instructions();
+        int end = start;
+        int firstArithmetic = -1;
+        while (end < instructions.size() && end - start < MAX_SUPERINSTRUCTION_LENGTH) {
+            if (end != start && (entry.get(end) || program.referenceCleanups().containsKey(end))) break;
+            Op op = instructions.get(end).op();
+            if (superinstructionArithmetic(op)) {
+                if (firstArithmetic < 0) firstArithmetic = end;
+            }
+            else if (!localLoad(op) && switch (op) {
+                case CONSTANT, LONG_CONSTANT, FLOAT_CONSTANT, DOUBLE_CONSTANT,
+                     STORE, LONG_STORE, FLOAT_STORE, DOUBLE_STORE -> false;
+                default -> true;
+            }) break;
+            end++;
+        }
+        int minimumEnd = Math.max(start + 3, firstArithmetic + 1);
+        return firstArithmetic >= 0 && end >= minimumEnd ? random.nextInt(minimumEnd, end + 1) : start;
+    }
+
+    private static boolean superinstructionArithmetic(Op op) {
+        return switch (op) {
+            case ADD, SUBTRACT, MULTIPLY, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT, SHIFT_UNSIGNED,
+                 NEGATE, TO_BYTE, TO_CHAR, TO_SHORT, INCREMENT, LONG_ADD, LONG_SUBTRACT, LONG_MULTIPLY,
+                 LONG_AND, LONG_OR, LONG_XOR, LONG_LEFT, LONG_RIGHT, LONG_UNSIGNED, LONG_NEGATE,
+                 LONG_COMPARE, INT_TO_LONG, LONG_TO_INT -> true;
+            default -> false;
+        };
     }
 
     private static Signature signature(String descriptor, boolean instance) throws Unsupported {
@@ -921,15 +963,17 @@ public final class IntegerVm {
     }
 
     private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide, boolean floating,
-                               Program program, VmMembers members, VmArrays arrays) {
+                               StackProgram lowered, VmMembers members, VmArrays arrays) {
+        Program program = lowered.program();
+        var superinstructions = lowered.superinstructions();
         VmExceptions exceptions = program.exceptions();
         String uncaught = failureReturn(signature.result());
         String onFailure = exceptions.failure(uncaught);
         Op[] ops = Op.values();
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
-        int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
-            arrays.tracking()),
-            seed ^ symbol.hashCode());
+        int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
+            arrays.tracking());
+        int[] tags = opcodeTags(ordinaryTags + superinstructions.size(), seed ^ symbol.hashCode());
         String word = wide ? "uint64_t" : "uint32_t";
         var code = new StringBuilder();
         appendSignature(code, symbol, signature);
@@ -937,8 +981,11 @@ public final class IntegerVm {
             // Volatile reads preserve the interpreter dispatch under native optimization.
             .append("    static const volatile uint32_t program[][2] = {\n");
         for (var instruction : program.instructions()) {
-            code.append("        {").append(tags[instruction.op().ordinal()]).append("U, UINT32_C(")
-                .append(Integer.toUnsignedString(instruction.operand())).append(")},\n");
+            boolean combined = instruction.op() == Op.SUPERINSTRUCTION;
+            int index = combined ? ordinaryTags + instruction.operand() : instruction.op().ordinal();
+            int operand = combined ? 0 : instruction.operand();
+            code.append("        {").append(tags[index]).append("U, UINT32_C(")
+                .append(Integer.toUnsignedString(operand)).append(")},\n");
         }
         code.append("    };\n");
         emitSwitches(code, program.switches());
@@ -973,7 +1020,7 @@ public final class IntegerVm {
             """);
         var used = EnumSet.noneOf(Op.class);
         for (var instruction : program.instructions()) used.add(instruction.op());
-        for (int n = 0; n < tags.length; n++) {
+        for (int n = 0; n < ordinaryTags; n++) {
             Op op = ops[n];
             if (!used.contains(op)) continue;
             code.append("        case ").append(tags[n]).append("U: ");
@@ -991,6 +1038,16 @@ public final class IntegerVm {
                 default -> dispatch(op, word, signature.result(), onFailure);
             };
             code.append(body).append('\n');
+        }
+        for (int index = 0; index < superinstructions.size(); index++) {
+            code.append("        case ").append(tags[ordinaryTags + index]).append("U: {\n");
+            for (var instruction : superinstructions.get(index)) {
+                // The same nonthrowing handler bodies serve both standalone and combined instructions.
+                code.append("            do { const uint32_t operand = UINT32_C(")
+                    .append(Integer.toUnsignedString(instruction.operand())).append("); (void)operand; ")
+                    .append(dispatch(instruction.op(), word, signature.result(), onFailure)).append(" } while (0);\n");
+            }
+            code.append("            break;\n        }\n");
         }
         return finishInterpreter(code, uncaught, exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;"));
     }

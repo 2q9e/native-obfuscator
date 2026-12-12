@@ -233,7 +233,11 @@ the selected declarations, archive structure, and native registrations.
 Benchmark representative callers before enabling the mode on hot paths.
 
 Unsupported VM input follows the normal unsupported policy. The mode
-uses a stack interpreter by default. Set `--native-vm-mode register` for an
+uses a stack interpreter by default. It combines selected runs of three to
+five nonthrowing instructions into method-specific handlers. Each combined
+instruction uses one dispatch and has a seed-dependent opcode. Jump, switch,
+and exception handler entries keep their own instruction boundaries.
+Set `--native-vm-mode register` for an
 interpreter with explicit source and destination registers. It can fold local
 loads into adjacent instructions when no other branch can enter between them.
 With `--native-vm-mode dual`, each method has both implementations and alternates

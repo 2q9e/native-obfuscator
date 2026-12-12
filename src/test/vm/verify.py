@@ -167,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmPair(II)I",
             "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed)
         pair, = instruction_tables(emitted)
-        assert len(pair) == 3 * 2 * 4, "two local loads should share one program row"
+        assert len(pair) == 2 * 2 * 4, "both local loads and the subtraction should share one program row"
     run(tool, "verify", *common, "--staged", stage)
     run(tool, "protect", *common, "--output", replica)
     assert stage.read_bytes() == replica.read_bytes()
