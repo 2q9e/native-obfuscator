@@ -205,8 +205,8 @@ Use `--native-vm-seed 42` to virtualize selected numeric method bodies. The
 seed controls the instruction encoding. The generated native function executes
 a custom instruction stream. Both static and instance methods are eligible,
 including synchronized methods. The JVM owns the method monitor. Eligible
-bodies can take `int`, `long`, `float`, `double`, and one-dimensional primitive
-arrays and return a primitive value or `void`. The VM accepts up to 256
+bodies can take `int`, `long`, `float`, `double`, and references, and return
+a primitive value, a reference, or `void`. The VM accepts up to 256
 executable instructions, with up to 64 JVM stack slots and 64 JVM local slots.
 It handles conditional branches, backward jumps, dense and sparse switches,
 and multiple returns. The compiler checks stack types, depth, and local
@@ -221,14 +221,18 @@ It handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.
 
-The VM can read and write borrowed arrays of all eight primitive element types
-and compare their references for identity or against `null`. It checks null and
-bounds before element access. It also supports calls to static methods declared
-in the same class with `int`, `long`, `float`, or `double` parameters and a
-primitive or `void` result. Static primitive field reads and mutable field
-writes are supported for nonvolatile fields declared in the same class. JNI
-member IDs are cached for the invocation. A Java exception at a field or call
-site leaves the VM and propagates to the JVM caller.
+The VM can allocate primitive and reference arrays, read or write their
+elements, and compare references for identity or against `null`. It checks
+null and bounds before element access. It supports verified field accesses
+and calls, with generated Java bridges for operations that require JVM
+linkage. JNI member IDs are cached for the invocation. Exceptions from
+supported operations follow the method's ordered handler table and propagate
+to the JVM caller when no handler matches.
+
+The VM uses JVM bridges for supported dynamic call sites and constants.
+`--allow-custom-invokedynamic` also enables eligible third-party bootstraps
+in the VM. The JVM performs lazy linkage and owns call site updates and
+constant identity. Stack, register, and dual modes all use the same policy.
 Select the same methods and seed in `harden`, `verify`, and `apply`
 (grouped JSON key `native.vmSeed`). Standard staged verification checks
 the selected declarations, archive structure, and native registrations.
@@ -255,9 +259,9 @@ Repeat the register ratio for staged verification.
 
 The VM also handles float and double arithmetic, comparisons, negation, and
 numeric conversions. Differential tests cover edge values, NaNs, infinities,
-and seeded inputs. Bodies that use the instance receiver as an object,
-allocate arrays or objects, dispatch virtual or cross-class calls, or catch
-exceptions follow the configured unsupported or VM-fallback policy.
+and seeded inputs. The VM still rejects object construction with `new` and
+explicit `monitorenter` and `monitorexit`. Those methods follow the configured
+unsupported or VM fallback policy.
 
 `--native-vm-include` and `--native-vm-exclude` are repeatable signature globs
 that narrow virtualization within the normal method selection. Exclusions

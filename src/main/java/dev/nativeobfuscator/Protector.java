@@ -274,7 +274,7 @@ final class Protector {
                         if (virtualized) {
                             try {
                                 compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, vmMode,
-                                    config.nativeStringSeed, stringShare, hierarchy);
+                                    config.nativeStringSeed, stringShare, hierarchy, config.customDynamic);
                             } catch (MethodCompiler.Unsupported rejected) {
                                 if (!config.nativeVmFallback) throw rejected;
                                 fallback = rejected.getMessage();
@@ -686,7 +686,7 @@ final class Protector {
                         && selectedByVmRatio(signature, config.nativeVmSeed, config.nativeVmRatio)) {
                         try {
                             compiled = IntegerVm.compile(node, body, "reference_plan", config.nativeVmSeed,
-                                config.vmModeFor(signature), config.nativeStringSeed, null, hierarchy);
+                                config.vmModeFor(signature), config.nativeStringSeed, null, hierarchy, config.customDynamic);
                         } catch (MethodCompiler.Unsupported unsupported) {
                             if (!config.nativeVmFallback) throw unsupported;
                         }
@@ -976,7 +976,8 @@ final class Protector {
                 MethodNode body = constructor == null ? method : constructor.body();
                 // The VM seed and interpreter mode affect native code, but not its JVM bridges.
                 var bridges = vmMethods.contains(node.name + "#" + method.name + method.desc)
-                    ? IntegerVm.compile(node, body, "verify_vm", 0, IntegerVm.Mode.STACK, stringSeed, null, hierarchy).bridges()
+                    ? IntegerVm.compile(node, body, "verify_vm", 0, IntegerVm.Mode.STACK, stringSeed, null, hierarchy,
+                        customDynamic).bridges()
                     : MethodCompiler.rebuildBridges(node, body, hierarchy, stringSeed, customDynamic);
                 bindings.add(new Binding(method, "", "", bridges, constructor));
             } catch (MethodCompiler.Unsupported failure) {

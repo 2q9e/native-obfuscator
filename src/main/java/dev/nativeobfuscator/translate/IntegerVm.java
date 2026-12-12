@@ -189,6 +189,12 @@ public final class IntegerVm {
 
     public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
                                       Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy) throws Unsupported {
+        return compile(owner, method, symbol, seed, mode, stringSeed, stringShare, hierarchy, false);
+    }
+
+    public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
+                                      Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy,
+                                      boolean customDynamic) throws Unsupported {
         if (method == null || method.name == null || method.name.isEmpty() || method.name.startsWith("<")
             || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("integer VM requires an ordinary bytecode method");
@@ -213,7 +219,7 @@ public final class IntegerVm {
         var instructions = new ArrayList<Instruction>(source.size());
         var switches = new ArrayList<SwitchTable>();
         var constants = new ArrayList<Long>();
-        var members = new VmMembers(owner, method, symbol, stringSeed, stringShare, hierarchy);
+        var members = new VmMembers(owner, method, symbol, stringSeed, stringShare, hierarchy, customDynamic);
         var arrays = new VmArrays(symbol);
         int switchEntries = 0;
         for (var insn : source) {

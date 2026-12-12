@@ -64,7 +64,7 @@ final class VmMembers {
     private int protectedStrings;
 
     VmMembers(ClassNode owner, MethodNode method, String symbol, Long stringSeed, byte[] stringShare,
-              ReferenceHierarchy hierarchy) {
+              ReferenceHierarchy hierarchy, boolean customDynamic) {
         this.owner = owner;
         caller = method;
         this.hierarchy = hierarchy;
@@ -74,7 +74,7 @@ final class VmMembers {
         dispatch = symbol + "_vm_member";
         methodIdentity = owner.name + "#" + method.name + method.desc;
         linkage = new NativeStrings.Linkage(methodIdentity, symbol + "_vm", stringSeed, stringShare);
-        bridges = new JvmBridges(owner, method);
+        bridges = new JvmBridges(owner, method, customDynamic);
     }
 
     static boolean handles(AbstractInsnNode insn) {

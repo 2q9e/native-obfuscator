@@ -31,17 +31,27 @@ grep -q 'constant requires JVM linkage' "$work/deep.jsonl" "$work/deep.err"
 "$tool" verify "${selection[@]}" --allow-custom-invokedynamic --staged "$work/native.jar" > "$work/verify.jsonl"
 "$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED -jar "$work/native.jar" native > "$work/native"
 cmp "$work/expected" "$work/native"
-"$tool" harden "${selection[@]}" --allow-custom-invokedynamic --native-vm-seed 42 --native-vm-mode register \
-    --native-vm-fallback native --output "$work/fallback.jar" "$@" > "$work/fallback.jsonl"
-test "$(grep -c '"result":"native-vm-fallback"' "$work/fallback.jsonl")" = 8
+for mode in stack register dual; do
+    vm=("${selection[@]}" --native-vm-seed 42 --native-vm-mode "$mode")
+    if "$tool" analyze "${vm[@]}" > "$work/vm-default.jsonl" 2> "$work/vm-default.err"; then
+        echo 'Custom bootstrap unexpectedly accepted by the VM without opt-in' >&2
+        exit 1
+    fi
+    grep -q 'dynamic call-site linkage is not verified' "$work/vm-default.jsonl"
+    vm+=(--allow-custom-invokedynamic)
+    "$tool" harden "${vm[@]}" --output "$work/$mode.jar" "$@" > "$work/$mode.jsonl"
+    test "$(grep -c '"result":"native-vm-selected"' "$work/$mode.jsonl")" = 8
+    "$tool" verify "${vm[@]}" --staged "$work/$mode.jar" > "$work/vm-verify.jsonl"
+    "$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED \
+        -jar "$work/$mode.jar" native > "$work/native"
+    cmp "$work/expected" "$work/native"
+done
 if "$tool" verify "${selection[@]}" --allow-custom-invokedynamic --native-vm-seed 42 --native-vm-mode dual \
-        --native-vm-fallback native --staged "$work/fallback.jar" > "$work/wrong-mode.jsonl"; then
+        --staged "$work/register.jar" > "$work/wrong-mode.jsonl"; then
     echo 'Staged verification unexpectedly accepted different VM options' >&2
     exit 1
 fi
 grep -q 'mismatched staged VM options' "$work/wrong-mode.jsonl"
-"$jdk/java" -Xverify:all -Xcheck:jni --enable-native-access=ALL-UNNAMED -jar "$work/fallback.jar" native > "$work/native"
-cmp "$work/expected" "$work/native"
 scoped=("${selection[@]}" --include 'modern/DynamicSites#numericKernel*' --allow-custom-invokedynamic
     --native-vm-seed 42 --native-vm-mode dual --native-vm-include 'modern/DynamicSites#numericKernel*' --native-string-seed 77)
 "$tool" harden "${scoped[@]}" --native-flow-seed 9 --output "$work/scoped.jar" "$@" > "$work/scoped.jsonl"
