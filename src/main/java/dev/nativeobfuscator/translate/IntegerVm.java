@@ -127,6 +127,36 @@ public final class IntegerVm {
     private record RegisterInstruction(Op op, int destination, int left, int right, int immediate) {}
     private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches,
                                    List<Long> constants, VmExceptions exceptions) {}
+    private record WordEncoding(int headerSlot, int base, int step, int operandMask) {
+        static WordEncoding forMethod(long seed, String symbol) {
+            var random = new SplittableRandom(seed ^ symbol.hashCode() ^ 0x6f381c2b49ad0275L);
+            return new WordEncoding(random.nextInt(2), random.nextInt(), random.nextInt() | 1, random.nextInt());
+        }
+
+        void appendRow(StringBuilder code, int pc, int header, int operand) {
+            // Java int and the generated uint32_t arithmetic both wrap at 32 bits.
+            int key = base + step * pc;
+            int encodedHeader = header ^ key;
+            int encodedOperand = operand ^ Integer.rotateLeft(key, 13) ^ operandMask;
+            int first = headerSlot == 0 ? encodedHeader : encodedOperand;
+            int second = headerSlot == 0 ? encodedOperand : encodedHeader;
+            code.append("        {").append(cUnsigned(first)).append(", ").append(cUnsigned(second)).append("},\n");
+        }
+
+        void appendKey(StringBuilder code) {
+            code.append("        uint32_t key = ").append(cUnsigned(base))
+                .append(" + (uint32_t)pc * ").append(cUnsigned(step)).append(";\n");
+        }
+
+        String header() { return "encoded[" + headerSlot + "] ^ key"; }
+        String operand() {
+            return "encoded[" + (1 - headerSlot) + "] ^ ((key << 13) | (key >> 19)) ^ " + cUnsigned(operandMask);
+        }
+
+        private static String cUnsigned(int value) {
+            return "UINT32_C(" + Integer.toUnsignedString(value) + ")";
+        }
+    }
     private record Signature(List<Type> arguments, char result, int localSlots, boolean instance) {
         boolean floating() {
             return result == 'F' || result == 'D' || arguments.contains(Type.FLOAT_TYPE) || arguments.contains(Type.DOUBLE_TYPE);
@@ -841,17 +871,18 @@ public final class IntegerVm {
         int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking()),
             seed ^ symbol.hashCode());
+        var encoding = WordEncoding.forMethod(seed, symbol);
         var code = new StringBuilder();
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n    static const volatile uint32_t register_program[][2] = {\n");
         var used = EnumSet.noneOf(Op.class);
-        for (var instruction : program.instructions()) {
+        for (int pc = 0; pc < program.instructions().size(); pc++) {
+            var instruction = program.instructions().get(pc);
             used.add(instruction.op());
             // The verified register bound fits in eight bits, including the scratch register.
             int packed = tags[instruction.op().ordinal()] | instruction.destination() << 8
                 | instruction.left() << 16 | instruction.right() << 24;
-            code.append("        {UINT32_C(").append(Integer.toUnsignedString(packed)).append("), UINT32_C(")
-                .append(Integer.toUnsignedString(instruction.immediate())).append(")},\n");
+            encoding.appendRow(code, pc, packed, instruction.immediate());
         }
         code.append("    };\n");
         emitSwitches(code, program.switches());
@@ -876,9 +907,10 @@ public final class IntegerVm {
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
             """);
         if (exceptions.present()) code.append("        unsigned fault_pc = pc;\n");
+        encoding.appendKey(code);
+        code.append("        const volatile uint32_t *encoded = register_program[pc++];\n")
+            .append("        uint32_t packed = ").append(encoding.header()).append(";\n");
         code.append("""
-                    const volatile uint32_t *instruction = register_program[pc++];
-                    uint32_t packed = instruction[0];
                     uint32_t destination = (packed >> 8) & 255U, lhs = (packed >> 16) & 255U, rhs = packed >> 24;
                     (void)destination; (void)lhs; (void)rhs;
                     switch (packed & 255U) {
@@ -888,11 +920,14 @@ public final class IntegerVm {
                 case STATIC_MEMBER -> members.registerDispatch(capacity, onFailure,
                     arrays.trackResult("registers[destination]"));
                 case ARRAY_ACCESS -> arrays.registerDispatch(capacity, onFailure);
-                case RECLAIM_REFERENCES -> arrays.reclaim("registers", "registers + " + locals, "instruction[1]",
+                case RECLAIM_REFERENCES -> arrays.reclaim("registers", "registers + " + locals, "immediate",
                     members.present());
                 default -> registerDispatch(op, signature.result(), onFailure);
             };
-            code.append("        case ").append(tags[op.ordinal()]).append("U: ").append(body).append('\n');
+            code.append("        case ").append(tags[op.ordinal()]).append("U: ");
+            if (registerUsesImmediate(op))
+                code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
+            else code.append(body).append('\n');
         }
         return finishInterpreter(code, uncaught, exceptions.dispatch(members, arrays, uncaught,
             "registers[" + locals + "]", ""));
@@ -974,18 +1009,19 @@ public final class IntegerVm {
         int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking());
         int[] tags = opcodeTags(ordinaryTags + superinstructions.size(), seed ^ symbol.hashCode());
+        var encoding = WordEncoding.forMethod(seed, symbol);
         String word = wide ? "uint64_t" : "uint32_t";
         var code = new StringBuilder();
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n")
             // Volatile reads preserve the interpreter dispatch under native optimization.
             .append("    static const volatile uint32_t program[][2] = {\n");
-        for (var instruction : program.instructions()) {
+        for (int pc = 0; pc < program.instructions().size(); pc++) {
+            var instruction = program.instructions().get(pc);
             boolean combined = instruction.op() == Op.SUPERINSTRUCTION;
             int index = combined ? ordinaryTags + instruction.operand() : instruction.op().ordinal();
             int operand = combined ? 0 : instruction.operand();
-            code.append("        {").append(tags[index]).append("U, UINT32_C(")
-                .append(Integer.toUnsignedString(operand)).append(")},\n");
+            encoding.appendRow(code, pc, tags[index], operand);
         }
         code.append("    };\n");
         emitSwitches(code, program.switches());
@@ -1012,12 +1048,11 @@ public final class IntegerVm {
                 for (unsigned pc = 0; pc < sizeof program / sizeof program[0];) {
             """);
         if (exceptions.present()) code.append("        unsigned fault_pc = pc;\n");
-        code.append("""
-                    uint32_t opcode = program[pc][0];
-                    uint32_t operand = program[pc][1];
-                    pc++;
-                    switch (opcode) {
-            """);
+        encoding.appendKey(code);
+        code.append("        const volatile uint32_t *encoded = program[pc++];\n")
+            .append("        uint32_t opcode = ").append(encoding.header()).append(";\n")
+            .append("        uint32_t operand = ").append(encoding.operand()).append(";\n")
+            .append("        switch (opcode) {\n");
         var used = EnumSet.noneOf(Op.class);
         for (var instruction : program.instructions()) used.add(instruction.op());
         for (int n = 0; n < ordinaryTags; n++) {
@@ -1099,12 +1134,20 @@ public final class IntegerVm {
         code.append("    };\n");
     }
 
+    private static boolean registerUsesImmediate(Op op) {
+        return op.jumps() || switch (op) {
+            case CONSTANT, FLOAT_CONSTANT, LONG_CONSTANT, DOUBLE_CONSTANT, INCREMENT,
+                 SWITCH, STATIC_MEMBER, ARRAY_ACCESS, RECLAIM_REFERENCES -> true;
+            default -> false;
+        };
+    }
+
     private static String registerDispatch(Op op, char result, String onFailure) {
         return switch (op) {
             case LOAD -> "registers[destination] = registers[lhs]; break;";
-            case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = instruction[1]; break;";
-            case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[instruction[1]]; break;";
-            case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + instruction[1]; break;";
+            case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = immediate; break;";
+            case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[immediate]; break;";
+            case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + immediate; break;";
             case ADD -> registerBinary("uint32_t", "left + right");
             case SUBTRACT -> registerBinary("uint32_t", "left - right");
             case MULTIPLY -> registerBinary("uint32_t", "left * right");
@@ -1141,7 +1184,7 @@ public final class IntegerVm {
             case DOUBLE_RETURN -> "return bits_d(registers[lhs]);";
             case REF_RETURN -> "return (jobject)(uintptr_t)registers[lhs];";
             case VOID_RETURN -> "return;";
-            case JUMP -> "pc = instruction[1]; break;";
+            case JUMP -> "pc = immediate; break;";
             case EQ_ZERO -> registerBranch("==", false);
             case NE_ZERO -> registerBranch("!=", false);
             case LT_ZERO -> registerBranch("<", false);
@@ -1154,9 +1197,9 @@ public final class IntegerVm {
             case GE -> registerBranch(">=", true);
             case GT -> registerBranch(">", true);
             case LE -> registerBranch("<=", true);
-            case REF_NULL, REF_NON_NULL -> referenceBranch(op, "registers[lhs]", null, "instruction[1]", "");
-            case REF_EQ, REF_NE -> referenceBranch(op, "registers[lhs]", "registers[rhs]", "instruction[1]", "");
-            case SWITCH -> "{ uint32_t operand = instruction[1]; " + switchDispatch("registers[lhs]") + " }";
+            case REF_NULL, REF_NON_NULL -> referenceBranch(op, "registers[lhs]", null, "immediate", "");
+            case REF_EQ, REF_NE -> referenceBranch(op, "registers[lhs]", "registers[rhs]", "immediate", "");
+            case SWITCH -> "{ uint32_t operand = immediate; " + switchDispatch("registers[lhs]") + " }";
             default -> {
                 if (!op.floating()) throw new IllegalStateException("Stack instruction remained after register lowering: " + op);
                 yield "registers[destination] = " + floatingExpression(op, "registers[lhs]", "registers[rhs]") + "; break;";
@@ -1182,7 +1225,7 @@ public final class IntegerVm {
 
     private static String registerBranch(String operator, boolean pair) {
         return "if (bits_i(registers[lhs]) " + operator + " " + (pair ? "bits_i(registers[rhs])" : "0")
-            + ") pc = instruction[1]; break;";
+            + ") pc = immediate; break;";
     }
 
     private static String referenceBranch(Op op, String left, String right, String target, String drop) {

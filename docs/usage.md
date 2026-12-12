@@ -213,8 +213,10 @@ and multiple returns. The compiler checks stack types, depth, and local
 initialization across reachable paths. The stack interpreter also checks depth
 and capacity before rearranging stack values. Both interpreters throw
 `InternalError` on an invalid opcode or if execution leaves the instruction
-table without returning. Some adjacent local loads share one
-dispatch, with the operand encoding selected by the seed.
+table without returning. Each method stores its instruction words in a
+seeded column order and decodes them using a mask that depends on the
+instruction position. The generated interpreter contains the decoding
+parameters.
 It handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.

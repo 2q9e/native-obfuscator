@@ -301,7 +301,7 @@ final class VmArrays {
     }
 
     String registerDispatch(int capacity, String failureReturn) {
-        return "{ unsigned binding = instruction[1]; if (binding >= " + sites.size() + "U || destination >= " + capacity
+        return "{ unsigned binding = immediate; if (binding >= " + sites.size() + "U || destination >= " + capacity
             + "U || " + dispatch + "_effect[binding][0] > " + capacity + "U - destination || " + dispatch
             + "_effect[binding][1] > " + capacity + "U - destination) goto invalid_vm; "
             + "if (!" + dispatch + "(env, registers + destination, binding)) { " + failureReturn + " } "

@@ -32,12 +32,9 @@ def vm_methods(result):
 
 def instruction_tables(path, mode="stack"):
     source = path.read_text(encoding="utf-8")
-    if mode == "register":
-        table_pattern = r"static const volatile uint32_t register_program\[\]\[2\] = \{(.*?)\};"
-        row_pattern = r"\{UINT32_C\((\d+)\), UINT32_C\((\d+)\)\}"
-    else:
-        table_pattern = r"static const volatile uint32_t program\[\]\[2\] = \{(.*?)\};"
-        row_pattern = r"\{(\d+)U, UINT32_C\((\d+)\)\}"
+    table_name = "register_program" if mode == "register" else "program"
+    table_pattern = rf"static const volatile uint32_t {table_name}\[\]\[2\] = \{{(.*?)\}};"
+    row_pattern = r"\{UINT32_C\((\d+)\), UINT32_C\((\d+)\)\}"
     programs = re.findall(table_pattern, source, re.S)
     tables = []
     for program in programs:

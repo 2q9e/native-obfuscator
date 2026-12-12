@@ -393,7 +393,7 @@ final class VmMembers {
     }
 
     String registerDispatch(int capacity, String failureReturn, String trackResult) {
-        return "{ unsigned binding = instruction[1]; if (binding >= " + sites.size() + "U || destination >= " + capacity
+        return "{ unsigned binding = immediate; if (binding >= " + sites.size() + "U || destination >= " + capacity
             + "U || " + dispatch + "_effect[binding][0] > " + capacity + "U - destination || " + dispatch
             + "_effect[binding][1] > " + capacity + "U - destination) goto invalid_vm; "
             + "if (!" + dispatch + "(env, &declaring, &member_cache, registers + destination, binding)) { " + failureReturn + " } "
