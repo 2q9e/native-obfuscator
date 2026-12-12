@@ -257,3 +257,35 @@ was 0.646× the original stack VM. Its protected JAR grew from 14,131 to
 Across the three fixtures, the updated stack VM took 3.71–7.21× as long as
 direct JNI by paired median ratios. These results describe the measured
 kernels on this host.
+
+### Stack operand reads
+
+The same full sampling profile compared `17b2d9d` with `dd666e6` on all three
+stack fixtures using Temurin 21.0.13.1, GCC 16.2.1, and CPU affinity 4–7.
+Each build matched the JVM probe and timed checksums. The branch loop median
+fell from 225.45 to 212.41 ns per call with a paired median ratio of 0.943×.
+Its protected JAR shrank by 47 bytes. The two acyclic fixtures,
+switch and mixed long, produced byte-identical JARs between builds and had
+paired median ratios of 0.995× and 1.000×. This run isolates operand loading
+from the JNI coverage and LLVM pass changes.
+
+## Archive and verification throughput
+
+A Linux ARM64 run compared `17b2d9d` with the archive and staged verification
+changes through `73b8985`. Both distributions used Temurin 21.0.13.1, GCC
+16.2.1, and CPU affinity 4–7. Each pair used the same arithmetic fixture and
+archive. The small-entry case added 12,000 resources of 387 to 847 bytes, and
+the payload case added two 24 MiB resources. Each case alternated baseline and
+candidate order across nine fresh invocations per build, discarding the first
+two as warmups.
+
+| Fixture | Command | Baseline median (ms) | Candidate median (ms) |
+| --- | --- | ---: | ---: |
+| Small entries | `inspect-jar` | 295.90 | 225.42 |
+| Small entries | `harden` | 2,165.96 | 1,003.78 |
+| Large payload | `inspect-jar` | 102.16 | 95.48 |
+| Large payload | `harden` | 1,637.02 | 1,626.21 |
+
+Both inspection reports and both protected JARs matched byte for byte between
+the builds. The entry-heavy result measures a workload with many small ZIP
+entries. The large payload run showed a smaller difference.
