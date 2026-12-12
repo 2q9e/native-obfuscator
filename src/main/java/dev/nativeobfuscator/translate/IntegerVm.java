@@ -218,6 +218,13 @@ public final class IntegerVm {
     public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
                                       Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy,
                                       boolean customDynamic, boolean lazyDecrypt) throws Unsupported {
+        return compile(owner, method, symbol, seed, mode, stringSeed, stringShare, hierarchy, customDynamic,
+            lazyDecrypt, false);
+    }
+
+    public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
+                                      Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy,
+                                      boolean customDynamic, boolean lazyDecrypt, boolean rotateDispatch) throws Unsupported {
         if (method == null || method.name == null || method.name.isEmpty() || method.name.startsWith("<")
             || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("integer VM requires an ordinary bytecode method");
@@ -270,21 +277,23 @@ public final class IntegerVm {
         int protectedLookups = members.protectedLookups();
         if (mode == Mode.REGISTER)
             return new Compilation(helperSource + emitRegister(symbol, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
-                lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays, lazyDecrypt),
+                lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays,
+                lazyDecrypt, rotateDispatch),
                 members.bridges(), members.protectedStrings(), protectedLookups);
         StackProgram optimized = fuse(program, seed ^ symbol.hashCode());
         if (mode == Mode.DUAL) {
             String stack = symbol + "_vm_stack";
             String registers = symbol + "_vm_register";
             return new Compilation(helperSource + emit(stack, seed, signature, locals, verified.peak(), wide, floating,
-                optimized, members, arrays, lazyDecrypt)
+                optimized, members, arrays, lazyDecrypt, rotateDispatch)
                 + emitRegister(registers, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
-                    lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays, lazyDecrypt)
+                    lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays,
+                    lazyDecrypt, rotateDispatch)
                 + emitDual(symbol, stack, registers, signature), members.bridges(), members.protectedStrings(),
                 protectedLookups);
         }
         return new Compilation(helperSource + emit(symbol, seed, signature, locals, verified.peak(), wide, floating, optimized,
-            members, arrays, lazyDecrypt), members.bridges(), members.protectedStrings(), protectedLookups);
+            members, arrays, lazyDecrypt, rotateDispatch), members.bridges(), members.protectedStrings(), protectedLookups);
     }
 
     private static Bytecode boundedBytecode(MethodNode method) throws Unsupported {
@@ -930,7 +939,8 @@ public final class IntegerVm {
 
     private static String emitRegister(String symbol, long seed, Signature signature, int locals, int capacity,
                                        boolean wide, boolean floating,
-                                       RegisterProgram program, VmMembers members, VmArrays arrays, boolean lazyDecrypt) {
+                                       RegisterProgram program, VmMembers members, VmArrays arrays, boolean lazyDecrypt,
+                                       boolean rotateDispatch) {
         VmExceptions exceptions = program.exceptions();
         String uncaught = failureReturn(signature.result());
         String onFailure = exceptions.failure(uncaught);
@@ -938,8 +948,11 @@ public final class IntegerVm {
         int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking()),
             seed ^ symbol.hashCode());
+        var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
+            program.instructions().stream().mapToInt(instruction -> tags[instruction.op().ordinal()])) : VmDispatch.FIXED;
         var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         var code = new StringBuilder();
+        handlerDispatch.appendIncludes(code);
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n    static const volatile uint32_t register_program[][2] = {\n");
         var used = EnumSet.noneOf(Op.class);
@@ -971,6 +984,7 @@ public final class IntegerVm {
             code.append("    registers[").append(local).append("] = ").append(argumentBits(argument, i)).append(";\n");
             local += argument.getSize();
         }
+        handlerDispatch.appendLocals(code);
         code.append("""
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
             """);
@@ -981,8 +995,8 @@ public final class IntegerVm {
         code.append("""
                     uint32_t destination = (packed >> 8) & 255U, lhs = (packed >> 16) & 255U, rhs = packed >> 24;
                     (void)destination; (void)lhs; (void)rhs;
-                    switch (packed & 255U) {
             """);
+        handlerDispatch.appendSwitch(code, "packed & 255U");
         for (Op op : used) {
             String body = switch (op) {
                 case STATIC_MEMBER -> members.registerDispatch(capacity, onFailure,
@@ -992,12 +1006,12 @@ public final class IntegerVm {
                     members.present());
                 default -> registerDispatch(op, signature.result(), onFailure);
             };
-            code.append("        case ").append(tags[op.ordinal()]).append("U: ");
+            handlerDispatch.appendHandler(code, tags[op.ordinal()]);
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
         }
-        return finishInterpreter(code, uncaught, exceptions.dispatch(members, arrays, uncaught,
+        return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
             "registers[" + locals + "]", ""));
     }
 
@@ -1066,7 +1080,8 @@ public final class IntegerVm {
     }
 
     private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide, boolean floating,
-                               StackProgram lowered, VmMembers members, VmArrays arrays, boolean lazyDecrypt) {
+                               StackProgram lowered, VmMembers members, VmArrays arrays, boolean lazyDecrypt,
+                               boolean rotateDispatch) {
         Program program = lowered.program();
         var superinstructions = lowered.superinstructions();
         VmExceptions exceptions = program.exceptions();
@@ -1077,9 +1092,13 @@ public final class IntegerVm {
         int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking());
         int[] tags = opcodeTags(ordinaryTags + superinstructions.size(), seed ^ symbol.hashCode());
+        var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
+            program.instructions().stream().mapToInt(instruction -> tags[stackTagIndex(instruction, ordinaryTags)]))
+            : VmDispatch.FIXED;
         var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         String word = wide ? "uint64_t" : "uint32_t";
         var code = new StringBuilder();
+        handlerDispatch.appendIncludes(code);
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n")
             // Volatile reads preserve the interpreter dispatch under native optimization.
@@ -1087,9 +1106,8 @@ public final class IntegerVm {
         for (int pc = 0; pc < program.instructions().size(); pc++) {
             var instruction = program.instructions().get(pc);
             boolean combined = instruction.op() == Op.SUPERINSTRUCTION;
-            int index = combined ? ordinaryTags + instruction.operand() : instruction.op().ordinal();
             int operand = combined ? 0 : instruction.operand();
-            encoding.appendRow(code, pc, tags[index], operand);
+            encoding.appendRow(code, pc, tags[stackTagIndex(instruction, ordinaryTags)], operand);
         }
         code.append("    };\n");
         encoding.appendCipherState(code);
@@ -1112,6 +1130,7 @@ public final class IntegerVm {
             code.append("    locals[").append(slot).append("] = ").append(argumentBits(argument, i)).append(";\n");
             slot += argument.getSize();
         }
+        handlerDispatch.appendLocals(code);
         code.append("""
                 unsigned sp = 0;
                 for (unsigned pc = 0; pc < sizeof program / sizeof program[0];) {
@@ -1125,14 +1144,14 @@ public final class IntegerVm {
         boolean eagerOperand = backwardTargets(program).isEmpty() && program.instructions().stream()
             .anyMatch(instruction -> instruction.op().jumps() || stackUsesDataOperand(instruction.op()));
         if (eagerOperand) code.append("        uint32_t operand = ").append(encoding.operand()).append(";\n");
-        code.append("        switch (opcode) {\n");
+        handlerDispatch.appendSwitch(code, "opcode");
         String decodeOperand = eagerOperand ? "operand" : encoding.operand();
         var used = EnumSet.noneOf(Op.class);
         for (var instruction : program.instructions()) used.add(instruction.op());
         for (int n = 0; n < ordinaryTags; n++) {
             Op op = ops[n];
             if (!used.contains(op)) continue;
-            code.append("        case ").append(tags[n]).append("U: ");
+            handlerDispatch.appendHandler(code, tags[n]);
             if (op.stackPermutation()) {
                 int maximum = stack - Math.max(0, op.pushes - op.pops);
                 if (maximum < op.pops) throw new IllegalStateException("Permutation exceeds verified VM stack");
@@ -1151,7 +1170,8 @@ public final class IntegerVm {
             else code.append(body).append('\n');
         }
         for (int index = 0; index < superinstructions.size(); index++) {
-            code.append("        case ").append(tags[ordinaryTags + index]).append("U: {\n");
+            handlerDispatch.appendHandler(code, tags[ordinaryTags + index]);
+            code.append("{\n");
             for (var instruction : superinstructions.get(index)) {
                 // The same nonthrowing handler bodies serve both standalone and combined instructions.
                 code.append("            do { const uint32_t operand = UINT32_C(")
@@ -1160,14 +1180,18 @@ public final class IntegerVm {
             }
             code.append("            break;\n        }\n");
         }
-        return finishInterpreter(code, uncaught, exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;"));
+        return finishInterpreter(code, handlerDispatch, uncaught,
+            exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;"));
     }
 
-    private static String finishInterpreter(StringBuilder code, String uncaught, String exceptionDispatch) {
-        return code.append("""
-                    default: goto invalid_vm;
-                    }
-            """).append(exceptionDispatch).append("""
+    private static int stackTagIndex(Instruction instruction, int ordinaryTags) {
+        return instruction.op() == Op.SUPERINSTRUCTION ? ordinaryTags + instruction.operand() : instruction.op().ordinal();
+    }
+
+    private static String finishInterpreter(StringBuilder code, VmDispatch handlerDispatch, String uncaught,
+                                            String exceptionDispatch) {
+        handlerDispatch.appendSwitchEnd(code);
+        return code.append(exceptionDispatch).append("""
                 }
             invalid_vm: {
                 jclass error = (*env)->FindClass(env, "java/lang/InternalError");

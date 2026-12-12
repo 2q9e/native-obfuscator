@@ -132,7 +132,7 @@ final class ConfigOptions {
         options("native", Kind.LIST, Scope.COVERAGE, "native-vm-include", "native-vm-exclude");
         value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback",
             "native-vm-ratio", "native-vm-register-ratio", "native-intrinsics");
-        options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt");
+        options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt", "native-vm-rotate-dispatch");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
             "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");

@@ -30,6 +30,11 @@ def vm_methods(result):
     return {decision["method"] for decision in decisions if decision.get("result") == "native-vm-selected"}
 
 
+def expect_vm_policy_mismatch(staged, *options):
+    result = run(tool, "verify", *options, "--staged", staged, expected=1)
+    assert "mismatched staged VM options" in result.stdout + result.stderr
+
+
 def instruction_tables(path, mode="stack"):
     source = path.read_text(encoding="utf-8")
     table_name = "register_program" if mode == "register" else "program"
@@ -166,6 +171,96 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
             run(tool, "protect", *options, "--output", replica)
             assert staged_lazy.read_bytes() == replica.read_bytes()
 
+    rotate = "--native-vm-rotate-dispatch"
+    lazy = "--native-vm-lazy-decrypt"
+    missing_seed = run(tool, "analyze", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
+                       rotate, expected=2)
+    assert "requires --native-vm-seed" in missing_seed.stderr
+    expect_vm_policy_mismatch(stage, *common, rotate)
+
+    # Exercise long loops, backward exception handlers and simultaneous calls to one interpreter.
+    run(jdk / "javac", "--release", "21", "-cp", classpath, "-d", work,
+        fixtures / "GenerateVmExceptionChecks.java")
+    run(jdk / "java", "-cp", f"{work}{os.pathsep}{classpath}", "GenerateVmExceptionChecks", work)
+    rotation_fixture = work / "VmRotationFixture.java"
+    rotation_fixture.write_text("""
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public final class VmRotationFixture {
+    static void vmReturn() {}
+
+    public static void main(String[] args) throws Exception {
+        if (Modifier.isNative(VmRotationFixture.class.getDeclaredMethod("vmReturn").getModifiers())
+                != (args.length != 0)) throw new AssertionError("single-handler VM");
+        vmReturn();
+
+        int workers = 4;
+        var start = new CyclicBarrier(workers);
+        try (var pool = Executors.newFixedThreadPool(workers)) {
+            var checks = new ArrayList<Future<Long>>();
+            for (int worker = 0; worker < workers; worker++) {
+                int offset = worker * 1009;
+                checks.add(pool.submit(() -> {
+                    start.await();
+                    long checksum = 0;
+                    for (int i = 0; i < 2000; i++) {
+                        int limit = 24 + (i & 7);
+                        checksum = checksum * 31 + VirtualFixture.vmLoop(offset + i, (i << 5) | limit);
+                    }
+                    return checksum;
+                }));
+            }
+            for (var check : checks) System.out.println(check.get());
+        }
+        VirtualFixture.main(args);
+        VmExceptionFixture.main(args);
+    }
+}
+""", encoding="utf-8")
+    run(jdk / "javac", "--release", "21", "-cp", work, "-d", work,
+        fixtures / "VmExceptionFixture.java", rotation_fixture)
+    rotation_input = work / "rotation-original.jar"
+    rotation_classes = ("VirtualFixture", "StackFixture", "VmRotationFixture",
+                        "VmExceptionFixture", "VmExceptionBytecode")
+    run(jdk / "jar", "--create", "--file", rotation_input, "--main-class", "VmRotationFixture",
+        *(part for name in rotation_classes for part in ("-C", work, name + ".class")))
+    rotation_baseline = run(jdk / "java", "-Xverify:all", "-jar", rotation_input).stdout
+    rotation_selected = selected | {
+        "VmRotationFixture#vmReturn()V",
+        "VmExceptionFixture#vmDistinct(II[I)I",
+        "VmExceptionFixture#vmIdentity(Ljava/lang/RuntimeException;I)Ljava/lang/Throwable;",
+        "VmExceptionFixture#vmUncaught(Ljava/lang/RuntimeException;)V",
+        "VmExceptionFixture#vmNested([IJJ)J",
+        "VmExceptionFixture#vmOwnedLoop([Ljava/lang/Object;Ljava/lang/RuntimeException;I)Ljava/lang/Object;",
+        "VmExceptionFixture#vmAllocation(I)I",
+        "VmExceptionBytecode#vmBackward(Ljava/lang/RuntimeException;I)Ljava/lang/RuntimeException;",
+        "VmExceptionBytecode#vmPriority(Ljava/lang/RuntimeException;)I",
+    }
+    rotation_config = work / "vm-rotation.json"
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings["files"]["input"] = str(rotation_input)
+    settings["selection"] = {"include": sorted(rotation_selected)}
+    rotation_config.write_text(json.dumps(settings), encoding="utf-8")
+    for mode in ("stack", "register", "dual"):
+        options = ["--config", rotation_config, "--native-vm-mode", mode]
+        for encryption in ([], [lazy]):
+            rotated = work / f"rotated-{mode}.jar"
+            flags = [*options, *encryption, rotate]
+            assert vm_methods(run(tool, "harden", *flags, "--output", rotated)) == rotation_selected
+            run(tool, "verify", *flags, "--staged", rotated)
+            result = run(jdk / "java", *native_opts, "-jar", rotated, "native")
+            assert result.stdout == rotation_baseline and "WARNING" not in result.stderr, (mode, encryption, result)
+            expect_vm_policy_mismatch(rotated, *options, *encryption)
+            if encryption:
+                expect_vm_policy_mismatch(rotated, *options, rotate)
+            if mode == "dual":
+                run(tool, "protect", *flags, "--output", replica)
+                assert rotated.read_bytes() == replica.read_bytes(), ("dispatch rotation reproducibility", encryption)
+
     if platform.system() == "Linux":
         architecture = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine(), platform.machine())
         target = architecture + "-linux"
@@ -176,7 +271,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         run(*emit, "--native-vm-seed", seed)
         tables = instruction_tables(emitted)
         assert len(tables) == len(selected), "generated C is missing a VM instruction table"
-        assert "vm_program_chunk" not in emitted.read_text(encoding="utf-8")
+        source = emitted.read_text(encoding="utf-8")
+        assert "vm_program_chunk" not in source and "vm_dispatch_targets" not in source
         lazy_c = work / "vm-lazy.c"
         run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
             "--target", target, "--emit-c", "--output", lazy_c, "--native-vm-seed", seed,
@@ -186,6 +282,25 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         assert len(parameters) == len(set(parameters)) == 2, "dual interpreters reused cipher material"
         assert source.count("vm_program_chunk(vm_cipher, vm_chunk + 1U, vm_stream);") == 2
         assert len(instruction_tables(lazy_c)[0]) > 8 * 2 * 4
+        rotated_c = work / "vm-rotated.c"
+        emit_rotated = [tool, "protect", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
+                        "--target", target, "--emit-c", "--output", rotated_c, "--native-vm-mode", "dual",
+                        lazy, rotate, "--native-vm-seed"]
+        run(*emit_rotated, seed)
+        source = rotated_c.read_text(encoding="utf-8")
+        layouts = re.findall(r"void \*vm_dispatch_targets\[\] = \{([^}]+)\}", source)
+        keys = re.findall(r"uint32_t vm_dispatch_state = UINT32_C\((\d+)\)", source)
+        assert len(layouts) == len(set(keys)) == 2, "dual interpreters must initialize dispatch independently"
+        for dispatch in source.split("switch (0) {")[1:]:
+            assert dispatch.index("vm_dispatch_tag >=") < dispatch.index("vm_dispatch_slots[vm_dispatch_tag]")
+            assert dispatch.index("vm_dispatch_slot == 0U") < dispatch.index("goto *vm_dispatch_targets[")
+        assert source.count("vm_program_chunk(vm_cipher, vm_chunk + 1U, vm_stream);") == 2
+        assert source.count("goto *vm_dispatch_targets[") == 2
+        run(*emit_rotated, seed)
+        assert rotated_c.read_text(encoding="utf-8") == source
+        run(*emit_rotated, "17")
+        assert re.findall(r"uint32_t vm_dispatch_state = UINT32_C\((\d+)\)",
+                          rotated_c.read_text(encoding="utf-8")) != keys
         with ZipFile(stage) as jar:
             library, = (name for name in jar.namelist() if name.endswith(".so"))
             native_image = jar.read(library)
@@ -287,3 +402,4 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         assert actual == numeric_baseline, (mode, actual, numeric_baseline)
 
 print(f"Stack, register and dual VMs matched {len(selected)} integer kernels and {len(numeric_methods)} numeric kernels across two seeds.")
+print(f"Rotated dispatch matched the JVM for {len(rotation_selected)} methods, including concurrent calls and exception transfers.")

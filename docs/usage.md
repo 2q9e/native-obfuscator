@@ -230,7 +230,7 @@ This option adds work on chunk transitions. Its key material ships in the
 native library, and the cipher covers the instruction words. Constants and
 switch tables use their existing representations.
 
-It handles integer arithmetic, shifts, bitwise operations, local increments,
+The VM handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.
 
@@ -265,6 +265,14 @@ preserves exception handling.
 With `--native-vm-mode dual`, each method has both implementations and alternates
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.
+
+Use `--native-vm-rotate-dispatch` (`native.vmRotateDispatch` in JSON) with
+`--native-vm-seed` to give each invocation its own handler table. The generated
+dispatcher swaps handler slots at entry and periodically as it runs. It checks
+the opcode and mapped slot before jumping to a compiler-generated handler label.
+The option works with stack, register, and dual modes and can be combined with
+`--native-vm-lazy-decrypt`. It adds per-call table setup and per-dispatch work.
+Repeat the option for `verify` and `apply`.
 
 Use `--native-vm-register-ratio 40` (`native.vmRegisterRatio` in JSON) to put
 approximately 40% of the virtualized methods in register mode and the rest in

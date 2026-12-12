@@ -137,6 +137,7 @@ final class ProtectionOptions {
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
+        boolean vmRotateDispatch = options.containsKey("--native-vm-rotate-dispatch");
         int vmRatio = percentage(options.getOrDefault("--native-vm-ratio", "100"), "--native-vm-ratio");
         String registerRatioOption = options.get("--native-vm-register-ratio");
         Integer vmRegisterRatio = registerRatioOption == null ? null
@@ -146,6 +147,8 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
         if (vmSeed == null && vmLazyDecrypt)
             throw new IllegalArgumentException("--native-vm-lazy-decrypt requires --native-vm-seed");
+        if (vmSeed == null && vmRotateDispatch)
+            throw new IllegalArgumentException("--native-vm-rotate-dispatch requires --native-vm-seed");
         if (vmRegisterRatio != null && options.containsKey("--native-vm-mode"))
             throw new IllegalArgumentException("--native-vm-register-ratio cannot be combined with --native-vm-mode");
         var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
@@ -178,7 +181,8 @@ final class ProtectionOptions {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio, vmLazyDecrypt,
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
+            vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics);
     }
