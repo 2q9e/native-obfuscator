@@ -30,7 +30,7 @@ LICENSES = {
 }
 GRADLE_XML = {"gradle": "https://schema.gradle.org/dependency-verification"}
 ROOT_JAR = "native-obfuscator.jar"
-PROJECT_LICENSE_ID = "LicenseRef-Native-Obfuscator-Proprietary"
+PROJECT_LICENSE_ID = "LicenseRef-NativeObfuscator-Proprietary"
 PROJECT_LICENSE_FILE = Path(__file__).resolve().parents[1] / "LICENSE"
 NOTICE_DIR = PROJECT_LICENSE_FILE.parent / "licenses"
 DISTRIBUTION = "native-obfuscator"
@@ -169,8 +169,11 @@ def spdx(tag, epoch, jars, components, repository):
         "creationInfo": {"created": datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "creators": ["Tool: native-obfuscator-release"]},
         "packages": packages, "relationships": relationships,
-        "hasExtractedLicensingInfos": [{"licenseId": PROJECT_LICENSE_ID,
-                                      "extractedText": PROJECT_LICENSE_FILE.read_text(encoding="utf-8")}],
+        "hasExtractedLicensingInfos": [{
+            "licenseId": PROJECT_LICENSE_ID,
+            "name": "Native Obfuscator - Proprietary License",
+            "extractedText": PROJECT_LICENSE_FILE.read_text(encoding="utf-8"),
+        }],
     }
 
 

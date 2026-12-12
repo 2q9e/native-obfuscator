@@ -12,8 +12,8 @@
 | [Zig](https://github.com/ziglang/zig/blob/0.15.2/LICENSE) | 0.15.2 tested | Optional toolchain for cross-compiling and linking | MIT plus bundled components |
 | [LLVM and Clang](https://llvm.org/LICENSE.txt) | 23.1.4 tested | Optional build-time protection | Apache-2.0 with LLVM exception |
 
-The Native Obfuscator source, launchers, and tests are distributed under the
-project's [proprietary license](../LICENSE). The installed CLI ships the ASM, Gson, Error Prone
+The original Native Obfuscator source, launchers, and tests are governed by the
+project's [proprietary license](../LICENSE) and any applicable written agreement. The installed CLI ships the ASM, Gson, Error Prone
 Annotations, and Tomlj libraries in separate JARs with their [license texts](../licenses).
 Gradle, the JDK, and the native toolchains are installed separately.
 

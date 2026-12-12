@@ -56,11 +56,13 @@ def main():
         with zipfile.ZipFile(io.BytesIO(jars["native-obfuscator.jar"])) as cli:
             assert cli.read("META-INF/LICENSE") == (ROOT / "LICENSE").read_bytes()
         assert packages["native-obfuscator.jar"]["versionInfo"] == TAG[1:]
-        license_id = "LicenseRef-Native-Obfuscator-Proprietary"
+        license_id = "LicenseRef-NativeObfuscator-Proprietary"
         for field in ("licenseDeclared", "licenseConcluded"):
             assert packages["native-obfuscator.jar"][field] == license_id
         assert spdx["hasExtractedLicensingInfos"] == [{
-            "licenseId": license_id, "extractedText": (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        "licenseId": license_id,
+        "name": "Native Obfuscator - Proprietary License",
+        "extractedText": (ROOT / "LICENSE").read_text(encoding="utf-8"),
         }]
         assert packages["asm-9.9.jar"]["licenseDeclared"] == "BSD-3-Clause"
         assert packages["gson-2.13.2.jar"]["licenseDeclared"] == "Apache-2.0"
