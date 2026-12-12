@@ -879,15 +879,22 @@ bool rewriteSwitches(llvm::Function &Function, const TransformOptions &Config,
 
 constexpr llvm::StringLiteral CtpopMarker = "nativeobfuscator.ctpop";
 
+constexpr llvm::StringLiteral ZeroCountMarker = "nativeobfuscator.zero-count";
+
+static bool isZeroCount(llvm::Intrinsic::ID ID) {
+  return ID == llvm::Intrinsic::ctlz || ID == llvm::Intrinsic::cttz;
+}
+
 static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
   auto ID = Call.getIntrinsicID();
   if (!llvm::isa<llvm::MinMaxIntrinsic>(Call) && ID != llvm::Intrinsic::fshl &&
       ID != llvm::Intrinsic::fshr && ID != llvm::Intrinsic::ctpop &&
-      ID != llvm::Intrinsic::abs)
+      ID != llvm::Intrinsic::abs && !isZeroCount(ID))
     return ValueSite::Ignored;
   if (!hasSupportedIntegerShape(Call.getType()))
     return ValueSite::UnsupportedType;
-  if (ID == llvm::Intrinsic::ctpop && Call.getMetadata(CtpopMarker))
+  if ((ID == llvm::Intrinsic::ctpop && Call.getMetadata(CtpopMarker)) ||
+      (isZeroCount(ID) && Call.getMetadata(ZeroCountMarker)))
     return ValueSite::Guard;
   // Only replace the canonical intrinsic call. Additional attributes,
   // metadata and operand bundles can impose call-specific semantics.
@@ -902,7 +909,8 @@ static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
   for (const auto &Argument : Call.args())
     if (!llvm::isGuaranteedNotToBeUndefOrPoison(Argument))
       return ValueSite::Undefined;
-  if (ID == llvm::Intrinsic::abs && !llvm::isa<llvm::ConstantInt>(Call.getArgOperand(1)))
+  if ((ID == llvm::Intrinsic::abs || isZeroCount(ID)) &&
+      !llvm::isa<llvm::ConstantInt>(Call.getArgOperand(1)))
     return ValueSite::Guard;
   return ValueSite::Eligible;
 }
@@ -956,6 +964,41 @@ static llvm::Value *partitionCtpop(llvm::IRBuilder<> &Builder,
   return Builder.CreateAdd(LeftCount, RightCount, "native.intrinsic.ctpop");
 }
 
+static llvm::Value *shiftZeroCount(llvm::IRBuilder<> &Builder,
+                                   llvm::IntrinsicInst &Call, uint64_t &State) {
+  auto *Type = Call.getType();
+  auto *LaneType = llvm::cast<llvm::IntegerType>(Type->getScalarType());
+  unsigned Width = LaneType->getBitWidth();
+  auto NextShift = [&] {
+    return llvm::ConstantInt::get(LaneType, 1 + nextRandom(State) % (Width - 1));
+  };
+  llvm::Constant *Shift;
+  if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type)) {
+    llvm::SmallVector<llvm::Constant *, 16> Lanes;
+    for (unsigned Lane = 0; Lane < Vector->getNumElements(); ++Lane)
+      Lanes.push_back(NextShift());
+    Shift = llvm::ConstantVector::get(Lanes);
+  } else {
+    Shift = NextShift();
+  }
+
+  // A nonzero shifted lane has exactly Shift more leading or trailing zeros.
+  // Otherwise count the original lane, including zero with its original flag.
+  auto *Input = Call.getArgOperand(0);
+  auto *Shifted = Call.getIntrinsicID() == llvm::Intrinsic::ctlz
+      ? Builder.CreateLShr(Input, Shift, "native.intrinsic.zero.shifted")
+      : Builder.CreateShl(Input, Shift, "native.intrinsic.zero.shifted");
+  auto *Zero = llvm::Constant::getNullValue(Type);
+  auto *Survived = Builder.CreateICmpNE(Shifted, Zero, "native.intrinsic.zero.survived");
+  auto *CountInput = Builder.CreateSelect(Survived, Shifted, Input,
+                                          "native.intrinsic.zero.input");
+  auto *Count = Builder.CreateCall(Call.getCalledFunction(),
+                                   {CountInput, Call.getArgOperand(1)});
+  Count->setMetadata(ZeroCountMarker, llvm::MDNode::get(Call.getContext(), {}));
+  auto *Offset = Builder.CreateSelect(Survived, Shift, Zero, "native.intrinsic.zero.offset");
+  return Builder.CreateSub(Count, Offset, "native.intrinsic.zero.count");
+}
+
 static llvm::Value *maskedAbs(llvm::IRBuilder<> &Builder,
                               llvm::IntrinsicInst &Call, uint64_t &State) {
   auto *Input = Call.getArgOperand(0);
@@ -982,6 +1025,8 @@ static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
     Result = maskedChoice(Builder, Condition, Left, Right, State, "native.intrinsic.minmax");
   } else if (Call.getIntrinsicID() == llvm::Intrinsic::ctpop) {
     Result = partitionCtpop(Builder, Call, State);
+  } else if (isZeroCount(Call.getIntrinsicID())) {
+    Result = shiftZeroCount(Builder, Call, State);
   } else if (Call.getIntrinsicID() == llvm::Intrinsic::abs) {
     Result = maskedAbs(Builder, Call, State);
   } else {

@@ -182,16 +182,26 @@ shifts and a correction. The funnel shift count is reduced modulo the
 element width, and a zero count selects the original high or low word without
 an out-of-range intermediate shift. It splits `llvm.ctpop` into two population
 counts and adds their results. A seeded mask partitions each lane into two
-nonempty sets of bits. The pass marks the two generated calls so subsequent
-`native-intrinsic` passes skip them. For `llvm.abs`, the pass uses a signed
-comparison and a masked choice. The original minimum-value flag decides
-whether negation wraps or produces poison in that lane. Scalar integers and
-fixed vectors of up to 16 lanes use 4- to 64-bit elements. LLVM must prove the
-call arguments defined and non-poison. Calls with extra attributes, operand bundles, metadata other
-than debug locations, or required tail-call behavior are retained. Use
+nonempty sets of bits. For `llvm.ctlz` and `llvm.cttz`, the pass shifts each
+lane right or left, respectively, by a seeded amount from one to the element
+width minus one. If the shift leaves a nonzero lane, the pass counts the
+shifted value and subtracts the shift amount. Otherwise it counts the
+original lane. The helper retains the original zero-is-poison flag, so each
+zero lane returns the width or produces poison as requested. Each leading or
+trailing zero count adds at most five instructions. Subsequent
+`native-intrinsic` passes skip the marked population,
+leading-zero, and trailing-zero helper calls. For `llvm.abs`, the pass uses a
+signed comparison and a masked choice. The original minimum-value flag
+decides whether negation wraps or produces poison in that lane. Scalar
+integers and fixed vectors of up to 16 lanes use 4- to 64-bit elements. LLVM
+must prove the call arguments defined and non-poison. Calls with extra
+attributes, operand bundles, metadata other than debug locations, or required
+tail-call behavior are retained. Use
 `native-intrinsic<seed=42;max=4;prefix=method_>` in an explicit pipeline.
 [LLVM integer intrinsics](https://llvm.org/docs/LangRef.html#llvm-smin-intrinsic) ·
 [LLVM funnel shifts](https://llvm.org/docs/LangRef.html#llvm-fshl-intrinsic) ·
+[LLVM leading-zero count](https://llvm.org/docs/LangRef.html#llvm-ctlz-intrinsic) ·
+[LLVM trailing-zero count](https://llvm.org/docs/LangRef.html#llvm-cttz-intrinsic) ·
 [LLVM absolute value](https://llvm.org/docs/LangRef.html#llvm-abs-intrinsic)
 
 Integer, comparison, and intrinsic passes report rejected flags and types.
