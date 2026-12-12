@@ -217,6 +217,19 @@ table without returning. Each method stores its instruction words in a
 seeded column order and decodes them using a mask that depends on the
 instruction position. The generated interpreter contains the decoding
 parameters.
+
+Use `--native-vm-lazy-decrypt` (`native.vmLazyDecrypt` in JSON) with
+`--native-vm-seed` to encrypt the instruction words in eight-instruction
+chunks. Stack, register, and dual interpreters generate one ChaCha20 block
+when execution enters a different chunk. Each dispatch decodes its own words
+using that block. The interpreter keeps one block of keystream per invocation,
+so concurrent calls do not share decoded state. The program table remains
+ciphertext throughout execution. Repeat the option for `verify` and `apply`.
+
+This option adds work on chunk transitions. Its key material ships in the
+native library, and the cipher covers the instruction words. Constants and
+switch tables use their existing representations.
+
 It handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
 preserve Java's overflow and divide-by-zero behavior.

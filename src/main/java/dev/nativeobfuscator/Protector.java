@@ -9,6 +9,7 @@ import dev.nativeobfuscator.translate.NativeStrings;
 import dev.nativeobfuscator.translate.NativeInitializer;
 import dev.nativeobfuscator.translate.NativeConstructor;
 import dev.nativeobfuscator.translate.ReferenceHierarchy;
+import dev.nativeobfuscator.translate.VmProgramCipher;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -50,6 +51,7 @@ final class Protector {
                   MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
                   IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
+                  boolean nativeVmLazyDecrypt,
                   boolean customDynamic, LlvmScope nativeVmScope,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics) {
         Config {
@@ -66,7 +68,7 @@ final class Protector {
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
-                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, LlvmScope.ALL, false, false,
+                null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, LlvmScope.ALL, false, false,
                 CustomIntrinsics.EMPTY);
         }
 
@@ -76,7 +78,8 @@ final class Protector {
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
                 nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
-                nativeVmRegisterRatio, customDynamic, nativeVmScope, outlineConstructors, pinDefaultSerialUid, intrinsics);
+                nativeVmRegisterRatio, nativeVmLazyDecrypt, customDynamic, nativeVmScope, outlineConstructors,
+                pinDefaultSerialUid, intrinsics);
         }
 
         byte[] intrinsicPolicy() {
@@ -86,7 +89,8 @@ final class Protector {
 
         byte[] vmPolicy() {
             if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback
-                    && nativeVmRatio == 100 && nativeVmRegisterRatio == null && !nativeVmScope.enabled())
+                    && nativeVmRatio == 100 && nativeVmRegisterRatio == null && !nativeVmScope.enabled()
+                    && !nativeVmLazyDecrypt)
                 return null;
             var digest = Archive.sha256();
             digest.update(("numeric VM options v2\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback
@@ -96,6 +100,8 @@ final class Protector {
             updatePatterns(digest, nativeVmScope.excludes());
             if (nativeVmRegisterRatio != null)
                 digest.update(("register ratio " + nativeVmRegisterRatio).getBytes(StandardCharsets.US_ASCII));
+            if (nativeVmLazyDecrypt)
+                digest.update("\nChaCha20 VM chunks v1".getBytes(StandardCharsets.US_ASCII));
             return HexFormat.of().formatHex(digest.digest()).getBytes(StandardCharsets.US_ASCII);
         }
 
@@ -232,6 +238,7 @@ final class Protector {
             throw new IOException("Native string material path collides with input");
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
+        if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -274,7 +281,7 @@ final class Protector {
                         if (virtualized) {
                             try {
                                 compiled = IntegerVm.compile(node, body, symbol, config.nativeVmSeed, vmMode,
-                                    config.nativeStringSeed, stringShare, hierarchy, config.customDynamic);
+                                    config.nativeStringSeed, stringShare, hierarchy, config.customDynamic, config.nativeVmLazyDecrypt);
                             } catch (MethodCompiler.Unsupported rejected) {
                                 if (!config.nativeVmFallback) throw rejected;
                                 fallback = rejected.getMessage();

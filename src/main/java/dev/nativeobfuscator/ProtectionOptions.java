@@ -136,6 +136,7 @@ final class ProtectionOptions {
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
+        boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
         int vmRatio = percentage(options.getOrDefault("--native-vm-ratio", "100"), "--native-vm-ratio");
         String registerRatioOption = options.get("--native-vm-register-ratio");
         Integer vmRegisterRatio = registerRatioOption == null ? null
@@ -143,6 +144,8 @@ final class ProtectionOptions {
         if (vmSeed == null && (options.containsKey("--native-vm-mode") || options.containsKey("--native-vm-fallback")
                 || options.containsKey("--native-vm-ratio") || vmRegisterRatio != null || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
             throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
+        if (vmSeed == null && vmLazyDecrypt)
+            throw new IllegalArgumentException("--native-vm-lazy-decrypt requires --native-vm-seed");
         if (vmRegisterRatio != null && options.containsKey("--native-vm-mode"))
             throw new IllegalArgumentException("--native-vm-register-ratio cannot be combined with --native-vm-mode");
         var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
@@ -175,7 +178,7 @@ final class ProtectionOptions {
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
             limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
+            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio, vmLazyDecrypt,
             options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics);
     }

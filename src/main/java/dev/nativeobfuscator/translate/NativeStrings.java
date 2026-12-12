@@ -218,7 +218,7 @@ public final class NativeStrings {
             | (bytes[offset + 2] & 0xff) << 16 | (bytes[offset + 3] & 0xff) << 24;
     }
 
-    static String support() {
+    static String chachaSupport() {
         return """
             static uint32_t chacha_rotate(uint32_t value, int count) {
                 return (value << count) | (value >> (32 - count));
@@ -246,6 +246,11 @@ public final class NativeStrings {
                 for (int i = 0; i < 16; i++) output[i] += input[i];
             }
 
+            """;
+    }
+
+    static String support() {
+        return chachaSupport() + """
             static volatile uint32_t chacha_archive_share[8];
 
             static void chacha_clear(void *buffer, size_t size) {

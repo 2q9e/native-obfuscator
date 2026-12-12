@@ -128,10 +128,11 @@ public final class IntegerVm {
     private record RegisterInstruction(Op op, int destination, int left, int right, int immediate) {}
     private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches,
                                    List<Long> constants, VmExceptions exceptions) {}
-    private record WordEncoding(int headerSlot, int base, int step, int operandMask) {
-        static WordEncoding forMethod(long seed, String symbol) {
+    private record WordEncoding(int headerSlot, int base, int step, int operandMask, VmProgramCipher cipher) {
+        static WordEncoding forMethod(long seed, String symbol, boolean lazyDecrypt, int instructions) {
             var random = new SplittableRandom(seed ^ symbol.hashCode() ^ 0x6f381c2b49ad0275L);
-            return new WordEncoding(random.nextInt(2), random.nextInt(), random.nextInt() | 1, random.nextInt());
+            var cipher = lazyDecrypt ? new VmProgramCipher(seed, symbol, instructions) : null;
+            return new WordEncoding(random.nextInt(2), random.nextInt(), random.nextInt() | 1, random.nextInt(), cipher);
         }
 
         void appendRow(StringBuilder code, int pc, int header, int operand) {
@@ -141,17 +142,32 @@ public final class IntegerVm {
             int encodedOperand = operand ^ Integer.rotateLeft(key, 13) ^ operandMask;
             int first = headerSlot == 0 ? encodedHeader : encodedOperand;
             int second = headerSlot == 0 ? encodedOperand : encodedHeader;
+            if (cipher != null) {
+                first = cipher.word(pc, 0, first);
+                second = cipher.word(pc, 1, second);
+            }
             code.append("        {").append(cUnsigned(first)).append(", ").append(cUnsigned(second)).append("},\n");
         }
 
+        void appendCipherState(StringBuilder code) {
+            if (cipher == null) return;
+            cipher.appendParameters(code);
+            VmProgramCipher.appendLocals(code);
+        }
+
         void appendKey(StringBuilder code) {
+            if (cipher != null) VmProgramCipher.appendChunk(code);
             code.append("        uint32_t key = ").append(cUnsigned(base))
                 .append(" + (uint32_t)pc * ").append(cUnsigned(step)).append(";\n");
         }
 
-        String header() { return "encoded[" + headerSlot + "] ^ key"; }
+        String header() { return encodedWord(headerSlot) + " ^ key"; }
         String operand() {
-            return "encoded[" + (1 - headerSlot) + "] ^ ((key << 13) | (key >> 19)) ^ " + cUnsigned(operandMask);
+            return encodedWord(1 - headerSlot) + " ^ ((key << 13) | (key >> 19)) ^ " + cUnsigned(operandMask);
+        }
+
+        private String encodedWord(int column) {
+            return "encoded[" + column + "]" + (cipher == null ? "" : " ^ vm_words[" + column + "]");
         }
 
         private static String cUnsigned(int value) {
@@ -196,6 +212,12 @@ public final class IntegerVm {
     public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
                                       Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy,
                                       boolean customDynamic) throws Unsupported {
+        return compile(owner, method, symbol, seed, mode, stringSeed, stringShare, hierarchy, customDynamic, false);
+    }
+
+    public static Compilation compile(ClassNode owner, MethodNode method, String symbol, long seed, Mode mode,
+                                      Long stringSeed, byte[] stringShare, ReferenceHierarchy hierarchy,
+                                      boolean customDynamic, boolean lazyDecrypt) throws Unsupported {
         if (method == null || method.name == null || method.name.isEmpty() || method.name.startsWith("<")
             || (method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0)
             throw new Unsupported("integer VM requires an ordinary bytecode method");
@@ -248,21 +270,21 @@ public final class IntegerVm {
         int protectedLookups = members.protectedLookups();
         if (mode == Mode.REGISTER)
             return new Compilation(helperSource + emitRegister(symbol, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
-                lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays),
+                lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays, lazyDecrypt),
                 members.bridges(), members.protectedStrings(), protectedLookups);
         StackProgram optimized = fuse(program, seed ^ symbol.hashCode());
         if (mode == Mode.DUAL) {
             String stack = symbol + "_vm_stack";
             String registers = symbol + "_vm_register";
             return new Compilation(helperSource + emit(stack, seed, signature, locals, verified.peak(), wide, floating,
-                optimized, members, arrays)
+                optimized, members, arrays, lazyDecrypt)
                 + emitRegister(registers, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
-                    lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays)
+                    lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays, lazyDecrypt)
                 + emitDual(symbol, stack, registers, signature), members.bridges(), members.protectedStrings(),
                 protectedLookups);
         }
         return new Compilation(helperSource + emit(symbol, seed, signature, locals, verified.peak(), wide, floating, optimized,
-            members, arrays), members.bridges(), members.protectedStrings(), protectedLookups);
+            members, arrays, lazyDecrypt), members.bridges(), members.protectedStrings(), protectedLookups);
     }
 
     private static Bytecode boundedBytecode(MethodNode method) throws Unsupported {
@@ -806,6 +828,9 @@ public final class IntegerVm {
         var entryTargets = branchTargets(program);
         int[] entries = new int[source.size()];
         int[] faultLocations = new int[source.size()];
+        int[] foldedLeft = new int[source.size()], foldedRight = new int[source.size()];
+        Arrays.fill(foldedLeft, -1);
+        Arrays.fill(foldedRight, -1);
         for (int pc = 0; pc < source.size(); pc++) {
             entries[pc] = lowered.size();
             Integer cleanup = program.referenceCleanups().get(pc);
@@ -819,9 +844,6 @@ public final class IntegerVm {
                     continue;
                 }
             }
-        int[] foldedLeft = new int[source.size()], foldedRight = new int[source.size()];
-        Arrays.fill(foldedLeft, -1);
-        Arrays.fill(foldedRight, -1);
             Op op = instruction.op();
             int top = locals + depths[pc];
             int base = top - op.pops;
@@ -871,6 +893,24 @@ public final class IntegerVm {
             program.exceptions().remap(pc -> faultLocations[pc], pc -> entries[pc]));
     }
 
+    private static int registerLoadConsumer(Program program, int[] depths, BitSet entryTargets, int load, int local) {
+        var source = program.instructions();
+        int slot = depths[load];
+        // The consumer can read the local if the loaded value stays in its slot and
+        // execution cannot enter, leave, or observe the stack before it gets there.
+        for (int pc = load + 1; pc < source.size(); pc++) {
+            if (entryTargets.get(pc) || program.referenceCleanups().containsKey(pc)) break;
+            var instruction = source.get(pc);
+            Op op = instruction.op();
+            if (op.stackPermutation()) break;
+            if (depths[pc] - op.pops <= slot) return pc;
+            if (op.jumps() || op == Op.SWITCH || op.canThrow() || op.returnType() != 0
+                    || (localStore(op) && instruction.operand() == local)
+                    || (op == Op.INCREMENT && (instruction.operand() & 65535) == local)) break;
+        }
+        return -1;
+    }
+
     private static boolean localLoad(Op op) {
         return op == Op.LOAD || op == Op.LONG_LOAD || op == Op.FLOAT_LOAD || op == Op.DOUBLE_LOAD;
     }
@@ -890,33 +930,15 @@ public final class IntegerVm {
 
     private static String emitRegister(String symbol, long seed, Signature signature, int locals, int capacity,
                                        boolean wide, boolean floating,
-                                       RegisterProgram program, VmMembers members, VmArrays arrays) {
+                                       RegisterProgram program, VmMembers members, VmArrays arrays, boolean lazyDecrypt) {
         VmExceptions exceptions = program.exceptions();
         String uncaught = failureReturn(signature.result());
-    private static int registerLoadConsumer(Program program, int[] depths, BitSet entryTargets, int load, int local) {
-        var source = program.instructions();
-        int slot = depths[load];
-        // The consumer can read the local if the loaded value stays in its slot and
-        // execution cannot enter, leave, or observe the stack before it gets there.
-        for (int pc = load + 1; pc < source.size(); pc++) {
-            if (entryTargets.get(pc) || program.referenceCleanups().containsKey(pc)) break;
-            var instruction = source.get(pc);
-            Op op = instruction.op();
-            if (op.stackPermutation()) break;
-            if (depths[pc] - op.pops <= slot) return pc;
-            if (op.jumps() || op == Op.SWITCH || op.canThrow() || op.returnType() != 0
-                    || (localStore(op) && instruction.operand() == local)
-                    || (op == Op.INCREMENT && (instruction.operand() & 65535) == local)) break;
-        }
-        return -1;
-    }
-
         String onFailure = exceptions.failure(uncaught);
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
         int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking()),
             seed ^ symbol.hashCode());
-        var encoding = WordEncoding.forMethod(seed, symbol);
+        var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         var code = new StringBuilder();
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n    static const volatile uint32_t register_program[][2] = {\n");
@@ -930,6 +952,7 @@ public final class IntegerVm {
             encoding.appendRow(code, pc, packed, instruction.immediate());
         }
         code.append("    };\n");
+        encoding.appendCipherState(code);
         emitSwitches(code, program.switches());
         code.append(exceptions.tables(program.instructions().size()));
         if (!program.constants().isEmpty()) {
@@ -1043,7 +1066,7 @@ public final class IntegerVm {
     }
 
     private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide, boolean floating,
-                               StackProgram lowered, VmMembers members, VmArrays arrays) {
+                               StackProgram lowered, VmMembers members, VmArrays arrays, boolean lazyDecrypt) {
         Program program = lowered.program();
         var superinstructions = lowered.superinstructions();
         VmExceptions exceptions = program.exceptions();
@@ -1054,7 +1077,7 @@ public final class IntegerVm {
         int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking());
         int[] tags = opcodeTags(ordinaryTags + superinstructions.size(), seed ^ symbol.hashCode());
-        var encoding = WordEncoding.forMethod(seed, symbol);
+        var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         String word = wide ? "uint64_t" : "uint32_t";
         var code = new StringBuilder();
         appendSignature(code, symbol, signature);
@@ -1069,6 +1092,7 @@ public final class IntegerVm {
             encoding.appendRow(code, pc, tags[index], operand);
         }
         code.append("    };\n");
+        encoding.appendCipherState(code);
         emitSwitches(code, program.switches());
         code.append(exceptions.tables(program.instructions().size()));
         if (!program.constants().isEmpty()) {

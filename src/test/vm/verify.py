@@ -148,6 +148,24 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     assert not vm_methods(zero_build)
     run(tool, "verify", *zero_options, "--staged", zero_stage)
     assert run(jdk / "java", *native_opts, "-jar", zero_stage, "native").stdout == baseline
+    missing_seed = run(tool, "analyze", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
+                       "--native-vm-lazy-decrypt", expected=2)
+    assert "requires --native-vm-seed" in missing_seed.stderr
+    for mode in ("stack", "register", "dual"):
+        options = [*common, "--native-vm-mode", mode, "--native-vm-lazy-decrypt"]
+        if mode == "dual":
+            options += ["--native-string-seed", "42"]
+        staged_lazy = work / f"{mode}-lazy.jar"
+        assert vm_methods(run(tool, "harden", *options, "--output", staged_lazy)) == selected
+        run(tool, "verify", *options, "--staged", staged_lazy)
+        result = run(jdk / "java", *native_opts, "-jar", staged_lazy, "native")
+        assert result.stdout == baseline and "WARNING in native method" not in result.stderr
+        if mode == "stack":
+            rejected = run(tool, "verify", *common, "--staged", staged_lazy, expected=1)
+            assert "VM" in rejected.stdout or "VM" in rejected.stderr
+            run(tool, "protect", *options, "--output", replica)
+            assert staged_lazy.read_bytes() == replica.read_bytes()
+
     if platform.system() == "Linux":
         architecture = {"arm64": "aarch64", "amd64": "x86_64"}.get(platform.machine(), platform.machine())
         target = architecture + "-linux"
@@ -158,6 +176,16 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         run(*emit, "--native-vm-seed", seed)
         tables = instruction_tables(emitted)
         assert len(tables) == len(selected), "generated C is missing a VM instruction table"
+        assert "vm_program_chunk" not in emitted.read_text(encoding="utf-8")
+        lazy_c = work / "vm-lazy.c"
+        run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
+            "--target", target, "--emit-c", "--output", lazy_c, "--native-vm-seed", seed,
+            "--native-vm-mode", "dual", "--native-vm-lazy-decrypt")
+        source = lazy_c.read_text(encoding="utf-8")
+        parameters = re.findall(r"vm_cipher\[11\] = \{([^}]+)\}", source)
+        assert len(parameters) == len(set(parameters)) == 2, "dual interpreters reused cipher material"
+        assert source.count("vm_program_chunk(vm_cipher, vm_chunk + 1U, vm_stream);") == 2
+        assert len(instruction_tables(lazy_c)[0]) > 8 * 2 * 4
         with ZipFile(stage) as jar:
             library, = (name for name in jar.namelist() if name.endswith(".so"))
             native_image = jar.read(library)
