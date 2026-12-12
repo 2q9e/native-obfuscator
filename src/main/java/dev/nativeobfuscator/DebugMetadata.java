@@ -10,11 +10,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.tree.AbstractInsnNode;
-import org.objectweb.asm.tree.AnnotationNode;
-import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.RecordComponentVisitor;
+
+import static org.objectweb.asm.Opcodes.ASM9;
 
 final class DebugMetadata {
     private static final String MANIFEST_PATH = "META-INF/MANIFEST.MF";
@@ -79,53 +85,99 @@ final class DebugMetadata {
     private static byte[] stripClass(String name, byte[] bytes, Map<String, String> fabric, boolean strictPaths)
             throws IOException {
         ClassReader reader;
-        var node = new ClassNode();
+        var writer = new ClassWriter(0);
+        DebugFilter filter;
         try {
             reader = new ClassReader(bytes);
-            reader.accept(node, 0);
+            filter = new DebugFilter(writer, fabric.getOrDefault(reader.getClassName(), "").startsWith("Mixin"));
+            reader.accept(filter, 0);
         } catch (RuntimeException failure) {
             throw new IOException("Invalid class metadata in " + name, failure);
         }
-        boolean mixin = fabric.getOrDefault(node.name, "").startsWith("Mixin")
-            || hasMixinAnnotation(node.visibleAnnotations) || hasMixinAnnotation(node.invisibleAnnotations);
 
-        // For opaque attributes, keep the original constant pool and bytecode offsets.
-        // Only the surrounding debug tables can be removed safely in that case.
-        if (node.attrs != null || node.fields.stream().anyMatch(field -> field.attrs != null)
-            || node.methods.stream().anyMatch(method -> method.attrs != null)
-            || node.recordComponents != null && node.recordComponents.stream().anyMatch(component -> component.attrs != null)) {
+        if (filter.customAttributes) {
             if (strictPaths)
                 throw new IOException("Strict path cleanup cannot compact the constant pool of class " + name
                     + " because it contains a custom attribute");
             try {
-                return new AttributeFilter(reader, bytes, mixin).strip();
+                // Opaque attributes may contain constant pool indices or code offsets.
+                return new AttributeFilter(reader, bytes, filter.keepLocals).strip();
             } catch (IOException | RuntimeException failure) {
                 throw new IOException("Invalid class metadata in " + name, failure);
             }
         }
 
-        node.sourceFile = null;
-        node.sourceDebug = null;
-        if (node.invisibleAnnotations != null)
-            node.invisibleAnnotations.removeIf(annotation -> annotation.desc.equals(KOTLIN_SOURCE_MAP));
-        for (var method : node.methods) {
-            if (!mixin) method.localVariables = null;
-            for (var instruction : method.instructions.toArray()) {
-                if (instruction.getType() == AbstractInsnNode.LINE)
-                    method.instructions.remove(instruction);
-            }
-        }
         try {
-            var writer = new ClassWriter(0);
-            node.accept(writer);
             return writer.toByteArray();
         } catch (RuntimeException failure) {
             throw new IOException("Invalid class metadata in " + name, failure);
         }
     }
 
-    private static boolean hasMixinAnnotation(List<AnnotationNode> annotations) {
-        return annotations != null && annotations.stream().anyMatch(annotation -> MIXIN.equals(annotation.desc));
+    private static final class DebugFilter extends ClassVisitor {
+        private boolean keepLocals;
+        private boolean customAttributes;
+
+        DebugFilter(ClassWriter writer, boolean keepLocals) {
+            super(ASM9, writer);
+            this.keepLocals = keepLocals;
+        }
+
+        @Override
+        public void visitSource(String source, String debug) {}
+
+        @Override
+        public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+            // ASM visits class annotations before methods.
+            keepLocals |= MIXIN.equals(descriptor);
+            if (!visible && KOTLIN_SOURCE_MAP.equals(descriptor)) return null;
+            return super.visitAnnotation(descriptor, visible);
+        }
+
+        @Override
+        public void visitAttribute(Attribute attribute) {
+            customAttributes = true;
+        }
+
+        @Override
+        public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+            return new FieldVisitor(ASM9, super.visitField(access, name, descriptor, signature, value)) {
+                @Override
+                public void visitAttribute(Attribute attribute) {
+                    customAttributes = true;
+                }
+            };
+        }
+
+        @Override
+        public RecordComponentVisitor visitRecordComponent(String name, String descriptor, String signature) {
+            return new RecordComponentVisitor(ASM9, super.visitRecordComponent(name, descriptor, signature)) {
+                @Override
+                public void visitAttribute(Attribute attribute) {
+                    customAttributes = true;
+                }
+            };
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                                         String[] exceptions) {
+            return new MethodVisitor(ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
+                @Override
+                public void visitAttribute(Attribute attribute) {
+                    customAttributes = true;
+                }
+
+                @Override
+                public void visitLineNumber(int line, Label start) {}
+
+                @Override
+                public void visitLocalVariable(String name, String descriptor, String signature, Label start,
+                                               Label end, int index) {
+                    if (keepLocals) super.visitLocalVariable(name, descriptor, signature, start, end, index);
+                }
+            };
+        }
     }
 
     private static final class AttributeFilter {
