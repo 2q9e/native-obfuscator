@@ -218,6 +218,20 @@ public final class MethodCompiler {
             null, customDynamic).bridges() : List.of();
     }
 
+    private static boolean usesNonNullFacts(MethodNode method) {
+        for (AbstractInsnNode instruction : method.instructions) {
+            switch (instruction.getOpcode()) {
+                case ARRAYLENGTH, IALOAD, LALOAD, FALOAD, DALOAD, AALOAD, BALOAD, CALOAD, SALOAD,
+                     IASTORE, LASTORE, FASTORE, DASTORE, AASTORE, BASTORE, CASTORE, SASTORE,
+                     GETFIELD, PUTFIELD, INVOKEVIRTUAL, INVOKESPECIAL, INVOKEINTERFACE, MONITORENTER -> {
+                    return true;
+                }
+                default -> { }
+            }
+        }
+        return false;
+    }
+
     private static Compilation compile(ClassNode owner, MethodNode method, String symbol,
                                   String methodAttribute, WrappingOperation wrappingOperation,
                                   JvmBridges bridges, ReferenceHierarchy hierarchy, Long flowSeed, Long stringSeed,
@@ -239,10 +253,12 @@ public final class MethodCompiler {
         }
 
         Frame<BasicValue>[] facts = null;
-        try {
-            facts = new Analyzer<>(new NonNullValues()).analyze(owner.name, method);
-        } catch (AnalyzerException unavailable) {
-            // Translation remains valid with the ordinary explicit null checks.
+        if (usesNonNullFacts(method)) {
+            try {
+                facts = new Analyzer<>(new NonNullValues()).analyze(owner.name, method);
+            } catch (AnalyzerException unavailable) {
+                // Translation remains valid with the ordinary explicit null checks.
+            }
         }
         int monitorDepth = MonitorPlan.verify(method, frames, handlers);
         var callbacks = bridges == null ? Map.<AbstractInsnNode, JvmBridges.BoxedCallback>of() : bridges.boxedCallbacks();

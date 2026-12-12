@@ -1,8 +1,8 @@
 package dev.nativeobfuscator.translate;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,7 +56,12 @@ final class ExceptionHandlers {
             throw new MethodCompiler.Unsupported("exception table exceeds the JVM dispatch bridge size limit");
 
         int size = method.instructions.size();
-        var active = new ArrayList<List<TryCatchBlockNode>>(Collections.nCopies(size, null));
+        int count = method.tryCatchBlocks.size();
+        int[] starts = new int[size];
+        int[] ends = new int[size];
+        int[] nextStart = new int[count + 1];
+        int[] nextEnd = new int[count + 1];
+        var boundaries = new BitSet(size);
         var loadedLocals = new BitSet();
         for (AbstractInsnNode instruction : method.instructions) {
             if (instruction instanceof VarInsnNode load && load.getOpcode() == ALOAD) loadedLocals.set(load.var);
@@ -64,7 +69,8 @@ final class ExceptionHandlers {
         var discarded = new HashSet<LabelNode>();
         boolean retainsThrowable = false;
         int edges = 0;
-        for (TryCatchBlockNode block : method.tryCatchBlocks) {
+        for (int i = 0; i < count; i++) {
+            var block = method.tryCatchBlocks.get(i);
             int start = method.instructions.indexOf(block.start);
             int end = method.instructions.indexOf(block.end);
             int target = method.instructions.indexOf(block.handler);
@@ -76,27 +82,33 @@ final class ExceptionHandlers {
             edges += end - start;
             if (edges > ANALYSIS_EDGE_LIMIT)
                 throw new MethodCompiler.Unsupported("exception table exceeds the translation edge limit");
-            for (int i = start; i < end; i++) {
-                List<TryCatchBlockNode> handlers = active.get(i);
-                if (handlers == null) {
-                    handlers = new ArrayList<>();
-                    active.set(i, handlers);
-                }
-                handlers.add(block);
-            }
+            // Each boundary holds a linked list of handler indexes plus one.
+            int handler = i + 1;
+            nextStart[handler] = starts[start];
+            nextEnd[handler] = ends[end];
+            starts[start] = handler;
+            ends[end] = handler;
+            boundaries.set(start);
+            boundaries.set(end);
         }
 
         var routes = new LinkedHashMap<List<TryCatchBlockNode>, Route>();
         var sites = new Route[size];
-        for (int i = 0; i < size; i++) {
-            if (active.get(i) == null) continue;
-            var key = List.copyOf(active.get(i));
-            Route route = routes.get(key);
-            if (route == null) {
-                route = new Route(i, key);
-                routes.put(key, route);
+        var active = new BitSet(count + 1);
+        for (int start = boundaries.nextSetBit(0); start >= 0;) {
+            for (int handler = ends[start]; handler != 0; handler = nextEnd[handler]) active.clear(handler);
+            for (int handler = starts[start]; handler != 0; handler = nextStart[handler]) active.set(handler);
+            int end = boundaries.nextSetBit(start + 1);
+            if (!active.isEmpty()) {
+                // Visit active handlers in JVM table order and reuse the route for the whole span.
+                var covering = new ArrayList<TryCatchBlockNode>();
+                for (int h = active.nextSetBit(1); h >= 0; h = active.nextSetBit(h + 1))
+                    covering.add(method.tryCatchBlocks.get(h - 1));
+                int first = start;
+                var route = routes.computeIfAbsent(List.copyOf(covering), key -> new Route(first, key));
+                Arrays.fill(sites, start, end, route);
             }
-            sites[i] = route;
+            start = end;
         }
         return new ExceptionHandlers(sites, List.copyOf(routes.values()), Set.copyOf(discarded), retainsThrowable);
     }
