@@ -21,9 +21,11 @@ public final class IntrinsicFixture {
             floatBits[i] = random.nextInt();
             doubleBits[i] = random.nextLong();
         }
-        int[] intEdges = {0, 1, -1, 17, -23, Integer.MAX_VALUE, Integer.MIN_VALUE};
-        long[] longEdges = {0L, 1L, -1L, 17L, -23L, Long.MAX_VALUE, Long.MIN_VALUE, 1L << 40, -(1L << 40),
-            Integer.MIN_VALUE - 1L, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE + 1L};
+        // A successful call links each division site before its zero-divisor case on the next iteration.
+        int[] intEdges = {1, 0, -1, 2, -2, 3, -3, 17, -23, Integer.MAX_VALUE, Integer.MIN_VALUE};
+        long[] longEdges = {1L, 0L, -1L, 2L, -2L, 3L, -3L, 17L, -23L, Long.MAX_VALUE, Long.MIN_VALUE,
+            1L << 40, -(1L << 40), Integer.MIN_VALUE - 1L, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE + 1L,
+            0xffffffffL, 1L << 32, 0xffffffff00000000L, 0x00000001ffffffffL};
         int[] floatEdges = {0, 0x80000000, 1, 0x80000001, 0x007fffff, 0x00800000, 0x3f800000,
             0xbf800000, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc01234, 0xffc00018, 0x7f801234, 0xff801234};
         long[] doubleEdges = {0L, 0x8000000000000000L, 1L, 0x8000000000000001L, 0x000fffffffffffffL,
@@ -47,6 +49,10 @@ public final class IntrinsicFixture {
         System.out.println(probeLong(longs));
         System.out.println(probeCheckedInt(ints));
         System.out.println(probeCheckedLong(longs));
+        System.out.println(probeDivideInt(ints));
+        System.out.println(probeDivideLong(longs));
+        System.out.println(probeDivideMixed(longs, ints));
+        System.out.println(probeProducts(ints, longs));
         System.out.println(probeFloat(floatBits));
         System.out.println(probeDouble(doubleBits));
     }
@@ -212,6 +218,116 @@ public final class IntrinsicFixture {
                         hash = hash * MULTIPLIER + exceptionCode(overflow);
                     }
                 }
+            }
+        }
+        return hash;
+    }
+
+    static long probeDivideInt(int[] inputs) {
+        long hash = 1;
+        for (int a : inputs) {
+            for (int b : inputs) {
+                int failures = 0;
+                for (int operation = 0; operation < 10; operation++) {
+                    try {
+                        int result = switch (operation) {
+                            case 0 -> Integer.divideUnsigned(a, b);
+                            case 1 -> Integer.remainderUnsigned(a, b);
+                            case 2 -> Math.floorDiv(a, b);
+                            case 3 -> Math.floorMod(a, b);
+                            case 4 -> Math.ceilDiv(a, b);
+                            case 5 -> Math.ceilMod(a, b);
+                            case 6 -> StrictMath.floorDiv(a, b);
+                            case 7 -> StrictMath.floorMod(a, b);
+                            case 8 -> StrictMath.ceilDiv(a, b);
+                            default -> StrictMath.ceilMod(a, b);
+                        };
+                        hash = hash * MULTIPLIER + result;
+                    } catch (ArithmeticException divideByZero) {
+                        failures++;
+                        hash = hash * MULTIPLIER + exceptionCode(divideByZero);
+                    }
+                }
+                if (failures != (b == 0 ? 10 : 0)) throw new AssertionError("int division exception count");
+            }
+        }
+        return hash;
+    }
+
+    static long probeDivideLong(long[] inputs) {
+        long hash = 1;
+        for (long a : inputs) {
+            for (long b : inputs) {
+                int failures = 0;
+                for (int operation = 0; operation < 10; operation++) {
+                    try {
+                        long result = switch (operation) {
+                            case 0 -> Long.divideUnsigned(a, b);
+                            case 1 -> Long.remainderUnsigned(a, b);
+                            case 2 -> Math.floorDiv(a, b);
+                            case 3 -> Math.floorMod(a, b);
+                            case 4 -> Math.ceilDiv(a, b);
+                            case 5 -> Math.ceilMod(a, b);
+                            case 6 -> StrictMath.floorDiv(a, b);
+                            case 7 -> StrictMath.floorMod(a, b);
+                            case 8 -> StrictMath.ceilDiv(a, b);
+                            default -> StrictMath.ceilMod(a, b);
+                        };
+                        hash = hash * MULTIPLIER + result;
+                    } catch (ArithmeticException divideByZero) {
+                        failures++;
+                        hash = hash * MULTIPLIER + exceptionCode(divideByZero);
+                    }
+                }
+                if (failures != (b == 0 ? 10 : 0)) throw new AssertionError("long division exception count");
+            }
+        }
+        return hash;
+    }
+
+    static long probeDivideMixed(long[] dividends, int[] divisors) {
+        long hash = 1;
+        for (long a : dividends) {
+            for (int b : divisors) {
+                int failures = 0;
+                for (int operation = 0; operation < 8; operation++) {
+                    try {
+                        long result = switch (operation) {
+                            case 0 -> Math.floorDiv(a, b);
+                            case 1 -> Math.floorMod(a, b);
+                            case 2 -> Math.ceilDiv(a, b);
+                            case 3 -> Math.ceilMod(a, b);
+                            case 4 -> StrictMath.floorDiv(a, b);
+                            case 5 -> StrictMath.floorMod(a, b);
+                            case 6 -> StrictMath.ceilDiv(a, b);
+                            default -> StrictMath.ceilMod(a, b);
+                        };
+                        hash = hash * MULTIPLIER + result;
+                    } catch (ArithmeticException divideByZero) {
+                        failures++;
+                        hash = hash * MULTIPLIER + exceptionCode(divideByZero);
+                    }
+                }
+                if (failures != (b == 0 ? 8 : 0)) throw new AssertionError("mixed division exception count");
+            }
+        }
+        return hash;
+    }
+
+    static long probeProducts(int[] ints, long[] longs) {
+        long hash = 1;
+        for (int a : ints) {
+            for (int b : ints) {
+                hash = hash * MULTIPLIER + Math.multiplyFull(a, b);
+                hash = hash * MULTIPLIER + StrictMath.multiplyFull(a, b);
+            }
+        }
+        for (long a : longs) {
+            for (long b : longs) {
+                hash = hash * MULTIPLIER + Math.multiplyHigh(a, b);
+                hash = hash * MULTIPLIER + StrictMath.multiplyHigh(a, b);
+                hash = hash * MULTIPLIER + Math.unsignedMultiplyHigh(a, b);
+                hash = hash * MULTIPLIER + StrictMath.unsignedMultiplyHigh(a, b);
             }
         }
         return hash;

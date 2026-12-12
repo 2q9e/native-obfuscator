@@ -42,6 +42,13 @@ final class PrimitiveIntrinsics {
         if (math) {
             var checked = checkedArithmetic(call, first, second);
             if (checked != null) return checked;
+            var rounded = roundedArithmetic(call, first, second);
+            if (rounded != null) return rounded;
+            String product = multiply(call, first, second);
+            if (product != null) return new Lowering(product, null);
+        } else if (call.owner.equals("java/lang/Integer") || call.owner.equals("java/lang/Long")) {
+            var division = unsignedDivision(call, first, second);
+            if (division != null) return division;
         }
         String code = switch (call.owner) {
             case "java/lang/Integer", "java/lang/Long" ->
@@ -102,13 +109,94 @@ final class PrimitiveIntrinsics {
 
     private static Lowering checkedDivision(String a, String b, String minimum, Rounding rounding) {
         String guard = b + " != 0 && (" + a + " != " + minimum + " || " + b + " != -1)";
+        return new Lowering(assign(a, roundedQuotient(a, b, rounding)), guard);
+    }
+
+    private static String roundedQuotient(String a, String b, Rounding rounding) {
         String quotient = a + " / " + b;
-        if (rounding != Rounding.TRUNCATE) {
-            boolean floor = rounding == Rounding.FLOOR;
-            String adjusts = a + " % " + b + " != 0 && (" + a + " < 0) " + (floor ? "!=" : "==") + " (" + b + " < 0)";
-            quotient += (floor ? " - (" : " + (") + adjusts + ")";
+        if (rounding == Rounding.TRUNCATE) return quotient;
+        String adjusts = a + " % " + b + " != 0 && " + roundingSigns(a, b, rounding);
+        return quotient + (rounding == Rounding.FLOOR ? " - (" : " + (") + adjusts + ")";
+    }
+
+    private static String roundingSigns(String a, String b, Rounding rounding) {
+        return "(" + a + " < 0) " + (rounding == Rounding.FLOOR ? "!=" : "==") + " (" + b + " < 0)";
+    }
+
+    private static Lowering unsignedDivision(MethodInsnNode call, String first, String second) {
+        boolean wide = call.owner.equals("java/lang/Long");
+        if (!call.desc.equals(wide ? "(JJ)J" : "(II)I")) return null;
+        String operator = switch (call.name) {
+            case "divideUnsigned" -> " / ";
+            case "remainderUnsigned" -> " % ";
+            default -> null;
+        };
+        if (operator == null) return null;
+        String a = first + (wide ? ".j" : ".i");
+        String b = second + (wide ? ".j" : ".i");
+        String unsigned = wide ? "(uint64_t)" : "(uint32_t)";
+        String fromBits = wide ? "bits_j" : "bits_i";
+        return new Lowering(assign(a, fromBits + "(" + unsigned + a + operator + unsigned + b + ")"), b + " != 0");
+    }
+
+    private static Lowering roundedArithmetic(MethodInsnNode call, String first, String second) {
+        Rounding rounding = switch (call.name) {
+            case "floorDiv", "floorMod" -> Rounding.FLOOR;
+            case "ceilDiv", "ceilMod" -> Rounding.CEIL;
+            default -> null;
+        };
+        if (rounding == null) return null;
+        boolean modulus = call.name.endsWith("Mod");
+        boolean mixed = call.desc.equals(modulus ? "(JI)I" : "(JI)J");
+        boolean wide = mixed || call.desc.equals("(JJ)J");
+        if (!wide && !call.desc.equals("(II)I")) return null;
+
+        String a = first + (wide ? ".j" : ".i");
+        String b = second + (wide && !mixed ? ".j" : ".i");
+        String guard = b + " != 0";
+        // C division and remainder are undefined for MIN_VALUE / -1. Java wraps the quotient and returns zero remainder.
+        if (!modulus) {
+            String minimum = wide ? "INT64_MIN" : "INT32_MIN";
+            String quotient = a + " == " + minimum + " && " + b + " == -1 ? " + a + " : " + roundedQuotient(a, b, rounding);
+            return new Lowering(assign(a, quotient), guard);
         }
-        return new Lowering(assign(a, quotient), guard);
+
+        String remainder = "intrinsic_remainder";
+        String code = (wide ? "jlong " : "jint ") + assign(remainder, b + " == -1 ? 0 : " + a + " % " + b) + "\n";
+        // The adjusted remainder has magnitude below |b|, including when the mixed overload returns an int.
+        String adjustment = rounding == Rounding.FLOOR ? " + " : " - ";
+        code += "if (" + remainder + " != 0 && " + roundingSigns(remainder, b, rounding) + ") "
+            + assign(remainder, remainder + adjustment + b) + "\n";
+        return new Lowering(code + assign(mixed ? first + ".i" : a, (mixed ? "(jint)" : "") + remainder), guard);
+    }
+
+    private static String multiply(MethodInsnNode call, String first, String second) {
+        if (call.name.equals("multiplyFull") && call.desc.equals("(II)J")) {
+            return assign(first + ".j", "(int64_t)" + first + ".i * " + second + ".i");
+        }
+        boolean signed = call.name.equals("multiplyHigh");
+        if (!call.desc.equals("(JJ)J") || (!signed && !call.name.equals("unsignedMultiplyHigh"))) return null;
+
+        String a = first + ".j";
+        String b = second + ".j";
+        // Multiply 32-bit halves and carry into the high word using only uint64_t arithmetic.
+        String code = """
+            uint64_t intrinsic_x = (uint64_t)%s;
+            uint64_t intrinsic_y = (uint64_t)%s;
+            uint64_t intrinsic_x_low = (uint32_t)intrinsic_x;
+            uint64_t intrinsic_y_low = (uint32_t)intrinsic_y;
+            uint64_t intrinsic_x_high = intrinsic_x >> 32;
+            uint64_t intrinsic_y_high = intrinsic_y >> 32;
+            uint64_t intrinsic_middle = intrinsic_x_high * intrinsic_y_low + (intrinsic_x_low * intrinsic_y_low >> 32);
+            uint64_t intrinsic_high = intrinsic_x_high * intrinsic_y_high + (intrinsic_middle >> 32)
+                + ((intrinsic_x_low * intrinsic_y_high + (uint32_t)intrinsic_middle) >> 32);
+            """.formatted(a, b);
+        if (signed) {
+            // Each negative factor is its unsigned value minus 2^64.
+            code += "if (" + a + " < 0) intrinsic_high -= intrinsic_y;\n"
+                + "if (" + b + " < 0) intrinsic_high -= intrinsic_x;\n";
+        }
+        return code + assign(a, "bits_j(intrinsic_high)");
     }
 
     private static String integral(MethodInsnNode call, String first, String second, boolean wide, boolean math) {
