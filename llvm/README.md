@@ -85,12 +85,12 @@ branch can introduce input-dependent timing.
 
 `native-mix` accepts the same options and defaults to four sites per function.
 It rewrites `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `lshr`, and `ashr`
-on 4- to 64-bit scalar integers. The bitwise and shift rewrites also accept
-fixed vectors of up to 16 lanes with 4- to 64-bit integer elements. Each
-vector instruction uses one site from the cap.
+on 4- to 64-bit scalar integers and fixed vectors of up to 16 lanes with
+elements in the same width range. Each vector instruction uses one site from
+the cap.
 The seed and function name select the identity and any offset or bit mask.
-Arithmetic wraps at the element width, and shift masks are splatted across
-the vector lanes.
+Arithmetic wraps at the element width. Unflagged vector shifts use the same
+mask in every lane.
 
 | Operation | Example identity |
 | --- | --- |
@@ -104,12 +104,13 @@ the vector lanes.
 
 LLVM ValueTracking must prove that reused operands are free of poison and
 `undef`. Most identities require that proof for both operands. Multiplication
-by a nonzero integer constant uses its variable operand once, so it can
+by a nonzero scalar integer constant uses its variable operand once, so it can
 transform values such as loop PHIs whose definedness is unproven. Shift rewrites
 use the shifted value once and require a defined shift count. They preserve
-poison for out-of-range counts in each lane. Scalar `lshr exact` and `ashr exact`
-with nonzero, in-range literal counts keep `exact` on the shifted value. Their
-XOR mask leaves the discarded low bits unchanged, preserving the original
+poison for out-of-range counts in each lane. `lshr exact` and `ashr exact`
+keep `exact` for nonzero, in-range scalar literal counts or fixed vectors
+with in-range literal counts and at least one nonzero lane. The XOR mask
+leaves the discarded low bits unchanged in each lane, preserving the original
 poison condition. When a product has a single unflagged add, subtract, or XOR
 consumer, an immediate on its other input can absorb the product's sign-bit
 correction.
@@ -176,13 +177,16 @@ element width, and a zero count selects the original high or low word without
 an out-of-range intermediate shift. It splits `llvm.ctpop` into two population
 counts and adds their results. A seeded mask partitions each lane into two
 nonempty sets of bits. The pass marks the two generated calls so subsequent
-`native-intrinsic` passes skip them. Scalar integers and fixed vectors of up to
-16 lanes use 4- to 64-bit elements. LLVM must prove the call arguments defined
-and non-poison. Calls with extra attributes, operand bundles, metadata other
+`native-intrinsic` passes skip them. For `llvm.abs`, the pass uses a signed
+comparison and a masked choice. The original minimum-value flag decides
+whether negation wraps or produces poison in that lane. Scalar integers and
+fixed vectors of up to 16 lanes use 4- to 64-bit elements. LLVM must prove the
+call arguments defined and non-poison. Calls with extra attributes, operand bundles, metadata other
 than debug locations, or required tail-call behavior are retained. Use
 `native-intrinsic<seed=42;max=4;prefix=method_>` in an explicit pipeline.
 [LLVM integer intrinsics](https://llvm.org/docs/LangRef.html#llvm-smin-intrinsic) ·
-[LLVM funnel shifts](https://llvm.org/docs/LangRef.html#llvm-fshl-intrinsic)
+[LLVM funnel shifts](https://llvm.org/docs/LangRef.html#llvm-fshl-intrinsic) ·
+[LLVM absolute value](https://llvm.org/docs/LangRef.html#llvm-abs-intrinsic)
 
 Integer, comparison, and intrinsic passes report rejected flags and types.
 Mix, select, and intrinsic passes also report `skipped_undefined`. Control-flow passes report unsafe

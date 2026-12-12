@@ -845,7 +845,8 @@ constexpr llvm::StringLiteral CtpopMarker = "nativeobfuscator.ctpop";
 static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
   auto ID = Call.getIntrinsicID();
   if (!llvm::isa<llvm::MinMaxIntrinsic>(Call) && ID != llvm::Intrinsic::fshl &&
-      ID != llvm::Intrinsic::fshr && ID != llvm::Intrinsic::ctpop)
+      ID != llvm::Intrinsic::fshr && ID != llvm::Intrinsic::ctpop &&
+      ID != llvm::Intrinsic::abs)
     return ValueSite::Ignored;
   if (!hasSupportedIntegerShape(Call.getType()))
     return ValueSite::UnsupportedType;
@@ -864,6 +865,8 @@ static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
   for (const auto &Argument : Call.args())
     if (!llvm::isGuaranteedNotToBeUndefOrPoison(Argument))
       return ValueSite::Undefined;
+  if (ID == llvm::Intrinsic::abs && !llvm::isa<llvm::ConstantInt>(Call.getArgOperand(1)))
+    return ValueSite::Guard;
   return ValueSite::Eligible;
 }
 
@@ -916,6 +919,20 @@ static llvm::Value *partitionCtpop(llvm::IRBuilder<> &Builder,
   return Builder.CreateAdd(LeftCount, RightCount, "native.intrinsic.ctpop");
 }
 
+static llvm::Value *maskedAbs(llvm::IRBuilder<> &Builder,
+                              llvm::IntrinsicInst &Call, uint64_t &State) {
+  auto *Input = Call.getArgOperand(0);
+  auto *Zero = llvm::Constant::getNullValue(Input->getType());
+  auto *Negative = Builder.CreateICmpSLT(Input, Zero, "native.intrinsic.abs.negative");
+  bool MinIsPoison = llvm::cast<llvm::ConstantInt>(Call.getArgOperand(1))->isOne();
+  // Negating the signed minimum is the only overflow. That lane chooses
+  // the negated value, so the poison flag maps directly to nsw.
+  auto *Negated = MinIsPoison
+      ? Builder.Insert(llvm::BinaryOperator::CreateNSWSub(Zero, Input), "native.intrinsic.abs.negated")
+      : Builder.CreateNeg(Input, "native.intrinsic.abs.negated");
+  return maskedChoice(Builder, Negative, Negated, Input, State, "native.intrinsic.abs");
+}
+
 static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
   llvm::IRBuilder<> Builder(&Call);
   Builder.SetCurrentDebugLocation(Call.getDebugLoc());
@@ -928,6 +945,8 @@ static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
     Result = maskedChoice(Builder, Condition, Left, Right, State, "native.intrinsic.minmax");
   } else if (Call.getIntrinsicID() == llvm::Intrinsic::ctpop) {
     Result = partitionCtpop(Builder, Call, State);
+  } else if (Call.getIntrinsicID() == llvm::Intrinsic::abs) {
+    Result = maskedAbs(Builder, Call, State);
   } else {
     Result = maskedFunnel(Builder, Call, State);
   }
