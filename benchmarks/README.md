@@ -319,3 +319,24 @@ the diagnostic files and the output bitcode matched byte for byte.
 | --- | ---: | ---: | ---: |
 | 22.1.8 | 1,064.6 ms | 361.0 ms | 66.2% |
 | 23.1.5 | 1,066.6 ms | 366.6 ms | 65.8% |
+
+## Bytecode analysis and C emission
+
+The December 12 Linux ARM64 run compared `9364646` with the translation
+changes in `f432db5`. It used Temurin 25.0.5.1 and CPU affinity 4–7, with
+eight alternating pairs and the first pair discarded. Both versions ran
+`protect --emit-c` against the same Java 21 fixture JAR. The JAR contained
+20 generated classes, each with 30 arithmetic methods and 15 arithmetic
+methods with division and an exception handler. Each run selected one
+group by method name. GNU `time` recorded peak RSS, and the generated C
+matched byte for byte in both groups.
+
+| Fixture | Methods | Baseline → candidate wall time | Baseline → candidate peak RSS |
+| --- | ---: | ---: | ---: |
+| Arithmetic | 600 | 302.6 → 302.0 ms | 145,056 → 127,472 KiB |
+| Arithmetic with handlers | 300 | 386.1 → 355.1 ms | 153,168 → 150,976 KiB |
+
+The paired median wall-time ratios were 1.004× and 0.920×, respectively.
+The run measures analysis and C emission on generated methods. Native
+compilation and protected application runtime have separate benchmarks.
+[Raw samples and SHA-256 digests](results/compiler-analysis-linux-arm64-2026-12-12.json)

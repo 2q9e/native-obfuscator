@@ -2,9 +2,9 @@
 
 ## Current Linux ARM64 run
 
-The December 9 run measured Native Obfuscator at commit `8c6f8055b623bf494dfe40a076e71b3f7a95ea53` against Radioegor146 and Hikari. It used Temurin 25.0.5, GCC 16.2.1, Clang/LLVM 22.1.8, and a Fedora Asahi Linux ARM64 host. `taskset -c 4-7` pinned processes to the four performance cores.
+The December 12 run measured Native Obfuscator with the compiler changes through `f432db5` against Radioegor146 and Hikari. It used Temurin 25.0.5.1, GCC 16.2.1, Clang/LLVM 22.1.8, and a Fedora Asahi Linux ARM64 host. `taskset -c 4-7` pinned processes to the four performance cores.
 
-Each successful case used five builds, 31 startup samples, seven steady-state forks, five warmups, and nine trials of 524,288 updates. Build and startup times are wall-clock medians. RSS is the median command peak. The [recorded samples and hashes](../benchmarks/results/current-competitive-linux-arm64-2026-12-09.json) include fixture settings, checksums, timings, artifact sizes, and hashes.
+Each runnable case used five builds, 31 startup samples, seven steady-state forks, five warmups, and nine trials of 524,288 updates. Build and startup times are wall-clock medians. RSS is the median command peak. The recorded samples include the distribution hash and both changed compiler source hashes. The benchmark snapshot's license predates the final sentence about generated output. [Recorded samples and hashes](../benchmarks/results/current-competitive-linux-arm64-2026-12-12.json)
 
 ### Java-to-native conversion
 
@@ -12,10 +12,10 @@ The current project converted all seven selected methods, matched every fixture 
 
 | JVM case | Build ms | Startup ms | Peak build RSS KiB | Peak runtime RSS KiB | JAR bytes | Native payload bytes | Native methods | Per-call ns/update | Batch-32 ns/update |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native Obfuscator, `8c6f8055` | 248.01 | 41.28 | 68,448 | 46,064 | 13,885 | 67,952 | 7/7 | 3.31 | 1.39 |
-| Radioegor146 3.5.4r | 1,125.19 | — | 121,792 | — | 21,312 | 68,848 | 7/7 | — | — |
+| Native Obfuscator | 323.55 | 58.48 | 70,848 | 45,760 | 16,159 | 67,952 | 7/7 | 5.00 | 1.39 |
+| Radioegor146 3.5.4r | 1,706.64 | — | 121,552 | — | 21,313 | 68,848 | 7/7 | — | — |
 
-Radioegor146 3.5.4r at revision `b3b3a40` built five identical artifacts and converted 7/7 selected methods. The updated probe failed with `IllegalAccessError` when `AnalysisWorkload` accessed private `AnalysisWorkload$Kernel.state`. The runner withheld its startup and steady-state timings. [Radioegor compatibility run](../benchmarks/results/radioegor-compatibility-linux-arm64-2026-12-09.json)
+Radioegor146 3.5.4r at revision `b3b3a40` built five identical artifacts and converted 7/7 selected methods. The probe raised `IllegalAccessError` when `AnalysisWorkload` accessed private `AnalysisWorkload$Kernel.state`. The runner recorded a failed comparison and withheld startup and steady-state timings for that case. [Probe result](../benchmarks/results/current-competitive-linux-arm64-2026-12-12.json)
 
 ### Matched LLVM pass comparison
 
@@ -23,26 +23,28 @@ The matched C cases used Clang 22 to compile the same workload to LLVM IR at `-O
 
 | C case | Build ms | Startup ms | Peak build RSS KiB | Peak runtime RSS KiB | Executable bytes | Step ns/update | Per-call ns/update | Batch-32 ns/update | Linked kernels changed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hikari LLVM 22 port | 90.85 | 0.474 | 84,992 | 1,040 | 72,136 | 2.080 | 3.488 | 2.972 | 2/3 |
-| Native Obfuscator, `native-mix` | 91.12 | 0.473 | 84,992 | 1,040 | 72,136 | 2.836 | 4.685 | 2.970 | 2/3 |
+| Clang 22 control | 78.12 | 0.439 | 85,488 | 1,040 | 72,136 | 1.500 | 3.048 | 2.972 | — |
+| Hikari LLVM 22 port | 86.44 | 0.425 | 85,472 | 1,040 | 72,136 | 1.761 | 3.380 | 2.998 | 2/3 |
+| Native Obfuscator, `native-mix` | 84.71 | 0.435 | 85,488 | 1,040 | 72,136 | 3.707 | 5.370 | 3.308 | 3/3 |
 
-Hikari changed the per-call and batch kernels while its step kernel retained the Clang encoding. Native Obfuscator changed the step and per-call kernels while its batch kernel retained the Clang encoding. These measurements describe the selected arithmetic fixture and host. They do not measure independent reconstruction difficulty.
+Hikari changed the per-call and batch kernels. Native Obfuscator changed all three measured kernels relative to the Clang control.
 
 ## Other obfuscator measurements
 
 ### O-MVLL 1.11.1
 
-O-MVLL's separate November 27 run used Android NDK r29. The NDK and QEMU toolchain was unavailable for the December 9 rerun, so these values are not part of the current Native Obfuscator comparison.
-
-The official x64 compiler and plugin ran under QEMU 11.1.3 with an Ubuntu 24.04 x64 userspace. Both produced static Android API 24 ARM64 executables, which ran on the Linux ARM64 host. Build measurements include emulation. Runtime measurements describe the host and these static Android binaries.
+The separate December 12 run used the official x64 compiler and plugin under QEMU 11.1.3 with an Ubuntu Base 24.04.4 x64 userspace. Both cases built static Android API 24 ARM64 executables and ran them directly on the Linux ARM64 host. Build measurements include emulation. Both cases reproduced across three builds and matched all workload checksums.
 
 | Tool | Build ms | Build peak RSS KiB | Startup ms | Runtime peak RSS KiB | Executable bytes | Step ns/update | Per-call ns/update | Batch-32 ns/update |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| O-MVLL 1.11.1, two rounds | 2,249.98 | 268,992 | 1.145 | 528 | 2,140,456 | 3.054 | 1.449 | 2.062 |
+| Android NDK r29 control | 1,859.86 | 231,504 | 2.518 | 544 | 2,140,584 | 1.008 | 1.354 | 1.343 |
+| O-MVLL 1.11.1, two rounds | 2,499.69 | 272,336 | 1.497 | 544 | 2,140,648 | 2.742 | 1.344 | 3.675 |
 
-The linked step and batch kernels grew from 16 to 36 and from 56 to 100 instruction bytes. The per-call kernel kept its 40-byte encoding. The timings apply to this NDK pair. [Samples and artifact hashes](../benchmarks/results/omvll-android-arm64-2026-11-27.json)
+The linked step and batch kernels grew from 16 to 36 and from 56 to 100 instruction bytes. The per-call kernel kept its 40-byte encoding. The timings apply to this NDK pair. [Samples and artifact hashes](../benchmarks/results/omvll-android-arm64-2026-12-12.json)
 
 The [official O-MVLL Linux 1.11.1 release](https://github.com/open-obfuscator/o-mvll/releases/tag/1.11.1) used SHA-256 `841e6fb4a1b114da0f72db66b269657c66adf73838e091534cec65e359812886` with [Android NDK r29](https://github.com/android/ndk/releases/tag/r29).
+
+The adapter used seed 42 and two arithmetic substitution rounds on the three benchmark kernels. Its configuration and command are preserved with the original comparison. [Android benchmark adapter and configuration](https://github.com/2q9e/native-obfuscator/commit/c8b61ae88b71d8359b1dc8e230b69fc3fba502d3)
 
 ### Radioegor146 and Hikari revisions
 

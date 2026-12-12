@@ -1,0 +1,202 @@
+{
+  "date": "2026-12-12",
+  "baselineRevision": "9364646",
+  "candidateRevision": "f432db5",
+  "host": "Linux ARM64, Apple M1",
+  "cpuAffinity": [
+    4,
+    5,
+    6,
+    7
+  ],
+  "java": "Temurin 25.0.5.1+2",
+  "fixtureCompilerRelease": 21,
+  "inputJarSha256": "627f28c90a27915c4bce8fd98dc393c5bc4c50fd4e52bda97aae341298e02afb",
+  "command": [
+    "protect",
+    "--input",
+    "input.jar",
+    "--include",
+    "Batch*#<fixture>*",
+    "--emit-c",
+    "--output",
+    "output.c"
+  ],
+  "sampling": {
+    "alternatingPairs": 8,
+    "discardedWarmupPairs": 1,
+    "peakRssTool": "GNU time"
+  },
+  "fixtures": {
+    "kernel": {
+      "methods": 600,
+      "samples": {
+        "before": [
+          {
+            "seconds": 0.34565659599957144,
+            "rssKiB": 142640
+          },
+          {
+            "seconds": 0.30635349200019846,
+            "rssKiB": 144912
+          },
+          {
+            "seconds": 0.30263259900038975,
+            "rssKiB": 141280
+          },
+          {
+            "seconds": 0.2973820409997643,
+            "rssKiB": 145824
+          },
+          {
+            "seconds": 0.3054312590002155,
+            "rssKiB": 145392
+          },
+          {
+            "seconds": 0.298777453999719,
+            "rssKiB": 145056
+          },
+          {
+            "seconds": 0.30802945400046156,
+            "rssKiB": 147168
+          },
+          {
+            "seconds": 0.2934746429991719,
+            "rssKiB": 144992
+          }
+        ],
+        "after": [
+          {
+            "seconds": 0.3003982469999755,
+            "rssKiB": 127472
+          },
+          {
+            "seconds": 0.3034212459997434,
+            "rssKiB": 130592
+          },
+          {
+            "seconds": 0.30394921799961594,
+            "rssKiB": 129632
+          },
+          {
+            "seconds": 0.3011552259995369,
+            "rssKiB": 127472
+          },
+          {
+            "seconds": 0.30201599999963946,
+            "rssKiB": 127088
+          },
+          {
+            "seconds": 0.3056903910000983,
+            "rssKiB": 126496
+          },
+          {
+            "seconds": 0.30190916399988055,
+            "rssKiB": 127312
+          },
+          {
+            "seconds": 0.30089017799946305,
+            "rssKiB": 128224
+          }
+        ]
+      },
+      "pairedRatio": 1.0043505524638623,
+      "median": {
+        "before": {
+          "seconds": 0.30263259900038975,
+          "rssKiB": 145056
+        },
+        "after": {
+          "seconds": 0.30201599999963946,
+          "rssKiB": 127472
+        }
+      },
+      "sha256": "de0b0545b4f83a6821dfff7bc9edf541df96497b97538643771f7b364f9b060e"
+    },
+    "handler": {
+      "methods": 300,
+      "samples": {
+        "before": [
+          {
+            "seconds": 0.4675326420001511,
+            "rssKiB": 156480
+          },
+          {
+            "seconds": 0.38605152199943404,
+            "rssKiB": 152752
+          },
+          {
+            "seconds": 0.38508653699955175,
+            "rssKiB": 153168
+          },
+          {
+            "seconds": 0.3762330899999142,
+            "rssKiB": 153216
+          },
+          {
+            "seconds": 0.407655189000252,
+            "rssKiB": 151200
+          },
+          {
+            "seconds": 0.41294949900020583,
+            "rssKiB": 154144
+          },
+          {
+            "seconds": 0.39683693799997855,
+            "rssKiB": 157552
+          },
+          {
+            "seconds": 0.38023132299986173,
+            "rssKiB": 150832
+          }
+        ],
+        "after": [
+          {
+            "seconds": 0.3595211379997636,
+            "rssKiB": 151536
+          },
+          {
+            "seconds": 0.3705317270005253,
+            "rssKiB": 144240
+          },
+          {
+            "seconds": 0.372668994000378,
+            "rssKiB": 148016
+          },
+          {
+            "seconds": 0.3460191889998896,
+            "rssKiB": 148672
+          },
+          {
+            "seconds": 0.35513651899964316,
+            "rssKiB": 150976
+          },
+          {
+            "seconds": 0.3489045590004025,
+            "rssKiB": 152256
+          },
+          {
+            "seconds": 0.3551942699996289,
+            "rssKiB": 153680
+          },
+          {
+            "seconds": 0.35111928500009526,
+            "rssKiB": 152176
+          }
+        ]
+      },
+      "pairedRatio": 0.9196936638400638,
+      "median": {
+        "before": {
+          "seconds": 0.38605152199943404,
+          "rssKiB": 153168
+        },
+        "after": {
+          "seconds": 0.35513651899964316,
+          "rssKiB": 150976
+        }
+      },
+      "sha256": "d708eb8ec0e7d9e9f5c5165268273adba754bb99a5d168b6123853a2648b42cf"
+    }
+  }
+}

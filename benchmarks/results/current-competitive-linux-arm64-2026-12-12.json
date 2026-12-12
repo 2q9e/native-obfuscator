@@ -1,0 +1,5992 @@
+{
+  "schema": 1,
+  "status": "failed",
+  "host": {
+    "platform": "Linux-7.2.12-402.asahi.fc45.aarch64+16k-aarch64-with-glibc2.44",
+    "architecture": "aarch64",
+    "pythonVersion": "3.15.0",
+    "javaVersion": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+    "nativeCompiler": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+  },
+  "sourcesSha256": {
+    "analysis-workload.java": "04e5a94bb37d9883c995b6868f16d2666b2cd0d9ae962af57ba9f21eed4baa70",
+    "comparison-workload.c": "a64f097649ae187ad9acdc81a8a0516d7289c0e866ceaf8c6c1423cd779c5fce",
+    "compare.py": "4fb0280a4fcd0a0061e36eb83a989711841b929700f0f44082989298925d74e6",
+    "workload_output.py": "9019726180458aa7b85ec84e6f76d2f19da47179043430ad5027cb8c2b651d41"
+  },
+  "distributionJarSha256": "f9627afa8aeebc357946d2f81aab39bfd7a7b0ca41e9b6fa1c8e6d3871e350a3",
+  "settings": {
+    "seeds": [
+      637,
+      2309737967
+    ],
+    "buildRuns": 5,
+    "startupRuns": 31,
+    "steadyForks": 7,
+    "warmups": 5,
+    "trials": 9,
+    "javaBatchSizes": [
+      32
+    ],
+    "updatesPerTrial": 524288,
+    "gnuTime": "/usr/bin/time",
+    "llvmObjdump": "LLVM (http://llvm.org/):\n  LLVM version 22.1.8\n  Optimized build.\n\n\n  Registered Targets:\n    aarch64     - AArch64 (little endian)\n    aarch64_32  - AArch64 (little endian ILP32)\n    aarch64_be  - AArch64 (big endian)\n    amdgcn      - AMD GCN GPUs\n    arm         - ARM\n    arm64       - ARM64 (little endian)\n    arm64_32    - ARM64 (little endian ILP32)\n    armeb       - ARM (big endian)\n    avr         - Atmel AVR Microcontroller\n    bpf         - BPF (host endian)\n    bpfeb       - BPF (big endian)\n    bpfel       - BPF (little endian)\n    hexagon     - Hexagon\n    lanai       - Lanai\n    loongarch32 - 32-bit LoongArch\n    loongarch64 - 64-bit LoongArch\n    mips        - MIPS (32-bit big endian)\n    mips64      - MIPS (64-bit big endian)\n    mips64el    - MIPS (64-bit little endian)\n    mipsel      - MIPS (32-bit little endian)\n    msp430      - MSP430 [experimental]\n    nvptx       - NVIDIA PTX 32-bit\n    nvptx64     - NVIDIA PTX 64-bit\n    ppc32       - PowerPC 32\n    ppc32le     - PowerPC 32 LE\n    ppc64       - PowerPC 64\n    ppc64le     - PowerPC 64 LE\n    r600        - AMD GPUs HD2XXX-HD6XXX\n    riscv32     - 32-bit RISC-V\n    riscv32be   - 32-bit big endian RISC-V\n    riscv64     - 64-bit RISC-V\n    riscv64be   - 64-bit big endian RISC-V\n    sparc       - Sparc\n    sparcel     - Sparc LE\n    sparcv9     - Sparc V9\n    spirv       - SPIR-V Logical\n    spirv32     - SPIR-V 32-bit\n    spirv64     - SPIR-V 64-bit\n    systemz     - SystemZ\n    thumb       - Thumb\n    thumbeb     - Thumb (big endian)\n    ve          - VE\n    wasm32      - WebAssembly 32-bit\n    wasm64      - WebAssembly 64-bit\n    x86         - 32-bit X86: Pentium-Pro and above\n    x86-64      - 64-bit X86: EM64T and AMD64\n    xcore       - XCore",
+    "cpuAffinity": [
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "errors": [
+    "radioegor-3_5_4r build-1, build-2, build-3, build-4, build-5: Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+  ],
+  "budgetViolations": [],
+  "commonLaneChecksums": {
+    "probe-637-1": {
+      "probe_step": "8016755280e9a000",
+      "probe_mix": "45813a60b0cbe000",
+      "probe_batch": "f370304e30d3c000"
+    },
+    "probe-2309737967-1": {
+      "probe_step": "b32852ec4ca9d000",
+      "probe_mix": "21c2e8d93ac1e000",
+      "probe_batch": "67565a2d2ca56000"
+    },
+    "startup-637-1": {
+      "startup": "13271b2e"
+    },
+    "startup-637-2": {
+      "startup": "13271b2e"
+    },
+    "startup-637-3": {
+      "startup": "13271b2e"
+    },
+    "startup-637-4": {
+      "startup": "13271b2e"
+    },
+    "startup-637-5": {
+      "startup": "13271b2e"
+    },
+    "startup-637-6": {
+      "startup": "13271b2e"
+    },
+    "startup-637-7": {
+      "startup": "13271b2e"
+    },
+    "startup-637-8": {
+      "startup": "13271b2e"
+    },
+    "startup-637-9": {
+      "startup": "13271b2e"
+    },
+    "startup-637-10": {
+      "startup": "13271b2e"
+    },
+    "startup-637-11": {
+      "startup": "13271b2e"
+    },
+    "startup-637-12": {
+      "startup": "13271b2e"
+    },
+    "startup-637-13": {
+      "startup": "13271b2e"
+    },
+    "startup-637-14": {
+      "startup": "13271b2e"
+    },
+    "startup-637-15": {
+      "startup": "13271b2e"
+    },
+    "startup-637-16": {
+      "startup": "13271b2e"
+    },
+    "startup-637-17": {
+      "startup": "13271b2e"
+    },
+    "startup-637-18": {
+      "startup": "13271b2e"
+    },
+    "startup-637-19": {
+      "startup": "13271b2e"
+    },
+    "startup-637-20": {
+      "startup": "13271b2e"
+    },
+    "startup-637-21": {
+      "startup": "13271b2e"
+    },
+    "startup-637-22": {
+      "startup": "13271b2e"
+    },
+    "startup-637-23": {
+      "startup": "13271b2e"
+    },
+    "startup-637-24": {
+      "startup": "13271b2e"
+    },
+    "startup-637-25": {
+      "startup": "13271b2e"
+    },
+    "startup-637-26": {
+      "startup": "13271b2e"
+    },
+    "startup-637-27": {
+      "startup": "13271b2e"
+    },
+    "startup-637-28": {
+      "startup": "13271b2e"
+    },
+    "startup-637-29": {
+      "startup": "13271b2e"
+    },
+    "startup-637-30": {
+      "startup": "13271b2e"
+    },
+    "startup-637-31": {
+      "startup": "13271b2e"
+    },
+    "steady-637-1": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-2": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-3": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-4": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-5": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-6": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    },
+    "steady-637-7": {
+      "step": "156c027d",
+      "per_call": "c15c027d",
+      "batched_32": "c15c027d"
+    }
+  },
+  "cases": {
+    "java-original": {
+      "name": "java-original",
+      "lane": "java",
+      "fixtureBuildMs": 511.45511500000003,
+      "artifact": {
+        "bytes": 4448,
+        "sha256": "28644480dcb58fea6f49684e1e63b78c7a14ab141d29727483a5cc8bb68b24eb",
+        "nativePayload": [],
+        "nativePayloadBytes": 0,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "retained"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "retained"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "retained"
+            }
+          },
+          "timedPercent": 0.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [],
+          "percent": 0.0
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 28.898715,
+        "madProcessMs": 1.709068000000002,
+        "medianFirstCallMs": 0.145676,
+        "samples": [
+          {
+            "processMs": 28.579945,
+            "peakRssKiB": 40736,
+            "samplesNs": {
+              "startup": [
+                220722
+              ]
+            }
+          },
+          {
+            "processMs": 26.041658,
+            "peakRssKiB": 41216,
+            "samplesNs": {
+              "startup": [
+                188887
+              ]
+            }
+          },
+          {
+            "processMs": 25.507083,
+            "peakRssKiB": 40656,
+            "samplesNs": {
+              "startup": [
+                149510
+              ]
+            }
+          },
+          {
+            "processMs": 29.713392,
+            "peakRssKiB": 41216,
+            "samplesNs": {
+              "startup": [
+                143300
+              ]
+            }
+          },
+          {
+            "processMs": 27.960281,
+            "peakRssKiB": 40704,
+            "samplesNs": {
+              "startup": [
+                149426
+              ]
+            }
+          },
+          {
+            "processMs": 38.139137,
+            "peakRssKiB": 41200,
+            "samplesNs": {
+              "startup": [
+                617039
+              ]
+            }
+          },
+          {
+            "processMs": 24.386136,
+            "peakRssKiB": 40688,
+            "samplesNs": {
+              "startup": [
+                149009
+              ]
+            }
+          },
+          {
+            "processMs": 37.173076,
+            "peakRssKiB": 41296,
+            "samplesNs": {
+              "startup": [
+                144134
+              ]
+            }
+          },
+          {
+            "processMs": 28.262008,
+            "peakRssKiB": 40704,
+            "samplesNs": {
+              "startup": [
+                143051
+              ]
+            }
+          },
+          {
+            "processMs": 30.129544,
+            "peakRssKiB": 40176,
+            "samplesNs": {
+              "startup": [
+                142301
+              ]
+            }
+          },
+          {
+            "processMs": 28.859046,
+            "peakRssKiB": 41184,
+            "samplesNs": {
+              "startup": [
+                221180
+              ]
+            }
+          },
+          {
+            "processMs": 31.370206,
+            "peakRssKiB": 40640,
+            "samplesNs": {
+              "startup": [
+                143509
+              ]
+            }
+          },
+          {
+            "processMs": 30.607783,
+            "peakRssKiB": 41264,
+            "samplesNs": {
+              "startup": [
+                142550
+              ]
+            }
+          },
+          {
+            "processMs": 25.462038,
+            "peakRssKiB": 41184,
+            "samplesNs": {
+              "startup": [
+                148551
+              ]
+            }
+          },
+          {
+            "processMs": 24.116452,
+            "peakRssKiB": 40656,
+            "samplesNs": {
+              "startup": [
+                142217
+              ]
+            }
+          },
+          {
+            "processMs": 24.817998,
+            "peakRssKiB": 41152,
+            "samplesNs": {
+              "startup": [
+                148010
+              ]
+            }
+          },
+          {
+            "processMs": 29.303616,
+            "peakRssKiB": 41232,
+            "samplesNs": {
+              "startup": [
+                153301
+              ]
+            }
+          },
+          {
+            "processMs": 31.641849,
+            "peakRssKiB": 41248,
+            "samplesNs": {
+              "startup": [
+                887307
+              ]
+            }
+          },
+          {
+            "processMs": 29.810691,
+            "peakRssKiB": 40176,
+            "samplesNs": {
+              "startup": [
+                141967
+              ]
+            }
+          },
+          {
+            "processMs": 30.307764,
+            "peakRssKiB": 40720,
+            "samplesNs": {
+              "startup": [
+                148635
+              ]
+            }
+          },
+          {
+            "processMs": 28.898715,
+            "peakRssKiB": 40400,
+            "samplesNs": {
+              "startup": [
+                145676
+              ]
+            }
+          },
+          {
+            "processMs": 29.963033,
+            "peakRssKiB": 41408,
+            "samplesNs": {
+              "startup": [
+                146342
+              ]
+            }
+          },
+          {
+            "processMs": 23.638881,
+            "peakRssKiB": 41872,
+            "samplesNs": {
+              "startup": [
+                141342
+              ]
+            }
+          },
+          {
+            "processMs": 30.811087,
+            "peakRssKiB": 40848,
+            "samplesNs": {
+              "startup": [
+                143926
+              ]
+            }
+          },
+          {
+            "processMs": 25.162353,
+            "peakRssKiB": 41152,
+            "samplesNs": {
+              "startup": [
+                143342
+              ]
+            }
+          },
+          {
+            "processMs": 30.344557,
+            "peakRssKiB": 40656,
+            "samplesNs": {
+              "startup": [
+                150926
+              ]
+            }
+          },
+          {
+            "processMs": 25.267067,
+            "peakRssKiB": 41200,
+            "samplesNs": {
+              "startup": [
+                143468
+              ]
+            }
+          },
+          {
+            "processMs": 28.501732,
+            "peakRssKiB": 41168,
+            "samplesNs": {
+              "startup": [
+                148134
+              ]
+            }
+          },
+          {
+            "processMs": 29.269073,
+            "peakRssKiB": 40784,
+            "samplesNs": {
+              "startup": [
+                142717
+              ]
+            }
+          },
+          {
+            "processMs": 28.895674,
+            "peakRssKiB": 42176,
+            "samplesNs": {
+              "startup": [
+                144009
+              ]
+            }
+          },
+          {
+            "processMs": 37.334712,
+            "peakRssKiB": 41664,
+            "samplesNs": {
+              "startup": [
+                145343
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 0.9247245788574219,
+          "per_call": 1.3434162139892578,
+          "batched_32": 1.3454017639160156
+        },
+        "madNsPerUpdate": {
+          "step": 0.000797271728515625,
+          "per_call": 0.0002384185791015625,
+          "batched_32": 0.0007152557373046875
+        },
+        "medianPeakRssKiB": 41600,
+        "forks": [
+          {
+            "processMs": 70.640457,
+            "peakRssKiB": 41648,
+            "samplesNs": {
+              "step": [
+                483072,
+                483572,
+                514366,
+                482864,
+                485073,
+                505324,
+                485031,
+                504991,
+                486031
+              ],
+              "per_call": [
+                704211,
+                704753,
+                704961,
+                702211,
+                704086,
+                703462,
+                703586,
+                702170,
+                706004
+              ],
+              "batched_32": [
+                702961,
+                707253,
+                705503,
+                727004,
+                716254,
+                702920,
+                705128,
+                704087,
+                703670
+              ]
+            }
+          },
+          {
+            "processMs": 74.948732,
+            "peakRssKiB": 41760,
+            "samplesNs": {
+              "step": [
+                484906,
+                483822,
+                484656,
+                482906,
+                485115,
+                482989,
+                485781,
+                483114,
+                492156
+              ],
+              "per_call": [
+                703712,
+                705420,
+                704920,
+                704628,
+                703211,
+                703503,
+                704337,
+                703587,
+                717004
+              ],
+              "batched_32": [
+                705211,
+                706003,
+                722754,
+                712296,
+                704836,
+                704878,
+                702503,
+                741964,
+                712420
+              ]
+            }
+          },
+          {
+            "processMs": 68.58941,
+            "peakRssKiB": 41184,
+            "samplesNs": {
+              "step": [
+                482947,
+                488281,
+                482989,
+                486531,
+                482822,
+                485947,
+                483740,
+                485072,
+                483031
+              ],
+              "per_call": [
+                706086,
+                708879,
+                705378,
+                702003,
+                703545,
+                704670,
+                703420,
+                702045,
+                702212
+              ],
+              "batched_32": [
+                703045,
+                707837,
+                721421,
+                713504,
+                702461,
+                704420,
+                704753,
+                704045,
+                702044
+              ]
+            }
+          },
+          {
+            "processMs": 69.291163,
+            "peakRssKiB": 41184,
+            "samplesNs": {
+              "step": [
+                507157,
+                490740,
+                507449,
+                486573,
+                507157,
+                483030,
+                1413215,
+                482947,
+                509450
+              ],
+              "per_call": [
+                707711,
+                704462,
+                702086,
+                705295,
+                706086,
+                711212,
+                702045,
+                701919,
+                704004
+              ],
+              "batched_32": [
+                703253,
+                708212,
+                728004,
+                712421,
+                702545,
+                706336,
+                703795,
+                704295,
+                702544
+              ]
+            }
+          },
+          {
+            "processMs": 80.879526,
+            "peakRssKiB": 41856,
+            "samplesNs": {
+              "step": [
+                482905,
+                483823,
+                1371421,
+                482864,
+                1370712,
+                483697,
+                484739,
+                482822,
+                482905
+              ],
+              "per_call": [
+                704420,
+                702253,
+                712003,
+                704212,
+                704045,
+                703086,
+                702295,
+                704378,
+                703961
+              ],
+              "batched_32": [
+                705378,
+                707170,
+                719546,
+                711421,
+                705170,
+                703628,
+                702211,
+                704461,
+                706003
+              ]
+            }
+          },
+          {
+            "processMs": 69.655936,
+            "peakRssKiB": 41168,
+            "samplesNs": {
+              "step": [
+                487614,
+                484323,
+                485240,
+                483197,
+                482947,
+                1183909,
+                487489,
+                485323,
+                483031
+              ],
+              "per_call": [
+                704587,
+                705712,
+                704711,
+                715337,
+                702044,
+                704253,
+                704337,
+                704045,
+                702211
+              ],
+              "batched_32": [
+                706004,
+                706920,
+                705461,
+                724505,
+                712920,
+                702545,
+                704003,
+                703670,
+                703795
+              ]
+            }
+          },
+          {
+            "processMs": 71.640355,
+            "peakRssKiB": 41600,
+            "samplesNs": {
+              "step": [
+                483156,
+                486906,
+                508741,
+                488281,
+                482864,
+                484822,
+                483197,
+                485156,
+                482948
+              ],
+              "per_call": [
+                706337,
+                705378,
+                704337,
+                702003,
+                722254,
+                704337,
+                703837,
+                702003,
+                1660439
+              ],
+              "batched_32": [
+                705254,
+                820927,
+                705753,
+                724171,
+                723504,
+                774174,
+                702711,
+                702253,
+                704669
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "native-obfuscator": {
+      "name": "native-obfuscator",
+      "lane": "java",
+      "build": [
+        "<JAVA_HOME>/bin/java",
+        "-cp",
+        "<candidate-install>/lib/*",
+        "dev.nativeobfuscator.Main",
+        "protect",
+        "--input",
+        "{input}",
+        "--output",
+        "{output}",
+        "--unsupported",
+        "retain",
+        "--padding",
+        "off",
+        "--include",
+        "AnalysisWorkload$Kernel#step(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#mix(II)I",
+        "--include",
+        "AnalysisWorkload$Kernel#batch(III)I",
+        "--include",
+        "AnalysisWorkload$Kernel#conditional(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#accumulate(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+        "--include",
+        "AnalysisWorkload$Kernel#retainedWithMonitor([II)I"
+      ],
+      "version": [
+        "<JAVA_HOME>/bin/java",
+        "-cp",
+        "<candidate-install>/lib/*",
+        "dev.nativeobfuscator.Main",
+        "--version"
+      ],
+      "limits": {},
+      "toolVersion": {
+        "completed": true,
+        "output": "native-obfuscator 0.0.0-dev",
+        "log": "<output>/native-obfuscator/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 316.903309,
+            "peakRssKiB": 70848,
+            "log": "<output>/native-obfuscator/build-1",
+            "number": 1,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "<output>/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 323.547231,
+            "peakRssKiB": 68896,
+            "log": "<output>/native-obfuscator/build-2",
+            "number": 2,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "<output>/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 317.781655,
+            "peakRssKiB": 70352,
+            "log": "<output>/native-obfuscator/build-3",
+            "number": 3,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "<output>/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 346.260178,
+            "peakRssKiB": 71440,
+            "log": "<output>/native-obfuscator/build-4",
+            "number": 4,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "<output>/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 327.189172,
+            "peakRssKiB": 70864,
+            "log": "<output>/native-obfuscator/build-5",
+            "number": 5,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "<output>/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 323.547231,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5,
+        "minimumNativeCoveragePercent": 100.0,
+        "minimumTimedNativeCoveragePercent": 100.0
+      },
+      "artifact": {
+        "bytes": 16159,
+        "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+        "nativePayload": [
+          {
+            "entry": "META-INF/native-obfuscator/Runtime0a5e92154592f7ab63751c3dd34a0a7c/aarch64-linux/libprotected.so",
+            "bytes": 67952,
+            "compressedBytes": 4792
+          }
+        ],
+        "nativePayloadBytes": 67952,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "native"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "native"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "native"
+            }
+          },
+          "timedPercent": 100.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [
+            "step(I)I",
+            "mix(II)I",
+            "batch(III)I",
+            "conditional(I)I",
+            "accumulate(I)I",
+            "arrayUpdate([III)I",
+            "retainedWithMonitor([II)I"
+          ],
+          "percent": 100.0
+        },
+        "jvmBridgeFootprint": {
+          "reportedMethods": 7,
+          "requestedMethods": 7,
+          "methodsWithBridges": 1,
+          "methods": {
+            "AnalysisWorkload$Kernel#accumulate(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            },
+            "AnalysisWorkload$Kernel#step(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#mix(II)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#batch(III)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#conditional(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          }
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 58.4846,
+        "madProcessMs": 2.898392000000001,
+        "medianFirstCallMs": 31.439586,
+        "samples": [
+          {
+            "processMs": 52.162864,
+            "peakRssKiB": 45408,
+            "samplesNs": {
+              "startup": [
+                25564462
+              ]
+            }
+          },
+          {
+            "processMs": 48.058186,
+            "peakRssKiB": 45344,
+            "samplesNs": {
+              "startup": [
+                25152769
+              ]
+            }
+          },
+          {
+            "processMs": 59.831644,
+            "peakRssKiB": 44768,
+            "samplesNs": {
+              "startup": [
+                32879594
+              ]
+            }
+          },
+          {
+            "processMs": 56.542976,
+            "peakRssKiB": 46336,
+            "samplesNs": {
+              "startup": [
+                28983304
+              ]
+            }
+          },
+          {
+            "processMs": 58.574314,
+            "peakRssKiB": 45296,
+            "samplesNs": {
+              "startup": [
+                33837113
+              ]
+            }
+          },
+          {
+            "processMs": 63.614218,
+            "peakRssKiB": 45760,
+            "samplesNs": {
+              "startup": [
+                31439586
+              ]
+            }
+          },
+          {
+            "processMs": 68.275015,
+            "peakRssKiB": 46368,
+            "samplesNs": {
+              "startup": [
+                39678819
+              ]
+            }
+          },
+          {
+            "processMs": 47.429062,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "startup": [
+                23780181
+              ]
+            }
+          },
+          {
+            "processMs": 53.740547,
+            "peakRssKiB": 45232,
+            "samplesNs": {
+              "startup": [
+                29310617
+              ]
+            }
+          },
+          {
+            "processMs": 59.976278,
+            "peakRssKiB": 46304,
+            "samplesNs": {
+              "startup": [
+                32082210
+              ]
+            }
+          },
+          {
+            "processMs": 77.097202,
+            "peakRssKiB": 46448,
+            "samplesNs": {
+              "startup": [
+                33668519
+              ]
+            }
+          },
+          {
+            "processMs": 58.615733,
+            "peakRssKiB": 46352,
+            "samplesNs": {
+              "startup": [
+                31800984
+              ]
+            }
+          },
+          {
+            "processMs": 48.259949,
+            "peakRssKiB": 45296,
+            "samplesNs": {
+              "startup": [
+                25527542
+              ]
+            }
+          },
+          {
+            "processMs": 55.783052,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                30282928
+              ]
+            }
+          },
+          {
+            "processMs": 54.968043,
+            "peakRssKiB": 44768,
+            "samplesNs": {
+              "startup": [
+                30444148
+              ]
+            }
+          },
+          {
+            "processMs": 57.673798,
+            "peakRssKiB": 45296,
+            "samplesNs": {
+              "startup": [
+                33465673
+              ]
+            }
+          },
+          {
+            "processMs": 63.247069,
+            "peakRssKiB": 45408,
+            "samplesNs": {
+              "startup": [
+                35035940
+              ]
+            }
+          },
+          {
+            "processMs": 61.185022,
+            "peakRssKiB": 44848,
+            "samplesNs": {
+              "startup": [
+                33975414
+              ]
+            }
+          },
+          {
+            "processMs": 50.859197,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "startup": [
+                24137954
+              ]
+            }
+          },
+          {
+            "processMs": 61.382992,
+            "peakRssKiB": 46368,
+            "samplesNs": {
+              "startup": [
+                31130066
+              ]
+            }
+          },
+          {
+            "processMs": 50.900367,
+            "peakRssKiB": 46288,
+            "samplesNs": {
+              "startup": [
+                24449515
+              ]
+            }
+          },
+          {
+            "processMs": 48.902948,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "startup": [
+                25850688
+              ]
+            }
+          },
+          {
+            "processMs": 56.926042,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "startup": [
+                31991038
+              ]
+            }
+          },
+          {
+            "processMs": 56.725863,
+            "peakRssKiB": 45760,
+            "samplesNs": {
+              "startup": [
+                29908280
+              ]
+            }
+          },
+          {
+            "processMs": 60.76137,
+            "peakRssKiB": 45344,
+            "samplesNs": {
+              "startup": [
+                31746022
+              ]
+            }
+          },
+          {
+            "processMs": 58.4846,
+            "peakRssKiB": 44816,
+            "samplesNs": {
+              "startup": [
+                33577597
+              ]
+            }
+          },
+          {
+            "processMs": 60.532188,
+            "peakRssKiB": 46208,
+            "samplesNs": {
+              "startup": [
+                33677561
+              ]
+            }
+          },
+          {
+            "processMs": 59.652382,
+            "peakRssKiB": 45840,
+            "samplesNs": {
+              "startup": [
+                33278453
+              ]
+            }
+          },
+          {
+            "processMs": 61.975572,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "startup": [
+                30946762
+              ]
+            }
+          },
+          {
+            "processMs": 67.627433,
+            "peakRssKiB": 45776,
+            "samplesNs": {
+              "startup": [
+                37124656
+              ]
+            }
+          },
+          {
+            "processMs": 56.477556,
+            "peakRssKiB": 46352,
+            "samplesNs": {
+              "startup": [
+                26394765
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 4.7127227783203125,
+          "per_call": 5.002418518066406,
+          "batched_32": 1.3853797912597656
+        },
+        "madNsPerUpdate": {
+          "step": 0.4365711212158203,
+          "per_call": 0.5493526458740234,
+          "batched_32": 0.000316619873046875
+        },
+        "medianPeakRssKiB": 45760,
+        "forks": [
+          {
+            "processMs": 137.632641,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "step": [
+                1587143,
+                1585601,
+                1581560,
+                2468449,
+                2594457,
+                1584893,
+                2471282,
+                1580934,
+                2468823
+              ],
+              "per_call": [
+                2624042,
+                2625542,
+                1736069,
+                1747570,
+                3507807,
+                1740194,
+                1737194,
+                2622708,
+                2647252
+              ],
+              "batched_32": [
+                718879,
+                722004,
+                745589,
+                727921,
+                727463,
+                725047,
+                727297,
+                727921,
+                726796
+              ]
+            }
+          },
+          {
+            "processMs": 164.592108,
+            "peakRssKiB": 45760,
+            "samplesNs": {
+              "step": [
+                3419926,
+                1589435,
+                1581726,
+                2468074,
+                2470824,
+                3357881,
+                2883600,
+                1581643,
+                3356673
+              ],
+              "per_call": [
+                2620625,
+                3511099,
+                2622001,
+                2622750,
+                3508723,
+                2620375,
+                2620542,
+                3509723,
+                2620083
+              ],
+              "batched_32": [
+                719087,
+                726004,
+                747589,
+                732963,
+                725630,
+                724837,
+                726296,
+                727046,
+                726422
+              ]
+            }
+          },
+          {
+            "processMs": 166.690616,
+            "peakRssKiB": 45296,
+            "samplesNs": {
+              "step": [
+                3353714,
+                2392694,
+                2470199,
+                3197829,
+                2473908,
+                2467657,
+                2466865,
+                2935354,
+                2488825
+              ],
+              "per_call": [
+                1735485,
+                3260041,
+                3509016,
+                2622376,
+                3510556,
+                3508473,
+                2623876,
+                4393071,
+                2621876
+              ],
+              "batched_32": [
+                719546,
+                721171,
+                748923,
+                727838,
+                726462,
+                724880,
+                726755,
+                726838,
+                726921
+              ]
+            }
+          },
+          {
+            "processMs": 131.23365,
+            "peakRssKiB": 46320,
+            "samplesNs": {
+              "step": [
+                2469241,
+                1582809,
+                1581934,
+                2536953,
+                1710276,
+                1592310,
+                2471657,
+                2471865,
+                2473407
+              ],
+              "per_call": [
+                1734569,
+                2620917,
+                1738444,
+                2625417,
+                1734611,
+                1736569,
+                1736027,
+                2621708,
+                1734902
+              ],
+              "batched_32": [
+                720504,
+                723713,
+                754382,
+                729088,
+                725046,
+                727046,
+                727213,
+                726172,
+                724963
+              ]
+            }
+          },
+          {
+            "processMs": 165.530084,
+            "peakRssKiB": 45744,
+            "samplesNs": {
+              "step": [
+                3356922,
+                2474158,
+                3354797,
+                2552288,
+                3908707,
+                2469324,
+                2467240,
+                2981231,
+                3634106
+              ],
+              "per_call": [
+                3507557,
+                2621251,
+                3272875,
+                3509140,
+                2620209,
+                2627417,
+                3508765,
+                2621500,
+                3509182
+              ],
+              "batched_32": [
+                720795,
+                723213,
+                748797,
+                728338,
+                724838,
+                727171,
+                726254,
+                726338,
+                725380
+              ]
+            }
+          },
+          {
+            "processMs": 137.975663,
+            "peakRssKiB": 45344,
+            "samplesNs": {
+              "step": [
+                2473575,
+                2561788,
+                1585684,
+                1583726,
+                1586017,
+                1581684,
+                1582976,
+                1580892,
+                2361650
+              ],
+              "per_call": [
+                2622500,
+                2623542,
+                1738152,
+                1736194,
+                2623750,
+                1737778,
+                2620334,
+                2621626,
+                1737152
+              ],
+              "batched_32": [
+                718921,
+                721504,
+                753006,
+                730255,
+                728255,
+                724880,
+                726088,
+                726630,
+                727796
+              ]
+            }
+          },
+          {
+            "processMs": 162.031611,
+            "peakRssKiB": 46352,
+            "samplesNs": {
+              "step": [
+                3354922,
+                2469491,
+                2469449,
+                2717257,
+                2699713,
+                3586478,
+                2468032,
+                3357755,
+                2468740
+              ],
+              "per_call": [
+                2910727,
+                1745111,
+                3573936,
+                2964064,
+                2825763,
+                2623625,
+                2620791,
+                3421134,
+                3506640
+              ],
+              "batched_32": [
+                720671,
+                724046,
+                758174,
+                727379,
+                726879,
+                726838,
+                726338,
+                724838,
+                725504
+              ]
+            }
+          }
+        ]
+      },
+      "relativeTo": "java-original",
+      "comparison": {
+        "artifactGrowthPercent": 263.28687050359713,
+        "startupIncreaseMs": 29.585885,
+        "runtimeOverheadPercent": {
+          "step": 409.63528882765223,
+          "per_call": 272.36550117344393,
+          "batched_32": 2.971456438958975
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 3.7879981994628906,
+          "per_call": 3.6590023040771484,
+          "batched_32": 0.03997802734375
+        },
+        "peakRssOverheadPercent": 10.000000000000009
+      }
+    },
+    "c-original": {
+      "name": "c-original",
+      "lane": "c",
+      "build": [
+        "/usr/bin/cc",
+        "-std=c11",
+        "-O2",
+        "{input}",
+        "-o",
+        "{output}"
+      ],
+      "version": [
+        "/usr/bin/cc",
+        "--version"
+      ],
+      "toolVersion": {
+        "completed": true,
+        "output": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+        "log": "<output>/c-original/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 67.304537,
+            "peakRssKiB": 35248,
+            "log": "<output>/c-original/build-1",
+            "number": 1,
+            "success": true,
+            "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+            "artifact": "<output>/c-original/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 58.357466,
+            "peakRssKiB": 35600,
+            "log": "<output>/c-original/build-2",
+            "number": 2,
+            "success": true,
+            "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+            "artifact": "<output>/c-original/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 67.013518,
+            "peakRssKiB": 35600,
+            "log": "<output>/c-original/build-3",
+            "number": 3,
+            "success": true,
+            "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+            "artifact": "<output>/c-original/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 59.47608,
+            "peakRssKiB": 35248,
+            "log": "<output>/c-original/build-4",
+            "number": 4,
+            "success": true,
+            "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+            "artifact": "<output>/c-original/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 55.092759,
+            "peakRssKiB": 35248,
+            "log": "<output>/c-original/build-5",
+            "number": 5,
+            "success": true,
+            "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+            "artifact": "<output>/c-original/artifact",
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 59.47608,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5
+      },
+      "artifact": {
+        "bytes": 72120,
+        "sha256": "68da72f247c1d57b8a99e6a98e2d84bb357bc644d6785ad973d8ee5766104eb2",
+        "linkedKernel": {
+          "status": "measured",
+          "symbols": {
+            "workload_step": {
+              "instructions": 4,
+              "encodedBytes": 16,
+              "encodingSha256": "4fea989c88e7b6dd008257f446a0cecd187c1ccebb40b728d871274051100182"
+            },
+            "workload_mix": {
+              "instructions": 10,
+              "encodedBytes": 40,
+              "encodingSha256": "fbd334f850dbd46a163102ddc6ba70f1cf4148a96c6e0ce051dace4f96345f2e"
+            },
+            "workload_batch": {
+              "instructions": 16,
+              "encodedBytes": 64,
+              "encodingSha256": "8dcc1d1e510fe21b4ba4cd02ff622bf14eb7596ac89b505b61a9d28bd15099eb"
+            }
+          },
+          "missingSymbols": [],
+          "log": "<output>/c-original/objdump"
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 0.425735,
+        "madProcessMs": 0.027709999999999957,
+        "medianFirstCallMs": 4.2e-05,
+        "samples": [
+          {
+            "processMs": 0.61008,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.457779,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.452362,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.451779,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.422485,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.417818,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.502074,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.503907,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.489698,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.459904,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.591787,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.472364,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.43682,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.406651,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.435945,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.397817,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.398025,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.372024,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.436778,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.392858,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.484156,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.425735,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.404734,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.415068,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.41186,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.422026,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.397984,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.379982,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.411276,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.476906,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.403443,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 1.11944580078125,
+          "per_call": 1.4739189147949219,
+          "batched_32": 1.4040565490722656
+        },
+        "madNsPerUpdate": {
+          "step": 0.0890960693359375,
+          "per_call": 0.04855918884277344,
+          "batched_32": 0.019472122192382812
+        },
+        "medianPeakRssKiB": 1040,
+        "forks": [
+          {
+            "processMs": 32.255679,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                532951,
+                527117,
+                1428883,
+                528658,
+                528867,
+                526409,
+                527867,
+                526826,
+                528575
+              ],
+              "per_call": [
+                703961,
+                1067359,
+                1223286,
+                1589601,
+                702295,
+                704420,
+                704212,
+                705879,
+                702794
+              ],
+              "batched_32": [
+                701836,
+                703128,
+                1589601,
+                701878,
+                703420,
+                703837,
+                703753,
+                701878,
+                704045
+              ]
+            }
+          },
+          {
+            "processMs": 33.360208,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                552618,
+                527158,
+                1460010,
+                526783,
+                529909,
+                663334,
+                1419674,
+                526534,
+                528992
+              ],
+              "per_call": [
+                707004,
+                704962,
+                703628,
+                705545,
+                705420,
+                707711,
+                702837,
+                705170,
+                704878
+              ],
+              "batched_32": [
+                704170,
+                701920,
+                703920,
+                1589351,
+                701878,
+                716421,
+                707837,
+                701920,
+                1590351
+              ]
+            }
+          },
+          {
+            "processMs": 31.926283,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                526450,
+                652208,
+                697669,
+                629707,
+                659375,
+                642166,
+                663542,
+                685627,
+                526409
+              ],
+              "per_call": [
+                766048,
+                758006,
+                797259,
+                794050,
+                795259,
+                788592,
+                784050,
+                826052,
+                838387
+              ],
+              "batched_32": [
+                770091,
+                701878,
+                804093,
+                739298,
+                735921,
+                809844,
+                756632,
+                728921,
+                746339
+              ]
+            }
+          },
+          {
+            "processMs": 31.110357,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                526492,
+                616748,
+                558702,
+                661292,
+                692836,
+                526450,
+                638707,
+                586912,
+                585162
+              ],
+              "per_call": [
+                817552,
+                785425,
+                777383,
+                837887,
+                826719,
+                789550,
+                758715,
+                798967,
+                802218
+              ],
+              "batched_32": [
+                785508,
+                784633,
+                741255,
+                744298,
+                721671,
+                712712,
+                705628,
+                734171,
+                733214
+              ]
+            }
+          },
+          {
+            "processMs": 31.228322,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                706878,
+                703086,
+                713337,
+                612414,
+                633624,
+                690794,
+                553285,
+                537910,
+                596496
+              ],
+              "per_call": [
+                742130,
+                727629,
+                723046,
+                779217,
+                788800,
+                763590,
+                716629,
+                761840,
+                778424
+              ],
+              "batched_32": [
+                762632,
+                744048,
+                746381,
+                740214,
+                740131,
+                753923,
+                743964,
+                744590,
+                745047
+              ]
+            }
+          },
+          {
+            "processMs": 30.90676,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                526450,
+                567077,
+                568994,
+                546826,
+                553661,
+                538826,
+                567745,
+                583828,
+                576245
+              ],
+              "per_call": [
+                737588,
+                798217,
+                799634,
+                756548,
+                760841,
+                811052,
+                793925,
+                865888,
+                857263
+              ],
+              "batched_32": [
+                860846,
+                875556,
+                701878,
+                743922,
+                738089,
+                769424,
+                867305,
+                855804,
+                851346
+              ]
+            }
+          },
+          {
+            "processMs": 31.289784,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "step": [
+                569620,
+                608372,
+                615456,
+                584371,
+                656875,
+                580828,
+                614414,
+                631332,
+                618581
+              ],
+              "per_call": [
+                848887,
+                865555,
+                730755,
+                847846,
+                770340,
+                725755,
+                810135,
+                737339,
+                772758
+              ],
+              "batched_32": [
+                709836,
+                742547,
+                734047,
+                755006,
+                710504,
+                736130,
+                736505,
+                716587,
+                738547
+              ]
+            }
+          }
+        ]
+      },
+      "relativeTo": "c-original"
+    },
+    "radioegor-3_5_4r": {
+      "name": "radioegor-3_5_4r",
+      "lane": "java",
+      "relativeTo": "native-obfuscator",
+      "build": [
+        "python3",
+        "<comparison-checkout>/benchmarks/radioegor-adapter.py",
+        "--classpath",
+        "<comparison-tools>/radioegor-build/classes-release8:<comparison-tools>/radioegor-build/jars/*",
+        "--revision",
+        "b3b3a40ac27c78e343631b078fa62f932edd09ff",
+        "{input}",
+        "{output}",
+        "{selection}"
+      ],
+      "version": [
+        "python3",
+        "<comparison-checkout>/benchmarks/radioegor-adapter.py",
+        "--classpath",
+        "<comparison-tools>/radioegor-build/classes-release8:<comparison-tools>/radioegor-build/jars/*",
+        "--revision",
+        "b3b3a40ac27c78e343631b078fa62f932edd09ff",
+        "--version"
+      ],
+      "limits": {
+        "minNativeCoveragePercent": 100,
+        "minBuildSuccessPercent": 100
+      },
+      "toolVersion": {
+        "completed": true,
+        "output": "Radioegor146 source revision b3b3a40ac27c78e343631b078fa62f932edd09ff\nnative-obfuscator 3.5.4r\ncmake version 4.3.0\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake).\nc++ (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+        "log": "<output>/radioegor-3_5_4r/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 1760.340614,
+            "peakRssKiB": 120544,
+            "log": "<output>/radioegor-3_5_4r/build-1",
+            "number": 1,
+            "success": true,
+            "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+            "artifact": "<output>/radioegor-3_5_4r/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1635.135806,
+            "peakRssKiB": 121056,
+            "log": "<output>/radioegor-3_5_4r/build-2",
+            "number": 2,
+            "success": true,
+            "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+            "artifact": "<output>/radioegor-3_5_4r/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1656.010552,
+            "peakRssKiB": 121552,
+            "log": "<output>/radioegor-3_5_4r/build-3",
+            "number": 3,
+            "success": true,
+            "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+            "artifact": "<output>/radioegor-3_5_4r/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1706.637485,
+            "peakRssKiB": 121568,
+            "log": "<output>/radioegor-3_5_4r/build-4",
+            "number": 4,
+            "success": true,
+            "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+            "artifact": "<output>/radioegor-3_5_4r/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 1738.502556,
+            "peakRssKiB": 121552,
+            "log": "<output>/radioegor-3_5_4r/build-5",
+            "number": 5,
+            "success": true,
+            "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+            "artifact": "<output>/radioegor-3_5_4r/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": false,
+            "semanticFailure": "Command failed. See <output>/radioegor-3_5_4r/probe-637-1.*"
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 1706.637485,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5,
+        "minimumNativeCoveragePercent": 100.0,
+        "minimumTimedNativeCoveragePercent": 100.0
+      },
+      "artifact": {
+        "bytes": 21313,
+        "sha256": "9d7ece1d7b81cb063ee7271cd4dca299d2b785be252d26ca39fd91ede53e75a9",
+        "nativePayload": [
+          {
+            "entry": "comparison-native/arm64-linux.so",
+            "bytes": 68848,
+            "compressedBytes": 14914
+          }
+        ],
+        "nativePayloadBytes": 68848,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "native"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "native"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "native"
+            }
+          },
+          "timedPercent": 100.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [
+            "step(I)I",
+            "mix(II)I",
+            "batch(III)I",
+            "conditional(I)I",
+            "accumulate(I)I",
+            "arrayUpdate([III)I",
+            "retainedWithMonitor([II)I"
+          ],
+          "percent": 100.0
+        }
+      },
+      "semanticMatch": false,
+      "checksums": {},
+      "comparison": {
+        "artifactGrowthPercent": 31.89553809022836
+      },
+      "probeFailure": "Exception in thread \"main\" java.lang.IllegalAccessError: class AnalysisWorkload tried to access private field AnalysisWorkload$Kernel.state (AnalysisWorkload and AnalysisWorkload$Kernel are in unnamed module of loader 'app')\n\tat AnalysisWorkload.probe(analysis-workload.java:103)\n\tat AnalysisWorkload.main(analysis-workload.java:151)\n"
+    },
+    "clang-22-matched": {
+      "name": "clang-22-matched",
+      "lane": "c",
+      "build": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "{input}",
+        "{output}"
+      ],
+      "version": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "--version"
+      ],
+      "toolVersion": {
+        "completed": true,
+        "output": "LLVM adapter backend flags -O0\nLLVM adapter SHA-256 a3ea9d8b62689408ae3458d77804dbde31f983cfaf555125f4c8d17c75c2669f\nclang version 22.1.8 (Fedora 22.1.8-2.fc45)\nTarget: aarch64-redhat-linux-gnu\nThread model: posix\nInstalledDir: <comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin",
+        "log": "<output>/clang-22-matched/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 86.553138,
+            "peakRssKiB": 84080,
+            "log": "<output>/clang-22-matched/build-1",
+            "number": 1,
+            "success": true,
+            "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+            "artifact": "<output>/clang-22-matched/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 74.747261,
+            "peakRssKiB": 85504,
+            "log": "<output>/clang-22-matched/build-2",
+            "number": 2,
+            "success": true,
+            "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+            "artifact": "<output>/clang-22-matched/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 83.778002,
+            "peakRssKiB": 85472,
+            "log": "<output>/clang-22-matched/build-3",
+            "number": 3,
+            "success": true,
+            "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+            "artifact": "<output>/clang-22-matched/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 77.244086,
+            "peakRssKiB": 85488,
+            "log": "<output>/clang-22-matched/build-4",
+            "number": 4,
+            "success": true,
+            "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+            "artifact": "<output>/clang-22-matched/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 78.123475,
+            "peakRssKiB": 85504,
+            "log": "<output>/clang-22-matched/build-5",
+            "number": 5,
+            "success": true,
+            "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+            "artifact": "<output>/clang-22-matched/artifact",
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 78.123475,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5
+      },
+      "artifact": {
+        "bytes": 72136,
+        "sha256": "1471512700b606692bd0385ac22b28528a922e4b65428630d7765c773c576d35",
+        "linkedKernel": {
+          "status": "measured",
+          "symbols": {
+            "workload_step": {
+              "instructions": 4,
+              "encodedBytes": 16,
+              "encodingSha256": "6a475f74c81b39095e0150d54c16d0116beafbaf8565082a11a7e978c305aaad"
+            },
+            "workload_mix": {
+              "instructions": 11,
+              "encodedBytes": 44,
+              "encodingSha256": "6e15f203fcb91368e59c74797e9ca346af4a46caf17654b3117d721f8e44727a"
+            },
+            "workload_batch": {
+              "instructions": 36,
+              "encodedBytes": 144,
+              "encodingSha256": "c5cbb3d5158cd0586592dd0af457798873a58c5940a2c894d717a9bf581ab102"
+            }
+          },
+          "missingSymbols": [],
+          "log": "<output>/clang-22-matched/objdump"
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 0.438986,
+        "madProcessMs": 0.05371200000000004,
+        "medianFirstCallMs": 4.2e-05,
+        "samples": [
+          {
+            "processMs": 0.491323,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.42136,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.492698,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.534368,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.484948,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.394191,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.427152,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.438361,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.549452,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.881931,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.438986,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.498823,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.483364,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.603413,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.415152,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.897474,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.498198,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.379941,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.381232,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.369691,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.449362,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.365523,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.416568,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.463196,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.35819,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.373815,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.395067,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.380524,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.512908,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.446737,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.423402,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 1.4995098114013672,
+          "per_call": 3.0483741760253906,
+          "batched_32": 2.9717578887939453
+        },
+        "madNsPerUpdate": {
+          "step": 0.12581253051757812,
+          "per_call": 0.183990478515625,
+          "batched_32": 0.007946014404296875
+        },
+        "medianPeakRssKiB": 1040,
+        "forks": [
+          {
+            "processMs": 58.361425,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "step": [
+                772674,
+                546868,
+                720213,
+                876348,
+                724879,
+                661000,
+                545285,
+                667626,
+                945936
+              ],
+              "per_call": [
+                1666856,
+                1602310,
+                1580725,
+                1602769,
+                1574100,
+                1575850,
+                1564475,
+                1549641,
+                1573141
+              ],
+              "batched_32": [
+                1557141,
+                1561516,
+                1560058,
+                1562558,
+                1562266,
+                1562767,
+                2444322,
+                1554182,
+                2438155
+              ]
+            }
+          },
+          {
+            "processMs": 68.506905,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                766173,
+                526617,
+                1734652,
+                634582,
+                526408,
+                1661356,
+                526450,
+                1816740,
+                1770196
+              ],
+              "per_call": [
+                2267144,
+                1613561,
+                1498429,
+                2416154,
+                2383402,
+                3274000,
+                1498262,
+                2384569,
+                1499762
+              ],
+              "batched_32": [
+                1554765,
+                1553808,
+                1552307,
+                1554015,
+                1553891,
+                1558724,
+                1553057,
+                1553266,
+                1560016
+              ]
+            }
+          },
+          {
+            "processMs": 56.210539,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                526451,
+                729838,
+                526408,
+                919767,
+                843054,
+                1806365,
+                901391,
+                957769,
+                526450
+              ],
+              "per_call": [
+                1505471,
+                1502012,
+                1498845,
+                1502596,
+                1498512,
+                1501762,
+                1498970,
+                1502638,
+                1499304
+              ],
+              "batched_32": [
+                1559266,
+                1557724,
+                1558057,
+                1558183,
+                1555099,
+                1559641,
+                1557391,
+                1561308,
+                1557516
+              ]
+            }
+          },
+          {
+            "processMs": 61.769934,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                1020565,
+                923350,
+                527617,
+                1301999,
+                955394,
+                526408,
+                893141,
+                780216,
+                656250
+              ],
+              "per_call": [
+                1895663,
+                1806990,
+                1863161,
+                1727319,
+                1759987,
+                1560891,
+                1715984,
+                1641687,
+                1567892
+              ],
+              "batched_32": [
+                1643063,
+                1640813,
+                1655230,
+                1559308,
+                1556558,
+                1551683,
+                1550849,
+                1556766,
+                1558016
+              ]
+            }
+          },
+          {
+            "processMs": 57.101553,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                1207702,
+                656666,
+                905599,
+                801760,
+                610414,
+                1015023,
+                636666,
+                688378,
+                553160
+              ],
+              "per_call": [
+                1684441,
+                1643355,
+                1608560,
+                1609519,
+                1553599,
+                1598226,
+                1547057,
+                1567350,
+                1499553
+              ],
+              "batched_32": [
+                1558515,
+                1557599,
+                1559225,
+                1557225,
+                1559641,
+                1557557,
+                1558683,
+                1557849,
+                1557266
+              ]
+            }
+          },
+          {
+            "processMs": 67.107816,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "step": [
+                1279248,
+                1439675,
+                882264,
+                859597,
+                967937,
+                912392,
+                1709109,
+                1455176,
+                966811
+              ],
+              "per_call": [
+                2185597,
+                1972459,
+                1785489,
+                1822157,
+                1901913,
+                1883411,
+                1811282,
+                1789198,
+                1823533
+              ],
+              "batched_32": [
+                1657147,
+                1629353,
+                1621937,
+                1607019,
+                1621437,
+                1631729,
+                1570100,
+                1556057,
+                1555766
+              ]
+            }
+          },
+          {
+            "processMs": 58.501684,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                920976,
+                864305,
+                756923,
+                638624,
+                526492,
+                1692732,
+                526409,
+                870014,
+                786175
+              ],
+              "per_call": [
+                1541098,
+                1519305,
+                1537432,
+                1519471,
+                1537223,
+                1518847,
+                1536807,
+                1787239,
+                1542306
+              ],
+              "batched_32": [
+                1593101,
+                1576017,
+                1614936,
+                1886412,
+                1635229,
+                1597893,
+                1577101,
+                1605769,
+                1577350
+              ]
+            }
+          }
+        ]
+      },
+      "relativeTo": "c-original",
+      "comparison": {
+        "artifactGrowthPercent": 0.022185246810879633,
+        "linkedKernelEncodingChanged": {
+          "workload_step": true,
+          "workload_mix": true,
+          "workload_batch": true
+        },
+        "workloadKernelEncodingStatus": {
+          "step": "changed",
+          "per_call": "changed",
+          "batched_32": "changed"
+        },
+        "startupIncreaseMs": 0.013251000000000013,
+        "runtimeOverheadPercent": {
+          "step": 33.9510863638842,
+          "per_call": 106.82102288167835,
+          "batched_32": 111.65514243408094
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 0.3800640106201172,
+          "per_call": 1.5744552612304688,
+          "batched_32": 1.5677013397216797
+        },
+        "peakRssOverheadPercent": 0.0
+      }
+    },
+    "hikari-edb82a2": {
+      "name": "hikari-edb82a2",
+      "lane": "c",
+      "build": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "--opt",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/opt",
+        "--plugin",
+        "<comparison-tools>/hikari-release/libHikari.so",
+        "--passes",
+        "hikari",
+        "--opt-arg=-aesSeed=42",
+        "{input}",
+        "{output}"
+      ],
+      "version": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "--opt",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/opt",
+        "--plugin",
+        "<comparison-tools>/hikari-release/libHikari.so",
+        "--passes",
+        "hikari",
+        "--opt-arg=-aesSeed=42",
+        "--version"
+      ],
+      "relativeTo": "clang-22-matched",
+      "toolVersion": {
+        "completed": true,
+        "output": "LLVM adapter backend flags -O0\nLLVM adapter SHA-256 a3ea9d8b62689408ae3458d77804dbde31f983cfaf555125f4c8d17c75c2669f\nclang version 22.1.8 (Fedora 22.1.8-2.fc45)\nTarget: aarch64-redhat-linux-gnu\nThread model: posix\nInstalledDir: <comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin\nLLVM (http://llvm.org/):\n  LLVM version 22.1.8\n  Optimized build.\n  Default target: aarch64-redhat-linux-gnu\n  Host CPU: apple-m1\nPass plugin SHA-256 02e71af7d14057dc1b758400e50a7da8d355636a4204ca207f94abeeb7a7a381",
+        "log": "<output>/hikari-edb82a2/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 92.43997,
+            "peakRssKiB": 84576,
+            "log": "<output>/hikari-edb82a2/build-1",
+            "number": 1,
+            "success": true,
+            "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+            "artifact": "<output>/hikari-edb82a2/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 86.435464,
+            "peakRssKiB": 85504,
+            "log": "<output>/hikari-edb82a2/build-2",
+            "number": 2,
+            "success": true,
+            "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+            "artifact": "<output>/hikari-edb82a2/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 84.272867,
+            "peakRssKiB": 85472,
+            "log": "<output>/hikari-edb82a2/build-3",
+            "number": 3,
+            "success": true,
+            "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+            "artifact": "<output>/hikari-edb82a2/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 90.369881,
+            "peakRssKiB": 85472,
+            "log": "<output>/hikari-edb82a2/build-4",
+            "number": 4,
+            "success": true,
+            "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+            "artifact": "<output>/hikari-edb82a2/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 81.999556,
+            "peakRssKiB": 85504,
+            "log": "<output>/hikari-edb82a2/build-5",
+            "number": 5,
+            "success": true,
+            "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+            "artifact": "<output>/hikari-edb82a2/artifact",
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 86.435464,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5
+      },
+      "artifact": {
+        "bytes": 72136,
+        "sha256": "b2ac42d5e073f7f1266389c15e0b5e13770f073a8695cb38258a7fc2c8599e73",
+        "linkedKernel": {
+          "status": "measured",
+          "symbols": {
+            "workload_step": {
+              "instructions": 4,
+              "encodedBytes": 16,
+              "encodingSha256": "6a475f74c81b39095e0150d54c16d0116beafbaf8565082a11a7e978c305aaad"
+            },
+            "workload_mix": {
+              "instructions": 22,
+              "encodedBytes": 88,
+              "encodingSha256": "b663ae2c950450a5172110da13750e1355d3fdc71527babd1e474cec5e01a6f5"
+            },
+            "workload_batch": {
+              "instructions": 38,
+              "encodedBytes": 152,
+              "encodingSha256": "55f266e2f443eac179108575bf20284ce30a73b3230c84d25d5e4008f6c105ed"
+            }
+          },
+          "missingSymbols": [],
+          "log": "<output>/hikari-edb82a2/objdump"
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 0.42536,
+        "madProcessMs": 0.03754400000000002,
+        "medianFirstCallMs": 4.2e-05,
+        "samples": [
+          {
+            "processMs": 0.508865,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.854596,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.612539,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.416443,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.432444,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.3969,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.44882,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.435694,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.514782,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.6465,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.592954,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.587121,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.397942,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.434777,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.42536,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.372524,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.518033,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.387816,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.384275,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.442153,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.380441,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.402276,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.436028,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.404526,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.373649,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.390024,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.387691,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.345939,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.424736,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.423902,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.506449,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 1.7609920501708984,
+          "per_call": 3.3803558349609375,
+          "batched_32": 2.9979076385498047
+        },
+        "madNsPerUpdate": {
+          "step": 0.20966339111328125,
+          "per_call": 0.05619239807128906,
+          "batched_32": 0.027896881103515625
+        },
+        "medianPeakRssKiB": 1040,
+        "forks": [
+          {
+            "processMs": 66.827547,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                578620,
+                647750,
+                924684,
+                881890,
+                673001,
+                779383,
+                773716,
+                998064,
+                754714
+              ],
+              "per_call": [
+                2253894,
+                2021462,
+                1883953,
+                1841159,
+                1863161,
+                1949458,
+                1883454,
+                1815783,
+                1799656
+              ],
+              "batched_32": [
+                1670773,
+                1586435,
+                1571767,
+                1556599,
+                1558557,
+                1556099,
+                2444240,
+                1556099,
+                2444156
+              ]
+            }
+          },
+          {
+            "processMs": 65.456627,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                904974,
+                804677,
+                995230,
+                1197868,
+                1008690,
+                1672607,
+                1166199,
+                1021565,
+                1015940
+              ],
+              "per_call": [
+                1832367,
+                1819699,
+                1912413,
+                1789364,
+                1861119,
+                1820950,
+                1753362,
+                1713484,
+                1737819
+              ],
+              "batched_32": [
+                1608686,
+                1678441,
+                1649105,
+                1735569,
+                1578684,
+                1599852,
+                2490325,
+                2299646,
+                1621604
+              ]
+            }
+          },
+          {
+            "processMs": 67.036144,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                756924,
+                1322709,
+                1033191,
+                1133739,
+                1006647,
+                1123530,
+                878015,
+                1149948,
+                659417
+              ],
+              "per_call": [
+                1732027,
+                2711381,
+                1876453,
+                1760112,
+                1773488,
+                1775780,
+                1789572,
+                1747778,
+                2577997
+              ],
+              "batched_32": [
+                1559599,
+                1557599,
+                1558433,
+                1556766,
+                2507993,
+                1558516,
+                2445322,
+                1557641,
+                1559766
+              ]
+            }
+          },
+          {
+            "processMs": 62.571694,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                729671,
+                838470,
+                1019398,
+                830303,
+                526450,
+                935393,
+                899807,
+                1069193,
+                739630
+              ],
+              "per_call": [
+                1737652,
+                1734778,
+                1731652,
+                1749820,
+                1821866,
+                1746611,
+                1742819,
+                2188806,
+                1723527
+              ],
+              "batched_32": [
+                1600477,
+                1578934,
+                1596102,
+                2004961,
+                1577892,
+                1594810,
+                1576976,
+                1619895,
+                1575975
+              ]
+            }
+          },
+          {
+            "processMs": 62.202961,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                915392,
+                987271,
+                903807,
+                864305,
+                885932,
+                932185,
+                988188,
+                975438,
+                923267
+              ],
+              "per_call": [
+                1712151,
+                1732277,
+                1733111,
+                1713442,
+                1867285,
+                1716234,
+                1732861,
+                1739694,
+                1750028
+              ],
+              "batched_32": [
+                1758446,
+                1581768,
+                1597102,
+                1581601,
+                1597477,
+                1597810,
+                1576725,
+                1595935,
+                1576475
+              ]
+            }
+          },
+          {
+            "processMs": 68.211053,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                643875,
+                560244,
+                1863869,
+                851971,
+                654333,
+                852221,
+                526533,
+                1560016,
+                526450
+              ],
+              "per_call": [
+                1747320,
+                1772280,
+                2694214,
+                1800990,
+                2285187,
+                2084633,
+                1693233,
+                1691650,
+                1690399
+              ],
+              "batched_32": [
+                1557974,
+                1558933,
+                1556390,
+                2444322,
+                1556558,
+                1557141,
+                1556182,
+                2444573,
+                1556640
+              ]
+            }
+          },
+          {
+            "processMs": 60.857168,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                754923,
+                617997,
+                936351,
+                1087611,
+                1226994,
+                1043691,
+                638582,
+                1057609,
+                1128031
+              ],
+              "per_call": [
+                1860785,
+                1857660,
+                1787156,
+                1816283,
+                1721859,
+                1748819,
+                1692650,
+                1691774,
+                1692900
+              ],
+              "batched_32": [
+                1556558,
+                1558099,
+                1558016,
+                1556266,
+                1558141,
+                1556308,
+                1558182,
+                1557099,
+                1558058
+              ]
+            }
+          }
+        ]
+      },
+      "comparison": {
+        "artifactGrowthPercent": 0.0,
+        "linkedKernelEncodingChanged": {
+          "workload_step": false,
+          "workload_mix": true,
+          "workload_batch": true
+        },
+        "workloadKernelEncodingStatus": {
+          "step": "unchanged",
+          "per_call": "changed",
+          "batched_32": "changed"
+        },
+        "startupIncreaseMs": -0.013625999999999971,
+        "runtimeOverheadPercent": {
+          "step": 17.437847807422013,
+          "per_call": 10.89044978620044,
+          "batched_32": 0.879942133054179
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 0.26148223876953125,
+          "per_call": 0.3319816589355469,
+          "batched_32": 0.026149749755859375
+        },
+        "peakRssOverheadPercent": 0.0
+      }
+    },
+    "native-mix": {
+      "name": "native-mix",
+      "lane": "c",
+      "build": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "--opt",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/opt",
+        "--plugin",
+        "build/llvm-coverage-22/NativeEncode.so",
+        "--passes",
+        "native-mix<seed=42;max=8;prefix=workload_>",
+        "{input}",
+        "{output}"
+      ],
+      "version": [
+        "python3",
+        "<comparison-checkout>/benchmarks/llvm-adapter.py",
+        "--clang",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/clang",
+        "--clang-arg=-DBENCHMARK_KERNEL=__attribute__((annotate(\"sub\")))",
+        "--opt",
+        "<comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin/opt",
+        "--plugin",
+        "build/llvm-coverage-22/NativeEncode.so",
+        "--passes",
+        "native-mix<seed=42;max=8;prefix=workload_>",
+        "--version"
+      ],
+      "relativeTo": "clang-22-matched",
+      "toolVersion": {
+        "completed": true,
+        "output": "LLVM adapter backend flags -O0\nLLVM adapter SHA-256 a3ea9d8b62689408ae3458d77804dbde31f983cfaf555125f4c8d17c75c2669f\nclang version 22.1.8 (Fedora 22.1.8-2.fc45)\nTarget: aarch64-redhat-linux-gnu\nThread model: posix\nInstalledDir: <comparison-tools>/llvm22/sysroot/usr/lib64/llvm22/bin\nLLVM (http://llvm.org/):\n  LLVM version 22.1.8\n  Optimized build.\n  Default target: aarch64-redhat-linux-gnu\n  Host CPU: apple-m1\nPass plugin SHA-256 2171e01a2f755fa0fc3a5a8d46f90f11e978e13c9c2d74e6cbb6f752559c8f36",
+        "log": "<output>/native-mix/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 84.713354,
+            "peakRssKiB": 85472,
+            "log": "<output>/native-mix/build-1",
+            "number": 1,
+            "success": true,
+            "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+            "artifact": "<output>/native-mix/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 84.321746,
+            "peakRssKiB": 85504,
+            "log": "<output>/native-mix/build-2",
+            "number": 2,
+            "success": true,
+            "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+            "artifact": "<output>/native-mix/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 89.39386,
+            "peakRssKiB": 85472,
+            "log": "<output>/native-mix/build-3",
+            "number": 3,
+            "success": true,
+            "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+            "artifact": "<output>/native-mix/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 88.34921,
+            "peakRssKiB": 85504,
+            "log": "<output>/native-mix/build-4",
+            "number": 4,
+            "success": true,
+            "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+            "artifact": "<output>/native-mix/artifact",
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 84.520133,
+            "peakRssKiB": 85488,
+            "log": "<output>/native-mix/build-5",
+            "number": 5,
+            "success": true,
+            "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+            "artifact": "<output>/native-mix/artifact",
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 84.713354,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5
+      },
+      "artifact": {
+        "bytes": 72136,
+        "sha256": "02fa83547170bde9c76e2a6ad6823078f89d4e32724a171a93654d27cc879f70",
+        "linkedKernel": {
+          "status": "measured",
+          "symbols": {
+            "workload_step": {
+              "instructions": 11,
+              "encodedBytes": 44,
+              "encodingSha256": "d23b7bdb23d755245795a59bad8ab6a0342a614ed5dbd2b9dddf31674b249bb7"
+            },
+            "workload_mix": {
+              "instructions": 27,
+              "encodedBytes": 108,
+              "encodingSha256": "14eb4ae688ba6845d4550a02f012073f33d4c4ca4d15130413aa7a2bed5c3d25"
+            },
+            "workload_batch": {
+              "instructions": 37,
+              "encodedBytes": 148,
+              "encodingSha256": "1e4985366507e8fcd9846b3969dc73b1dfd08771d78b2c9f6f042a5838d4c5e7"
+            }
+          },
+          "missingSymbols": [],
+          "log": "<output>/native-mix/objdump"
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "startup-637-22": {
+          "startup": "13271b2e"
+        },
+        "startup-637-23": {
+          "startup": "13271b2e"
+        },
+        "startup-637-24": {
+          "startup": "13271b2e"
+        },
+        "startup-637-25": {
+          "startup": "13271b2e"
+        },
+        "startup-637-26": {
+          "startup": "13271b2e"
+        },
+        "startup-637-27": {
+          "startup": "13271b2e"
+        },
+        "startup-637-28": {
+          "startup": "13271b2e"
+        },
+        "startup-637-29": {
+          "startup": "13271b2e"
+        },
+        "startup-637-30": {
+          "startup": "13271b2e"
+        },
+        "startup-637-31": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-2": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-3": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-4": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-5": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-6": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        },
+        "steady-637-7": {
+          "step": "156c027d",
+          "per_call": "c15c027d",
+          "batched_32": "c15c027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 0.435069,
+        "madProcessMs": 0.037292999999999965,
+        "medianFirstCallMs": 4.2e-05,
+        "samples": [
+          {
+            "processMs": 0.486156,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.400234,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.421276,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.465613,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.40215,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.455737,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.555411,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.580537,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.475364,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.467655,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.608747,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                125
+              ]
+            }
+          },
+          {
+            "processMs": 0.971979,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.483322,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.435069,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.397776,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                84
+              ]
+            }
+          },
+          {
+            "processMs": 0.389483,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.402484,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.404818,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.380399,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.386066,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.515075,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.438194,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.46753,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.439612,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.3884,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.358356,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.376858,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "startup": [
+                83
+              ]
+            }
+          },
+          {
+            "processMs": 0.415319,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                41
+              ]
+            }
+          },
+          {
+            "processMs": 0.436111,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.427277,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          },
+          {
+            "processMs": 0.379899,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "startup": [
+                42
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 3.7070083618164062,
+          "per_call": 5.3697662353515625,
+          "batched_32": 3.3076324462890625
+        },
+        "madNsPerUpdate": {
+          "step": 0.16356468200683594,
+          "per_call": 0.000637054443359375,
+          "batched_32": 0.0003986358642578125
+        },
+        "medianPeakRssKiB": 1040,
+        "forks": [
+          {
+            "processMs": 93.863812,
+            "peakRssKiB": 1072,
+            "samplesNs": {
+              "step": [
+                1933123,
+                2002627,
+                2018254,
+                2165097,
+                2210057,
+                2213391,
+                2198515,
+                2028671,
+                1974959
+              ],
+              "per_call": [
+                2813762,
+                2814387,
+                2815095,
+                2815638,
+                2815471,
+                2816055,
+                2816471,
+                2817346,
+                2815805
+              ],
+              "batched_32": [
+                1732485,
+                1734652,
+                1734611,
+                1734319,
+                1732694,
+                1734444,
+                1734027,
+                1733318,
+                1734569
+              ]
+            }
+          },
+          {
+            "processMs": 95.361657,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                1849202,
+                1820575,
+                1819574,
+                1821908,
+                1827783,
+                2706672,
+                2167263,
+                2353983,
+                1827449
+              ],
+              "per_call": [
+                2815929,
+                2813555,
+                2815554,
+                2815304,
+                2814930,
+                2815554,
+                2816680,
+                2812887,
+                2813929
+              ],
+              "batched_32": [
+                1734027,
+                1732610,
+                1733361,
+                1733777,
+                1732693,
+                1733944,
+                1735360,
+                1734985,
+                1732360
+              ]
+            }
+          },
+          {
+            "processMs": 97.958281,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "step": [
+                2060214,
+                2105509,
+                1968001,
+                2407820,
+                1908580,
+                1864661,
+                1849618,
+                1859076,
+                1863661
+              ],
+              "per_call": [
+                2894893,
+                2875475,
+                2878683,
+                3062736,
+                2973357,
+                2895309,
+                2902935,
+                2878683,
+                3383174
+              ],
+              "batched_32": [
+                2619833,
+                1734694,
+                1732944,
+                1734277,
+                1734694,
+                1733277,
+                2619542,
+                1733444,
+                1738736
+              ]
+            }
+          },
+          {
+            "processMs": 92.217415,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                1882370,
+                1911080,
+                1893496,
+                1824241,
+                1886579,
+                1857785,
+                1823782,
+                1820574,
+                1821658
+              ],
+              "per_call": [
+                2815471,
+                2815513,
+                2812929,
+                2815346,
+                2815180,
+                2814346,
+                2815721,
+                2814304,
+                2814888
+              ],
+              "batched_32": [
+                1734111,
+                1732736,
+                1734152,
+                1733902,
+                1734277,
+                1732777,
+                1734361,
+                1734402,
+                1734027
+              ]
+            }
+          },
+          {
+            "processMs": 106.171053,
+            "peakRssKiB": 1024,
+            "samplesNs": {
+              "step": [
+                2575289,
+                2863016,
+                2565330,
+                2250060,
+                2154388,
+                2296313,
+                2048464,
+                2106218,
+                1944165
+              ],
+              "per_call": [
+                2944687,
+                2872058,
+                2817096,
+                2818763,
+                2815346,
+                2815555,
+                3699152,
+                2815096,
+                2815804
+              ],
+              "batched_32": [
+                1732652,
+                1735277,
+                1739611,
+                1737402,
+                1736277,
+                2623376,
+                1737235,
+                1734527,
+                2621459
+              ]
+            }
+          },
+          {
+            "processMs": 97.975698,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                2184473,
+                1889746,
+                2025671,
+                2029005,
+                1966292,
+                1943540,
+                1876620,
+                1861785,
+                1856785
+              ],
+              "per_call": [
+                2814971,
+                2814721,
+                2814930,
+                2905685,
+                3606397,
+                2814388,
+                2814054,
+                2815221,
+                2813346
+              ],
+              "batched_32": [
+                2619125,
+                1733110,
+                1733943,
+                2620917,
+                1732485,
+                1734194,
+                1733485,
+                2620417,
+                1732735
+              ]
+            }
+          },
+          {
+            "processMs": 93.053426,
+            "peakRssKiB": 1040,
+            "samplesNs": {
+              "step": [
+                2118593,
+                2131178,
+                2030879,
+                2053464,
+                2059464,
+                2037505,
+                1919872,
+                1874162,
+                1898162
+              ],
+              "per_call": [
+                2816638,
+                2816305,
+                2817637,
+                2813179,
+                2815096,
+                2819221,
+                2815179,
+                2814805,
+                2814637
+              ],
+              "batched_32": [
+                1735152,
+                1735194,
+                1732735,
+                1733860,
+                1733903,
+                1734735,
+                1732194,
+                1734902,
+                1734152
+              ]
+            }
+          }
+        ]
+      },
+      "comparison": {
+        "artifactGrowthPercent": 0.0,
+        "linkedKernelEncodingChanged": {
+          "workload_step": true,
+          "workload_mix": true,
+          "workload_batch": true
+        },
+        "workloadKernelEncodingStatus": {
+          "step": "changed",
+          "per_call": "changed",
+          "batched_32": "changed"
+        },
+        "startupIncreaseMs": -0.003917000000000004,
+        "runtimeOverheadPercent": {
+          "step": 147.21467866569148,
+          "per_call": 76.15180831747199,
+          "batched_32": 11.30221808316383
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 2.207498550415039,
+          "per_call": 2.321392059326172,
+          "batched_32": 0.3358745574951172
+        },
+        "peakRssOverheadPercent": 0.0
+      }
+    }
+  },
+  "source": {
+    "baseRevision": "9364646f8c905170ecd42d636a7e1776e5170708",
+    "compilerSourceSha256": {
+      "src/main/java/dev/nativeobfuscator/translate/ExceptionHandlers.java": "59064cc1fa5f1f7dad8d64b4f580e2caa91e53a9b9602a0b7599c30b4b5b91ae",
+      "src/main/java/dev/nativeobfuscator/translate/MethodCompiler.java": "9e14d1368b0e7a1397032a3f725bb956f7dc01f50809b8e4903e3e12ebd850b0"
+    },
+    "distributionNote": "Snapshot includes both compiler changes and the proprietary license. The final license adds one sentence about generated output.",
+    "compilerRevision": "f432db5b00f3029e5fe7cc3a08944c23a670a782"
+  },
+  "toolRevisions": {
+    "radioegor146": "b3b3a40ac27c78e343631b078fa62f932edd09ff",
+    "hikari": "edb82a24f15be27ec7573b12bef931e7d0ba7f4a",
+    "llvm": "22.1.8"
+  }
+}
