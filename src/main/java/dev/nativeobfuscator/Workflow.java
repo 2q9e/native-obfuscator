@@ -510,7 +510,9 @@ final class Workflow {
 
     private static boolean sameClass(byte[] expected, byte[] actual) {
         try {
-            return Arrays.equals(canonicalClass(expected), canonicalClass(actual));
+            byte[] canonical = canonicalClass(expected);
+            // Equal bytes already passed the same parse and canonicalization above.
+            return Arrays.equals(expected, actual) || Arrays.equals(canonical, canonicalClass(actual));
         } catch (RuntimeException malformed) {
             return false;
         }
@@ -767,7 +769,14 @@ final class Workflow {
             String classPath = owner + ".class";
             byte[] classBytes = entries.get(classPath);
             if (classBytes == null) continue;
-            Integer index = registrationIndex(classBytes, owner, loader, errors);
+            var node = new ClassNode();
+            try {
+                new ClassReader(classBytes).accept(node, 0);
+            } catch (RuntimeException failure) {
+                errors.add("Invalid selected class " + owner);
+                continue;
+            }
+            Integer index = registrationIndex(node, owner, loader, errors);
             if (index == null) continue;
             if (!usedIndices.add(index))
                 errors.add("Multiple classes use registration index " + index);
@@ -780,7 +789,7 @@ final class Workflow {
                 boolean masked = RegistrationMetadata.isMasked(metadata);
                 if (masked && nativeStringSeed == null)
                     throw new IOException("Masked registration requires --native-string-seed");
-                var classOrder = nativeMethodOrder(classBytes, owner,
+                var classOrder = nativeMethodOrder(node, owner,
                     classEntry.getValue(), errors);
                 byte[] expected = RegistrationMetadata.encode(classOrder, runtimeId, index,
                     masked ? nativeStringSeed : null).bytes();
@@ -801,14 +810,8 @@ final class Workflow {
         }
     }
 
-    private static List<RegistrationMetadata.Method> nativeMethodOrder(byte[] bytes, String owner,
+    private static List<RegistrationMetadata.Method> nativeMethodOrder(ClassNode node, String owner,
             Set<String> expected, List<String> errors) throws IOException {
-        ClassNode node = new ClassNode();
-        try {
-            new ClassReader(bytes).accept(node, 0);
-        } catch (RuntimeException failure) {
-            throw new IOException("Invalid selected class " + owner, failure);
-        }
         var ordered = new ArrayList<RegistrationMetadata.Method>();
         var found = new HashSet<String>();
         for (MethodNode method : node.methods) {
@@ -825,15 +828,8 @@ final class Workflow {
         return ordered;
     }
 
-    private static Integer registrationIndex(byte[] bytes, String owner, String loader,
+    private static Integer registrationIndex(ClassNode node, String owner, String loader,
                                              List<String> errors) {
-        ClassNode node = new ClassNode();
-        try {
-            new ClassReader(bytes).accept(node, 0);
-        } catch (RuntimeException failure) {
-            errors.add("Invalid selected class " + owner);
-            return null;
-        }
         MethodNode initializer = node.methods.stream()
             .filter(method -> method.name.equals("<clinit>") && method.desc.equals("()V"))
             .findFirst().orElse(null);
