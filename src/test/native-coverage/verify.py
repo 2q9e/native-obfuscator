@@ -48,7 +48,7 @@ owners = ("Coverage", "RawOps", "RawConstructorFrame", "Coverage$SuperDispatch",
 selection = ["--input", original]
 for owner in owners:
     selection.extend(["--include", f"{owner}#cov*"])
-for owner in ("Coverage", "RawOps", *serialization_owners):
+for owner in ("Coverage", "RawOps", "RawConstructorFrame", *serialization_owners):
     selection.extend(["--include", f"{owner}#reject*"])
 selection.extend(["--unsupported", "retain", "--padding", "off"])
 report = run(tool + ["protect", "--output", protected] + selection + flags)
@@ -87,6 +87,10 @@ assert bridge_surface["covInterfaceChoiceConstructor"]["operations"]["constructo
 assert bridge_surface["covInstanceTypeTest"]["methods"] == 0, bridge_surface["covInstanceTypeTest"]
 assert bridge_surface["covReferenceBranchAllocation"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covConstructorSubtype"]["operations"]["constructorCalls"] == 2
+nested_construction = bridge_surface["covNestedBranchConstruction"]
+assert nested_construction["methods"] == 2, nested_construction
+assert nested_construction["operations"]["constructorCalls"] == 2, nested_construction
+assert nested_construction["operations"]["catchEntries"] == 1, nested_construction
 assert bridge_surface["covWidenedConstructorStack"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covConstructorPostIncrement"]["operations"]["constructorCalls"] == 1
 assert bridge_surface["covAllocateFixedIntArray"]["methods"] == 0, bridge_surface["covAllocateFixedIntArray"]
@@ -107,7 +111,7 @@ retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisi
 serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal",
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
 assert set(retained) == {"rejectUnknownHierarchy",
-                         "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
+                         "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation", "rejectCrossedNestedAllocation",
                          "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
     assert retained[method] == "native rewrite would change the default serialVersionUID", retained
@@ -123,6 +127,7 @@ assert "bytecode verification failed" in retained["rejectUnknownReturn"]
 assert "bytecode verification failed" in retained["rejectUnknownField"]
 assert "exceeds 128 instructions" in retained["rejectLongAllocation"]
 assert "control-flow or exception boundary" in retained["rejectSplitAllocation"]
+assert "external or unproven branch target" in retained["rejectCrossedNestedAllocation"]
 assert "dynamic call-site linkage" in retained["rejectMalformedLambdaLayout"]
 verified = run(tool + ["verify", "--staged", protected] + selection + flags)
 (work / "verify.jsonl").write_text(verified.stdout)
@@ -248,6 +253,8 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "conditional-allocation:7/9", "branch-allocation:-1/64/52/52266",
                 "array-initializer:ok", "field-receiver:19", "fixed-arrays:127/0/true/5/false",
                 "direct-type-tests:0/4/5/1/0", "reference-branch:yes/null/subtype",
+                "nested-constructor-branches:17/true/4.5/true/6.5/123356456",
+                "crossed-nested-allocation:true/true",
                 "inherited-initialization:0/0/1/1", "inherited-static:24", "inherited-instance:45/75",
                 "own-inherited-special:21", "own-linkage-errors:NoSuchMethodError/NoSuchFieldError/"
                 "IncompatibleClassChangeError/IncompatibleClassChangeError/IllegalAccessError"):

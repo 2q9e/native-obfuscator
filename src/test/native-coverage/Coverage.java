@@ -490,6 +490,37 @@ public class Coverage {
         return new StringBuilder(new StringBuffer(text)).toString();
     }
 
+    private static int nestedConstructionTrace;
+    private static IllegalStateException nestedConstructionFailure;
+
+    private record NestedBranchOuter(long prefix, NestedBranchInner inner) {
+        static { nestedConstructionTrace = nestedConstructionTrace * 10 + 1; }
+        private NestedBranchOuter { nestedConstructionTrace = nestedConstructionTrace * 10 + 6; }
+    }
+
+    private record NestedBranchInner(String text, double amount) {
+        static { nestedConstructionTrace = nestedConstructionTrace * 10 + 2; }
+        private NestedBranchInner { nestedConstructionTrace = nestedConstructionTrace * 10 + 5; }
+    }
+
+    private static String nestedBranchArgument(int step, String text, IllegalStateException failure) {
+        nestedConstructionTrace = nestedConstructionTrace * 10 + step;
+        if (failure != null) throw failure;
+        return text;
+    }
+
+    private static NestedBranchOuter covNestedBranchConstruction(boolean first, int key, String text,
+                                                                 IllegalStateException failure) {
+        try {
+            return new NestedBranchOuter(17L, new NestedBranchInner(
+                first ? nestedBranchArgument(3, text, failure) : nestedBranchArgument(4, null, null),
+                switch (key) { case 0 -> 2.5; case 1 -> 4.5; default -> 6.5; }));
+        } catch (IllegalStateException caught) {
+            nestedConstructionFailure = caught;
+            return null;
+        }
+    }
+
     private record StackArgumentAllocation(int narrow, long wide) {}
 
     private static StackArgumentAllocation covConstructorPostIncrement(Coverage target) {
@@ -1068,10 +1099,24 @@ public class Coverage {
         });
         show(() -> "reference-branch:" + covReferenceBranchAllocation(true, "yes") + "/"
             + covReferenceBranchAllocation(false, "no") + "/" + covConstructorSubtype("subtype"));
+        show(() -> {
+            var failure = new IllegalStateException();
+            if (covNestedBranchConstruction(true, 0, null, failure) != null || nestedConstructionTrace != 123
+                || nestedConstructionFailure != failure)
+                throw new AssertionError("Unexpected nested construction after a failed argument");
+            String text = new String("nested branch");
+            var first = covNestedBranchConstruction(true, 1, text, null);
+            var second = covNestedBranchConstruction(false, -1, text, failure);
+            return "nested-constructor-branches:" + first.prefix() + "/" + (first.inner().text() == text) + "/"
+                + first.inner().amount() + "/" + (second.inner().text() == null) + "/" + second.inner().amount()
+                + "/" + nestedConstructionTrace;
+        });
         var arrayList = new ArrayList<>();
         var linkedList = new java.util.LinkedList<>();
         show(() -> "wide-constructor-frame:" + (RawConstructorFrame.covWidenedConstructorStack(true, arrayList, linkedList) == arrayList)
             + "/" + (RawConstructorFrame.covWidenedConstructorStack(false, arrayList, linkedList) == linkedList));
+        show(() -> "crossed-nested-allocation:" + (RawConstructorFrame.rejectCrossedNestedAllocation(true, arrayList) == null)
+            + "/" + (RawConstructorFrame.rejectCrossedNestedAllocation(false, arrayList) == arrayList));
         show(() -> covAllocatePrimitiveArray(5).length);
         show(() -> covAllocatePrimitiveArray(5)[4]);
         show(() -> {

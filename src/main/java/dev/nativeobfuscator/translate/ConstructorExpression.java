@@ -37,7 +37,7 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
     private static final int ARGUMENT_INSTRUCTION_LIMIT = 128;
 
     private record Capture(Type type, int slot) {}
-    private record Allocation(TypeInsnNode instruction, int argumentBase) {}
+    private record Allocation(TypeInsnNode instruction, int argumentBase, int aliases, LabelNode site) {}
 
     static ConstructorExpression plan(TypeInsnNode allocation, MethodNode method, Frame<BasicValue>[] frames,
                                       ReferenceHierarchy hierarchy) throws MethodCompiler.Unsupported {
@@ -55,15 +55,16 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             }
         }
         var branchLabels = new HashMap<LabelNode, LabelNode>();
+        var branchAllocations = new HashMap<LabelNode, Allocation>();
         var stackMaps = new ArrayList<FrameNode>();
         var allocationSite = new LabelNode();
         int first = method.instructions.indexOf(allocation);
         AbstractInsnNode duplicate = nextExecutable(allocation, boundaries);
         boolean keepsResult = duplicate != null && duplicate.getOpcode() == DUP;
         int allocationValues = keepsResult ? 2 : 1;
-        int base = frames[first].getStackSize() + allocationValues;
+        int prefix = frames[first].getStackSize();
         var allocations = new ArrayDeque<Allocation>();
-        allocations.push(new Allocation(allocation, base));
+        allocations.push(new Allocation(allocation, prefix + allocationValues, allocationValues, allocationSite));
         var captures = new LinkedHashMap<Integer, Capture>();
         var arguments = new ArrayList<AbstractInsnNode>();
         int slots = 0;
@@ -79,11 +80,11 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
             boolean hasStackMap = false;
             for (var marker = previous.getNext(); marker != instruction; marker = marker.getNext()) {
                 if (!(marker instanceof LabelNode label) || !incoming.containsKey(label)) continue;
-                if (allocations.size() != 1 || !branchLabels.containsKey(label))
+                if (branchAllocations.get(label) != active)
                     throw unsupported("argument region has an external or unproven branch target");
                 arguments.add(branchLabels.get(label));
                 if (!hasStackMap) {
-                    FrameNode stackMap = stackMap(frame, base, allocationValues, allocationSite,
+                    FrameNode stackMap = stackMap(frame, prefix, allocations,
                         originalStack(previous, instruction), hierarchy);
                     arguments.add(stackMap);
                     stackMaps.add(stackMap);
@@ -120,9 +121,11 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                     throw unsupported("expected DUP after nested NEW");
                 requireNoTargets(nested, nestedDuplicate, incoming);
                 argumentInstructions = countArguments(argumentInstructions, 2);
+                var nestedSite = new LabelNode();
+                arguments.add(nestedSite);
                 arguments.add(nested.clone(null));
                 arguments.add(nestedDuplicate.clone(null));
-                allocations.push(new Allocation(nested, frame.getStackSize() + 2));
+                allocations.push(new Allocation(nested, frame.getStackSize() + 2, 2, nestedSite));
                 previous = nestedDuplicate;
                 instruction = nextExecutable(nestedDuplicate, boundaries);
                 continue;
@@ -134,8 +137,11 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 throw unsupported("argument consumes a value below the expression stack");
             if (!(instruction instanceof VarInsnNode load)) {
                 for (LabelNode target : branchTargets(instruction)) {
-                    if (allocations.size() != 1 || method.instructions.indexOf(target) <= index)
-                        throw unsupported("only forward branches outside nested allocations are supported");
+                    if (method.instructions.indexOf(target) <= index)
+                        throw unsupported("only forward branches are supported");
+                    Allocation source = branchAllocations.putIfAbsent(target, active);
+                    if (source != null && source != active)
+                        throw unsupported("branches to the same target cross allocation boundaries");
                     branchLabels.computeIfAbsent(target, ignored -> new LabelNode());
                 }
                 arguments.add(instruction.clone(branchLabels));
@@ -205,21 +211,29 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
         return null;
     }
 
-    private static FrameNode stackMap(Frame<BasicValue> frame, int base, int allocationValues,
-                                      LabelNode allocationSite, List<Object> originalStack, ReferenceHierarchy hierarchy)
+    private static FrameNode stackMap(Frame<BasicValue> frame, int prefix, ArrayDeque<Allocation> allocations,
+                                      List<Object> originalStack, ReferenceHierarchy hierarchy)
             throws MethodCompiler.Unsupported {
-        int depth = frame.getStackSize() - base;
-        if (depth < 0) throw unsupported("branch consumes a value below the expression stack");
-        Object[] stack = new Object[allocationValues + depth];
-        // The root NEW is copied into this method, so every root alias refers to its new offset.
-        for (int i = 0; i < allocationValues; i++) stack[i] = allocationSite;
-        for (int i = 0; i < depth; i++) {
-            Type type = frame.getStack(base + i).getType();
+        int height = frame.getStackSize();
+        if (height < allocations.peek().argumentBase())
+            throw unsupported("branch consumes a value below the expression stack");
+        if (originalStack != null && originalStack.size() != height) originalStack = null;
+        Object[] stack = new Object[height - prefix];
+        for (Allocation active : allocations) {
+            for (int i = active.argumentBase() - active.aliases(); i < active.argumentBase(); i++) {
+                // Each uninitialized value must name the corresponding NEW in the copied code.
+                if (allocations.size() > 1 && (originalStack == null || !isAllocationSite(originalStack.get(i), active.instruction())))
+                    throw unsupported("nested allocation is not confirmed by the original stack map");
+                stack[i - prefix] = active.site();
+            }
+        }
+        for (int i = prefix; i < height; i++) {
+            if (stack[i - prefix] != null) continue;
+            Type type = frame.getStack(i).getType();
             if (type == null) throw unsupported("branch target has an unknown argument type");
             Object slot = BasicInterpreter.NULL_TYPE.equals(type) ? NULL : frameType(type);
             if (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY) {
-                Object declared = originalStack == null || originalStack.size() != frame.getStackSize()
-                    ? null : originalStack.get(base + i);
+                Object declared = originalStack == null ? null : originalStack.get(i);
                 if (!slot.equals(declared)) {
                     Type expected = declared instanceof String reference ? Type.getObjectType(reference) : null;
                     if (expected == null || (!MethodCompiler.referenceSubtype(type, expected) && !hierarchy.proves(type, expected)))
@@ -228,9 +242,16 @@ record ConstructorExpression(MethodInsnNode constructor, List<AbstractInsnNode> 
                 // Keep deliberate widenings from the original JVM verifier frame.
                 slot = declared;
             }
-            stack[allocationValues + i] = slot;
+            stack[i - prefix] = slot;
         }
         return new FrameNode(F_NEW, 0, new Object[0], stack.length, stack);
+    }
+
+    private static boolean isAllocationSite(Object slot, TypeInsnNode allocation) {
+        if (!(slot instanceof LabelNode label)) return false;
+        AbstractInsnNode instruction = label.getNext();
+        while (instruction != null && instruction.getOpcode() < 0) instruction = instruction.getNext();
+        return instruction == allocation;
     }
 
     private static Object frameType(Type type) {

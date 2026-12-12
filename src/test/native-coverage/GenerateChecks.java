@@ -158,8 +158,46 @@ public final class GenerateChecks {
         method.visitInsn(ARETURN);
         method.visitMaxs(0, 0);
         method.visitEnd();
+        crossedConstructorFixture(writer);
         writer.visitEnd();
         Files.write(classes.resolve("RawConstructorFrame.class"), writer.toByteArray());
+    }
+
+    private static void crossedConstructorFixture(ClassWriter writer) {
+        String reference = "java/util/concurrent/atomic/AtomicReference";
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "rejectCrossedNestedAllocation",
+            "(ZLjava/lang/Object;)Ljava/lang/Object;", null, null);
+        Object[] locals = {INTEGER, "java/lang/Object"};
+        var outer = new Label();
+        var inner = new Label();
+        var alternate = new Label();
+        var joined = new Label();
+        method.visitCode();
+        method.visitLabel(outer);
+        method.visitTypeInsn(NEW, reference);
+        method.visitInsn(DUP);
+        method.visitLabel(inner);
+        method.visitTypeInsn(NEW, reference);
+        method.visitInsn(DUP);
+        method.visitVarInsn(ILOAD, 0);
+        method.visitJumpInsn(IFEQ, alternate);
+        method.visitInsn(ACONST_NULL);
+        method.visitMethodInsn(INVOKESPECIAL, reference, "<init>", "(Ljava/lang/Object;)V", false);
+        method.visitJumpInsn(GOTO, joined);
+        method.visitLabel(alternate);
+        // This path still holds both uninitialized allocations after the first inner constructor site.
+        method.visitFrame(F_FULL, locals.length, locals, 4, new Object[]{outer, outer, inner, inner});
+        method.visitVarInsn(ALOAD, 1);
+        method.visitMethodInsn(INVOKESPECIAL, reference, "<init>", "(Ljava/lang/Object;)V", false);
+        method.visitLabel(joined);
+        method.visitFrame(F_FULL, locals.length, locals, 3, new Object[]{outer, outer, reference});
+        method.visitMethodInsn(INVOKESPECIAL, reference, "<init>", "(Ljava/lang/Object;)V", false);
+        method.visitMethodInsn(INVOKEVIRTUAL, reference, "get", "()Ljava/lang/Object;", false);
+        method.visitTypeInsn(CHECKCAST, reference);
+        method.visitMethodInsn(INVOKEVIRTUAL, reference, "get", "()Ljava/lang/Object;", false);
+        method.visitInsn(ARETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
     }
 
     private static void lambdaLayoutFixtures(ClassWriter writer) {

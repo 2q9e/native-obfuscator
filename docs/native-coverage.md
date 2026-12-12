@@ -70,10 +70,16 @@ original caller class. Its arguments are captured JVM locals. A constructor
 region must contain at most 128 argument instructions and keep its branches
 and exception coverage within the expression. Forward conditional branches
 and switches can join with primitive values and with reference types that
-agree with the original stack map. Nested allocations must run straight
-through and leave a result for the surrounding expression. A branch into the
-expression, a backward edge, an exception boundary inside it, or an unproven
-stack type at a branch target can require retention.
+agree with the original stack map. A nested allocation must leave a result for
+the surrounding expression. Its forward branches must stay within the same
+active allocation, and each target's original stack map must identify the
+matching `NEW` for every live uninitialized value. The differential fixture
+checks a conditional and a switch in nested arguments, including initialization
+order, reference identity, and the original throwable when an argument fails.
+An ASM fixture checks that a branch to an alternate inner constructor past the
+first inner constructor stays in Java under the retain policy.
+A branch into the expression, a backward edge, an exception boundary inside it,
+or an unproven stack type at a branch target can require retention.
 
 External calls, external and volatile fields, inherited member references, type checks, and symbolic constants execute their original JVM instruction in a private synthetic method in the caller class. The bridge and its constants remain visible in bytecode. A bridge can add a Java stack frame. JNI passes narrow primitive arguments as full stack integers to these bridges.
 
