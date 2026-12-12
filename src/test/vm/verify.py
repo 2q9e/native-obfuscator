@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
     selected = {
         "VirtualFixture#kernel(III)I", "VirtualFixture#vmBranch(II)I", "VirtualFixture#vmLoop(II)I",
         "VirtualFixture#vmPair(II)I", "VirtualFixture#vmStoreResult(II)I",
+        "VirtualFixture#vmDeferredLoad(III)I", "VirtualFixture#vmLoadBeforeIncrement(I)I",
+        "VirtualFixture#vmLoadBeforeBranch(II)I",
         "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
         "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
         "VirtualFixture#vmWideDivide(JJ)J", "VirtualFixture#vmWideRemainder(JJ)J", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
@@ -210,6 +212,10 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
             "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
         stored, = instruction_tables(emitted, "register")
         assert len(stored) == len(pair), "register arithmetic should write the result local directly"
+        run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmDeferredLoad(III)I",
+            "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
+        deferred, = instruction_tables(emitted, "register")
+        assert len(deferred) == 3 * 2 * 4, "the shift, XOR and return should each use a single register instruction"
     rejected = work / "rejected.jar"
     failed = run(tool, "harden", *common, "--include", "VirtualFixture#unsupportedCall(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout

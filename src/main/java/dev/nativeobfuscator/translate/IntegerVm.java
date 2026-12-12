@@ -811,28 +811,22 @@ public final class IntegerVm {
             Integer cleanup = program.referenceCleanups().get(pc);
             if (cleanup != null) lowered.add(new RegisterInstruction(Op.RECLAIM_REFERENCES, 0, 0, 0, cleanup));
             var instruction = source.get(pc);
-            int foldedLeft = -1, foldedRight = -1;
-            // A consumer can name a local directly if no branch can enter after its load.
-            if (localLoad(instruction.op()) && pc + 1 < source.size() && !entryTargets.get(pc + 1)) {
-                var next = source.get(pc + 1);
-                if (localLoad(next.op()) && pc + 2 < source.size() && !entryTargets.get(pc + 2)
-                        && source.get(pc + 2).op().pops == 2 && !source.get(pc + 2).op().stackPermutation()) {
-                    foldedLeft = instruction.operand();
-                    foldedRight = next.operand();
-                    pc += 2;
-                    instruction = source.get(pc);
-                } else if (next.op().pops > 0 && !next.op().stackPermutation()) {
-                    if (next.op().pops == 1) foldedLeft = instruction.operand();
-                    else foldedRight = instruction.operand();
-                    instruction = next;
-                    pc++;
+            if (localLoad(instruction.op())) {
+                int consumer = registerLoadConsumer(program, depths, entryTargets, pc, instruction.operand());
+                if (consumer >= 0) {
+                    int base = depths[consumer] - source.get(consumer).op().pops;
+                    (depths[pc] == base ? foldedLeft : foldedRight)[consumer] = instruction.operand();
+                    continue;
                 }
             }
+        int[] foldedLeft = new int[source.size()], foldedRight = new int[source.size()];
+        Arrays.fill(foldedLeft, -1);
+        Arrays.fill(foldedRight, -1);
             Op op = instruction.op();
             int top = locals + depths[pc];
             int base = top - op.pops;
-            int left = foldedLeft >= 0 ? foldedLeft : op.pops > 0 ? base : 0;
-            int right = foldedRight >= 0 ? foldedRight : op.pops > 1 ? base + 1 : 0;
+            int left = foldedLeft[pc] >= 0 ? foldedLeft[pc] : op.pops > 0 ? base : 0;
+            int right = foldedRight[pc] >= 0 ? foldedRight[pc] : op.pops > 1 ? base + 1 : 0;
             int operand = instruction.operand();
             if (program.exceptions().covers(pc)) faultLocations[pc] = lowered.size();
             int destination = op.pushes == 0 ? 0 : base;
@@ -899,6 +893,24 @@ public final class IntegerVm {
                                        RegisterProgram program, VmMembers members, VmArrays arrays) {
         VmExceptions exceptions = program.exceptions();
         String uncaught = failureReturn(signature.result());
+    private static int registerLoadConsumer(Program program, int[] depths, BitSet entryTargets, int load, int local) {
+        var source = program.instructions();
+        int slot = depths[load];
+        // The consumer can read the local if the loaded value stays in its slot and
+        // execution cannot enter, leave, or observe the stack before it gets there.
+        for (int pc = load + 1; pc < source.size(); pc++) {
+            if (entryTargets.get(pc) || program.referenceCleanups().containsKey(pc)) break;
+            var instruction = source.get(pc);
+            Op op = instruction.op();
+            if (op.stackPermutation()) break;
+            if (depths[pc] - op.pops <= slot) return pc;
+            if (op.jumps() || op == Op.SWITCH || op.canThrow() || op.returnType() != 0
+                    || (localStore(op) && instruction.operand() == local)
+                    || (op == Op.INCREMENT && (instruction.operand() & 65535) == local)) break;
+        }
+        return -1;
+    }
+
         String onFailure = exceptions.failure(uncaught);
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
         int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
