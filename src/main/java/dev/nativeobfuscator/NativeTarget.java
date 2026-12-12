@@ -236,15 +236,18 @@ enum NativeTarget {
             String opt = config.llvmOpt();
             if (optDirectory != null && (opt.contains("/") || opt.contains("\\")))
                 opt = Path.of(opt).toAbsolutePath().toString();
+            var function = TRANSFORM_FUNCTION.matcher("");
+            var summary = TRANSFORM_SUMMARY.matcher("");
+            var rejection = PASS_REJECTION.matcher("");
             execute(List.of(opt, "-load-pass-plugin=" + config.llvmPlugin(), "-verify-each",
                 "-passes=" + config.llvmPasses() + ",verify", optimized.toString(), "-o", transformed.toString()),
                 "LLVM protection for " + key, timeout, optDirectory, output.resolveSibling("llvm-protection.log"), line -> {
-                    var match = TRANSFORM_FUNCTION.matcher(line);
-                    String method = match.find() ? selectedSymbols.get(match.group(1)) : null;
-                    var summary = TRANSFORM_SUMMARY.matcher(line);
-                    if (summary.find()) {
+                    String method = null;
+                    if (function.reset(line).find()) {
+                        method = selectedSymbols.get(function.group(1));
+                    } else if (summary.reset(line).find()) {
                         var rejections = new LinkedHashMap<String, Long>();
-                        var rejection = PASS_REJECTION.matcher(line).region(summary.end(), line.length());
+                        rejection.reset(line).region(summary.end(), line.length());
                         while (rejection.find())
                             rejections.put(rejection.group(1), Long.parseLong(rejection.group(2)));
                         llvmPasses.add(new LlvmPassReport(summary.group(1), Long.parseLong(summary.group(2)),

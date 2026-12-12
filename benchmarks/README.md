@@ -289,3 +289,33 @@ two as warmups.
 Both inspection reports and both protected JARs matched byte for byte between
 the builds. The entry-heavy result measures a workload with many small ZIP
 entries. The large payload run showed a smaller difference.
+
+## Register VM and LLVM reporting throughput
+
+The Linux AArch64 comparison starts at `f1c1d78`. The register VM candidate
+forwards a local into its consumer when the value, control flow, and exception
+ordering permit it. The comparison includes the dual wrapper's use of that
+register backend. Both builds used Temurin 21.0.13.1, GCC 16.2.1, and `-O2`.
+Each pair ran on CPU 2 with six alternating forks and five measured trials
+of 262,144 calls per fork. The original JVM and both builds produced the same
+probe and timed checksums.
+
+| Fixture | Mode | Baseline ns/call | Candidate ns/call | Median paired time ratio | Native text change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Branch loop | Register | 651.18 | 498.65 | 0.784 | −32 B |
+| Branch loop | Dual | 561.51 | 492.25 | 0.877 | −32 B |
+| Switch | Register | 155.29 | 133.87 | 0.863 | −32 B |
+| Switch | Dual | 139.18 | 123.35 | 0.884 | −32 B |
+| Mixed long | Register | 143.86 | 100.46 | 0.698 | −16 B |
+| Mixed long | Dual | 102.93 | 94.77 | 0.921 | −32 B |
+
+A separate `opt` benchmark used a generated 50,000-function LLVM module and
+45,000 per-function reports. It alternated 12 measured runs per version and
+plugin, sending diagnostics to a regular file and writing bitcode on every
+run. Buffered reports reduced stderr writes from 1,125,033 to 45,033. Both
+the diagnostic files and the output bitcode matched byte for byte.
+
+| LLVM | Baseline median | Candidate median | Median paired reduction |
+| --- | ---: | ---: | ---: |
+| 22.1.8 | 1,064.6 ms | 361.0 ms | 66.2% |
+| 23.1.5 | 1,066.6 ms | 366.6 ms | 65.8% |
