@@ -21,6 +21,11 @@ plugins. Match the compiler and LLVM versions recorded in `toolchain.txt`.
 For another supported host, [build the plugin](../llvm/README.md) with that
 host's matching LLVM SDK.
 
+Current project-owned materials are governed by the proprietary license in
+the release archive. The CLI includes separate third-party license notices,
+and the SPDX inventory records the project license and the dependency terms.
+[Project license](../LICENSE) · [Dependency notices](../licenses/THIRD-PARTY.txt)
+
 Download the archive and `SHA256SUMS` from the release. Check both the
 archive's contents against the recorded digest and its signed GitHub Actions
 build provenance.
@@ -43,7 +48,8 @@ Gradle 9.3.1, Python 3.11 or newer, and the exact JDK build recorded in
 `BUILD-TOOLS.txt`. Gradle validates the resolved dependency hashes. The archive
 entries are sorted with normalized timestamps, and the SPDX creation timestamp
 comes from the source commit. Packaging checks every file and its permissions
-across both distributions and checks the CLI manifest version against the tag.
+across both distributions, verifies the project license and third-party notices,
+and checks the CLI manifest version against the tag.
 
 ```bash
 tag=v1.2.3

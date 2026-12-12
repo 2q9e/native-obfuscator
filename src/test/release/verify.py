@@ -2,10 +2,12 @@
 """Validate actual release distributions and negative packaging cases."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -45,10 +47,24 @@ def main():
         with zipfile.ZipFile(archive) as original:
             jars = {name.removeprefix("native-obfuscator/lib/"): original.read(name)
                     for name in original.namelist() if name.startswith("native-obfuscator/lib/") and name.endswith(".jar")}
+            assert original.read("native-obfuscator/LICENSE") == (ROOT / "LICENSE").read_bytes()
+            for notice in (ROOT / "licenses").iterdir():
+                assert original.read(f"native-obfuscator/licenses/{notice.name}") == notice.read_bytes()
         assert packages.keys() == jars.keys() and len(jars) >= 2
         for name, data in jars.items():
             assert packages[name]["checksums"] == [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(data).hexdigest()}]
+        with zipfile.ZipFile(io.BytesIO(jars["native-obfuscator.jar"])) as cli:
+            assert cli.read("META-INF/LICENSE") == (ROOT / "LICENSE").read_bytes()
         assert packages["native-obfuscator.jar"]["versionInfo"] == TAG[1:]
+        license_id = "LicenseRef-Native-Obfuscator-Proprietary"
+        for field in ("licenseDeclared", "licenseConcluded"):
+            assert packages["native-obfuscator.jar"][field] == license_id
+        assert spdx["hasExtractedLicensingInfos"] == [{
+            "licenseId": license_id, "extractedText": (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        }]
+        assert packages["asm-9.9.jar"]["licenseDeclared"] == "BSD-3-Clause"
+        assert packages["gson-2.13.2.jar"]["licenseDeclared"] == "Apache-2.0"
+        assert packages["tomlj-2.2.0.jar"]["licenseDeclared"] == "Apache-2.0 AND BSD-3-Clause"
         identifiers = {item["SPDXID"] for item in packages.values()}
         assert identifiers == {rel["relatedSpdxElement"] for rel in spdx["relationships"]}
         altered = work / "altered.xml"
@@ -71,7 +87,21 @@ def main():
         mismatch = run(*common, "--zip", different_zip, "--output", work / "invalid", expected=2)
         assert "distributions differ in file contents or permissions" in mismatch.stderr
         assert not (work / "invalid").exists()
-    print("Semantic versions, reproducible release assets, and SPDX hashes verified")
+
+        notice_path = "native-obfuscator/licenses/THIRD-PARTY.txt"
+        missing_zip, missing_tar = work / "missing-notice.zip", work / "missing-notice.tar"
+        with zipfile.ZipFile(archive) as original, zipfile.ZipFile(missing_zip, "w") as incomplete:
+            for entry in original.infolist():
+                if entry.filename != notice_path:
+                    incomplete.writestr(entry, original.read(entry))
+        with tarfile.open(dist / "native-obfuscator.tar") as original, tarfile.open(missing_tar, "w") as incomplete:
+            for entry in original:
+                if entry.name != notice_path:
+                    incomplete.addfile(entry, original.extractfile(entry) if entry.isfile() else None)
+        missing = run(*common, "--zip", missing_zip, "--tar", missing_tar, "--output", work / "invalid", expected=2)
+        assert f"Missing or altered third-party notice: {notice_path}" in missing.stderr
+        assert not (work / "invalid").exists()
+    print("Semantic versions, reproducible release assets, license notices, and SPDX hashes verified")
 
 
 if __name__ == "__main__":

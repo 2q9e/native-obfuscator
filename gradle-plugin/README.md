@@ -2,6 +2,8 @@
 
 Build the CLI distribution with `./gradlew installDist` from the Native Obfuscator repository. Use Gradle 9.3.1 with a JDK 21 or newer for the consumer build. The plugin runs the installed CLI's `harden` command using the Gradle JVM. The task publishes the protected JAR after structural verification succeeds.
 
+The plugin JAR includes the [project's proprietary license](../LICENSE) at `META-INF/LICENSE`.
+
 Include this directory in the consumer project's `settings.gradle`.
 
 ```groovy

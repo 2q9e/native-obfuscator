@@ -55,6 +55,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 
 tasks.named('jar') {
+    from('LICENSE') { into('META-INF') }
     manifest {
         attributes('Implementation-Version': providers.gradleProperty('releaseVersion').orElse('0.0.0-dev').get())
     }

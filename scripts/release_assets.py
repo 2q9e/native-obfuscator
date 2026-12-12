@@ -30,6 +30,9 @@ LICENSES = {
 }
 GRADLE_XML = {"gradle": "https://schema.gradle.org/dependency-verification"}
 ROOT_JAR = "native-obfuscator.jar"
+PROJECT_LICENSE_ID = "LicenseRef-Native-Obfuscator-Proprietary"
+PROJECT_LICENSE_FILE = Path(__file__).resolve().parents[1] / "LICENSE"
+NOTICE_DIR = PROJECT_LICENSE_FILE.parent / "licenses"
 DISTRIBUTION = "native-obfuscator"
 UNIX_LAUNCHER = f"{DISTRIBUTION}/bin/native-obfuscator"
 
@@ -54,6 +57,9 @@ def require_jar_version(stream, expected):
         manifests = [item for item in jar.infolist() if item.filename == "META-INF/MANIFEST.MF"]
         if len(manifests) != 1:
             raise ValueError(f"Expected exactly one manifest in {ROOT_JAR}")
+        notices = [item for item in jar.infolist() if item.filename == "META-INF/LICENSE"]
+        if len(notices) != 1 or jar.read(notices[0]) != PROJECT_LICENSE_FILE.read_bytes():
+            raise ValueError(f"Expected the project LICENSE in {ROOT_JAR}")
         manifest = jar.read(manifests[0])
     fields = []
     for line in manifest.splitlines():
@@ -140,7 +146,7 @@ def spdx(tag, epoch, jars, components, repository):
     repo_url = f"https://github.com/{repository}"
     project_id = "SPDXRef-NativeObfuscator"
     packages = [package_entry(
-        "native-obfuscator", revision, ROOT_JAR, jars[ROOT_JAR], "MIT", project_id,
+        "native-obfuscator", revision, ROOT_JAR, jars[ROOT_JAR], PROJECT_LICENSE_ID, project_id,
         f"{repo_url}/releases/download/{tag}/native-obfuscator-{tag}.zip",
         f"pkg:github/{repository}@{quote(tag, safe='')}",
     )]
@@ -163,6 +169,8 @@ def spdx(tag, epoch, jars, components, repository):
         "creationInfo": {"created": datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "creators": ["Tool: native-obfuscator-release"]},
         "packages": packages, "relationships": relationships,
+        "hasExtractedLicensingInfos": [{"licenseId": PROJECT_LICENSE_ID,
+                                      "extractedText": PROJECT_LICENSE_FILE.read_text(encoding="utf-8")}],
     }
 
 
@@ -176,6 +184,15 @@ def package(args):
     files = distribution_files(args.zip, True, revision)
     if files != distribution_files(args.tar, False, revision):
         raise ValueError("ZIP and TAR distributions differ in file contents or permissions")
+    if files[f"{DISTRIBUTION}/LICENSE"][0] != hashlib.sha256(PROJECT_LICENSE_FILE.read_bytes()).hexdigest():
+        raise ValueError("Distribution LICENSE differs from the project license")
+    for notice in sorted(NOTICE_DIR.iterdir()):
+        if not notice.is_file():
+            continue
+        path = f"{DISTRIBUTION}/licenses/{notice.name}"
+        expected = hashlib.sha256(notice.read_bytes()).hexdigest()
+        if path not in files or files[path][0] != expected:
+            raise ValueError(f"Missing or altered third-party notice: {path}")
     jars = {PurePosixPath(path).name: digest for path, (digest, _) in files.items() if is_library(path)}
     document = spdx(args.tag, args.epoch, jars, coordinates(args.metadata, jars), args.repository)
     args.output.mkdir(parents=True, exist_ok=True)

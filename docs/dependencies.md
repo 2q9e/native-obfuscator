@@ -13,7 +13,7 @@
 | [LLVM and Clang](https://llvm.org/LICENSE.txt) | 23.1.4 tested | Optional build-time protection | Apache-2.0 with LLVM exception |
 
 The Native Obfuscator source, launchers, and tests are distributed under the
-project's MIT license. The installed CLI ships the ASM, Gson, Error Prone
+project's [proprietary license](../LICENSE). The installed CLI ships the ASM, Gson, Error Prone
 Annotations, and Tomlj libraries in separate JARs with their [license texts](../licenses).
 Gradle, the JDK, and the native toolchains are installed separately.
 
