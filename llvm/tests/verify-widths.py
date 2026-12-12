@@ -14,7 +14,7 @@ WIDTHS = (4, 5, 7, 9, 17, 24, 33, 48, 63, 64)
 ARITHMETIC = ("add", "sub", "mul")
 BITWISE = ("and", "or", "xor")
 SHIFTS = ("shl", "lshr", "ashr")
-VECTOR_OPS = (*BITWISE, *SHIFTS)
+VECTOR_OPS = (*ARITHMETIC, *BITWISE, *SHIFTS)
 RELATIONS = ("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")
 INTEGER_PASSES = ("native-encode", "native-diversify", "native-mix", "native-route")
 
@@ -72,17 +72,31 @@ entry:
 }}"""
 
 
-def llvm_vector_function(opcode):
+def vector_cases():
+    for opcode in VECTOR_OPS:
+        yield f"vector_{opcode}", opcode, None
+    # Symmetric counts match packed integer offsets on either host byte order.
+    yield "vector_lshr_exact", "lshr", (0, 1, 1, 0)
+    yield "vector_ashr_exact", "ashr", (15, 3, 3, 15)
+
+
+def vector_count_literal(counts):
+    return "<" + ", ".join(f"i16 {count}" for count in counts) + ">"
+
+
+def llvm_vector_function(operation, opcode, counts):
     size = "<4 x i16>"
-    name = f"method_vector_{opcode}"
+    name = f"method_{operation}"
     left_attributes = "" if opcode in SHIFTS else "noundef "
+    instruction = opcode if counts is None else f"{opcode} exact"
+    right = "%right" if counts is None else vector_count_literal(counts)
     return f"""define {size} @{name}({size} {left_attributes}%left, {size} noundef %right) {{
 entry:
-  %value = {opcode} {size} %left, %right
+  %value = {instruction} {size} %left, {right}
   ret {size} %value
 }}
 
-define i64 @api_vector_{opcode}(i64 noundef %left, i64 noundef %right) {{
+define i64 @api_{operation}(i64 noundef %left, i64 noundef %right) {{
 entry:
   %a = bitcast i64 %left to {size}
   %b = bitcast i64 %right to {size}
@@ -167,7 +181,7 @@ def make_ir():
         functions.extend((rejected_integer_function(width),
                           rejected_compare_function(width)))
     functions.append(llvm_compare_function("cmp_constant_pair", "eq", 32, 7, 9))
-    functions.extend(llvm_vector_function(opcode) for opcode in VECTOR_OPS)
+    functions.extend(llvm_vector_function(*case) for case in vector_cases())
     return 'source_filename = "native-widths"\n\n' + "\n\n".join(functions) + "\n"
 
 
@@ -277,21 +291,31 @@ def make_c_harness():
   return 0;
 }}""")
 
-    # The same lane-wise operations apply regardless of bitcast lane order.
-    for opcode in VECTOR_OPS:
-        name = f"api_vector_{opcode}"
+    for operation, opcode, exact_counts in vector_cases():
+        name = f"api_{operation}"
         checks.append(f"  result |= check_{name}();")
         declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
-        counts = " & UINT64_C(0x000f000f000f000f)" if opcode in SHIFTS else ""
+        left_mask = ""
+        right_mask = ""
+        setup = ""
+        right = "(raw_right >> offset) & UINT64_C(0xffff)"
+        if exact_counts is not None:
+            discarded = sum(((1 << count) - 1) << (16 * lane)
+                            for lane, count in enumerate(exact_counts))
+            left_mask = f" & ~{number(discarded)}"
+            setup = f"  const unsigned counts[] = {{{', '.join(map(str, exact_counts))}}};\n"
+            right = "counts[offset / 16]"
+        elif opcode in SHIFTS:
+            right_mask = " & UINT64_C(0x000f000f000f000f)"
         expected = expected_expression(opcode, 16)
         tests.append(f"""static int check_{name}(void) {{
-  for (size_t index = 0; index < sizeof(pairs_64) / sizeof(pairs_64[0]); ++index) {{
-    uint64_t raw_left = pairs_64[index].left;
-    uint64_t raw_right = pairs_64[index].right{counts};
+{setup}  for (size_t index = 0; index < sizeof(pairs_64) / sizeof(pairs_64[0]); ++index) {{
+    uint64_t raw_left = pairs_64[index].left{left_mask};
+    uint64_t raw_right = pairs_64[index].right{right_mask};
     uint64_t packed = 0;
     for (unsigned offset = 0; offset < 64; offset += 16) {{
       uint64_t left = (raw_left >> offset) & UINT64_C(0xffff);
-      uint64_t right = (raw_right >> offset) & UINT64_C(0xffff);
+      uint64_t right = {right};
       uint64_t expected = {expected};
       packed |= expected << offset;
     }}
@@ -372,13 +396,16 @@ def verify_isolated(pass_name, log, original, transformed):
         if original[name] != transformed[name]:
             raise AssertionError(f"{pass_name} changed rejected function {name}")
     if pass_name == "native-mix":
-        for opcode in VECTOR_OPS:
-            verify_mix_site(f"method_vector_{opcode}", reports, original, transformed)
+        for operation, opcode, counts in vector_cases():
+            name = f"method_{operation}"
+            verify_mix_site(name, reports, original, transformed)
+            if counts is not None:
+                verify_exact_vector_shift(name, transformed[name], opcode, counts)
         for width in WIDTHS:
             for operation, opcode, count in exact_shift_cases(width):
                 name = f"method_{operation}"
                 verify_mix_site(name, reports, original, transformed)
-                verify_exact_shift(name, transformed[name], opcode, width, count)
+                verify_exact_shift(name, transformed[name], opcode, f"i{width}", count)
     return reports, totals
 
 
@@ -394,9 +421,22 @@ def verify_mix_site(name, reports, original, transformed, rejection=None):
         raise AssertionError(f"native-mix did not reject {name} with {rejection}: {report}")
 
 
-def verify_exact_shift(name, body, opcode, width, count):
-    if not re.search(rf"(?m)^  .* = {opcode} exact i{width} [^,\n]+, {count}$", body):
+def verify_exact_shift(name, body, opcode, size, count):
+    if not re.search(rf"(?m)^  .* = {opcode} exact {size} .+, {re.escape(str(count))}$", body):
         raise AssertionError(f"native-mix lost the exact shift or changed its count in {name}:\n{body}")
+
+
+def verify_exact_vector_shift(name, body, opcode, counts):
+    verify_exact_shift(name, body, opcode, "<4 x i16>", vector_count_literal(counts))
+    match = re.search(r"(?m)^  .* = xor <4 x i16> %left, (.+)$", body)
+    if match is None:
+        raise AssertionError(f"native-mix did not mask the shift input in {name}:\n{body}")
+    masks = [int(mask) for mask in re.findall(r"i16 (-?\d+)", match[1])]
+    if match[1].startswith("splat"):
+        masks *= len(counts)
+    if len(masks) != len(counts) or any(
+            mask == 0 or mask & ((1 << count) - 1) for mask, count in zip(masks, counts)):
+        raise AssertionError(f"native-mix used an invalid lane mask in {name}:\n{body}")
 
 
 def verify_mix_boundaries(opt, plugin, work):
@@ -407,22 +447,40 @@ def verify_mix_boundaries(opt, plugin, work):
         ("exact_oversized", "i4", "i4 %left", "ashr exact i4 %left, 4", "skipped_flags"),
         ("exact_variable", "i4", "i4 %left, i4 noundef %right",
          "lshr exact i4 %left, %right", "skipped_flags"),
-        ("vector_exact", "<2 x i8>", "<2 x i8> %left",
-         "ashr exact <2 x i8> %left, <i8 1, i8 7>", "skipped_flags"),
+        ("vector_exact_constant_left", "<2 x i8>", "",
+         "ashr exact <2 x i8> <i8 3, i8 -128>, <i8 1, i8 7>", None),
+        ("vector_exact_zero", "<2 x i8>", "<2 x i8> %left",
+         "lshr exact <2 x i8> %left, zeroinitializer", "skipped_flags"),
+        ("vector_exact_variable", "<2 x i8>", "<2 x i8> %left, <2 x i8> noundef %right",
+         "lshr exact <2 x i8> %left, %right", "skipped_flags"),
+        ("vector_exact_oversized", "<2 x i8>", "<2 x i8> %left",
+         "ashr exact <2 x i8> %left, <i8 7, i8 8>", "skipped_flags"),
+        ("vector_exact_undef", "<2 x i8>", "<2 x i8> %left",
+         "lshr exact <2 x i8> %left, <i8 undef, i8 1>", "skipped_flags"),
+        ("vector_exact_poison", "<2 x i8>", "<2 x i8> %left",
+         "ashr exact <2 x i8> %left, <i8 1, i8 poison>", "skipped_flags"),
         ("vector_unknown_count", "<2 x i8>", "<2 x i8> %left, <2 x i8> %right",
          "shl <2 x i8> %left, %right", "skipped_undefined"),
         ("vector_undef_lane", "<2 x i8>", "<2 x i8> %left",
          "lshr <2 x i8> %left, <i8 1, i8 undef>", "skipped_undefined"),
-        ("vector_arithmetic", "<2 x i8>", "<2 x i8> noundef %left, <2 x i8> noundef %right",
-         "add <2 x i8> %left, %right", "skipped_type"),
+        ("vector_nuw", "<2 x i8>", "<2 x i8> noundef %left, <2 x i8> noundef %right",
+         "add nuw <2 x i8> %left, %right", "skipped_flags"),
+        ("vector_nsw", "<2 x i8>", "<2 x i8> noundef %left, <2 x i8> noundef %right",
+         "sub nsw <2 x i8> %left, %right", "skipped_flags"),
+        ("vector_arithmetic_unknown", "<2 x i8>", "<2 x i8> noundef %left, <2 x i8> %right",
+         "add <2 x i8> %left, %right", "skipped_undefined"),
+        ("vector_arithmetic_poison", "<2 x i8>", "<2 x i8> noundef %left",
+         "sub <2 x i8> %left, <i8 1, i8 poison>", "skipped_undefined"),
+        ("vector_constant_multiplier_unknown", "<2 x i8>", "<2 x i8> %left",
+         "mul <2 x i8> %left, <i8 3, i8 5>", "skipped_undefined"),
         ("vector_narrow", "<2 x i3>", "<2 x i3> %left",
          "shl <2 x i3> %left, zeroinitializer", "skipped_type"),
-        ("vector_max_lanes", "<16 x i4>", "<16 x i4> %left, <16 x i4> noundef %right",
-         "shl <16 x i4> %left, %right", None),
-        ("vector_too_many_lanes", "<17 x i4>", "<17 x i4> %left, <17 x i4> noundef %right",
-         "shl <17 x i4> %left, %right", "skipped_type"),
-        ("vector_scalable", "<vscale x 4 x i16>", "<vscale x 4 x i16> %left",
-         "shl <vscale x 4 x i16> %left, zeroinitializer", "skipped_type"),
+        ("vector_max_lanes", "<16 x i4>", "<16 x i4> noundef %left, <16 x i4> noundef %right",
+         "mul <16 x i4> %left, %right", None),
+        ("vector_too_many_lanes", "<17 x i4>", "<17 x i4> noundef %left, <17 x i4> noundef %right",
+         "add <17 x i4> %left, %right", "skipped_type"),
+        ("vector_scalable", "<vscale x 4 x i16>", "<vscale x 4 x i16> noundef %left",
+         "sub <vscale x 4 x i16> %left, zeroinitializer", "skipped_type"),
     )
     source = work / "mix-boundaries.ll"
     source.write_text("\n\n".join(f"""define {size} @method_{name}({parameters}) {{
@@ -437,8 +495,10 @@ entry:
     reports, _ = parse_reports(log, "native-mix")
     for name, _, _, _, rejection in cases:
         verify_mix_site(f"method_{name}", reports, original, transformed, rejection)
-    name = "method_exact_constant_left"
-    verify_exact_shift(name, transformed[name], "lshr", 4, 1)
+    for name, opcode, size, count in (
+            ("method_exact_constant_left", "lshr", "i4", 1),
+            ("method_vector_exact_constant_left", "ashr", "<2 x i8>", "<i8 1, i8 7>")):
+        verify_exact_shift(name, transformed[name], opcode, size, count)
 
 
 def target_backends(llc):
@@ -520,11 +580,15 @@ def main():
                 assert output.read_bytes() == repeat.read_bytes()
 
                 alternate = work / "native-mix-other-seed.bc"
-                other_pipeline = pipeline.replace("seed=42", "seed=43")
-                run(opt, f"-load-pass-plugin={args.plugin}", "-verify-each",
-                    f"-passes={other_pipeline}", baseline, "-o", alternate)
+                # Seed 49 exercises the other identities for the three vector arithmetic cases.
+                other_pipeline = pipeline.replace("seed=42", "seed=49")
+                _, alternate_log = run(opt, f"-load-pass-plugin={args.plugin}", "-verify-each",
+                                       f"-passes={other_pipeline}", baseline, "-o", alternate)
                 alternate_ir, _ = run(opt, "-S", alternate, "-o", "-")
-                assert function_bodies(alternate_ir)["method_shl_64"] != transformed["method_shl_64"]
+                alternate_bodies = function_bodies(alternate_ir)
+                verify_isolated(pass_name, alternate_log, original, alternate_bodies)
+                for name in ("method_shl_64", *(f"method_vector_{op}" for op in ARITHMETIC)):
+                    assert alternate_bodies[name] != transformed[name]
                 variants["native-mix-other-seed"] = alternate
 
         composed = work / "native-encode-native-mix.bc"

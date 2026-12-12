@@ -154,11 +154,46 @@ static bool hasRequiredMixOperands(const llvm::BinaryOperator &Operation) {
 static bool canPreserveExactShift(const llvm::BinaryOperator &Operation) {
   if ((Operation.getOpcode() != llvm::Instruction::LShr &&
        Operation.getOpcode() != llvm::Instruction::AShr) ||
-      !Operation.getType()->isIntegerTy() || !Operation.isExact())
+      !Operation.isExact())
     return false;
-  auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Operation.getOperand(1));
-  return Count && !Count->isZero() &&
-         Count->getZExtValue() < Operation.getType()->getScalarSizeInBits();
+  auto *Count = llvm::dyn_cast<llvm::Constant>(Operation.getOperand(1));
+  if (!Count)
+    return false;
+  auto *Type = Operation.getType();
+  unsigned Width = Type->getScalarSizeInBits();
+  if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type)) {
+    bool HasNonzeroCount = false;
+    for (unsigned I = 0; I < Vector->getNumElements(); ++I) {
+      auto *Lane = llvm::dyn_cast_or_null<llvm::ConstantInt>(
+          Count->getAggregateElement(I));
+      if (!Lane || Lane->getZExtValue() >= Width)
+        return false;
+      HasNonzeroCount |= !Lane->isZero();
+    }
+    return HasNonzeroCount;
+  }
+  auto *Scalar = llvm::dyn_cast<llvm::ConstantInt>(Count);
+  return Scalar && !Scalar->isZero() && Scalar->getZExtValue() < Width;
+}
+
+static llvm::Constant *exactShiftMask(llvm::Constant *Count,
+                                      const llvm::APInt &Bits) {
+  // Leave each lane's discarded low bits unchanged to preserve exact poison.
+  auto MaskLane = [&Bits](llvm::ConstantInt *Lane) {
+    auto Mask = Bits;
+    Mask.clearLowBits(Lane->getZExtValue());
+    if (Mask.isZero())
+      Mask.setBit(Mask.getBitWidth() - 1);
+    return llvm::ConstantInt::get(Lane->getType(), Mask);
+  };
+  if (auto *Scalar = llvm::dyn_cast<llvm::ConstantInt>(Count))
+    return MaskLane(Scalar);
+  auto *Type = llvm::cast<llvm::FixedVectorType>(Count->getType());
+  llvm::SmallVector<llvm::Constant *, 16> Lanes;
+  for (unsigned I = 0; I < Type->getNumElements(); ++I)
+    Lanes.push_back(MaskLane(llvm::cast<llvm::ConstantInt>(
+        Count->getAggregateElement(I))));
+  return llvm::ConstantVector::get(Lanes);
 }
 
 static llvm::Value *absorbProductCorrection(llvm::BinaryOperator &Original,
@@ -280,17 +315,10 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
     unsigned Width = Type->getScalarSizeInBits();
     auto Bits = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Width);
     bool Exact = Opcode != llvm::Instruction::Shl && Operation.isExact();
-    if (Exact) {
-      unsigned Count = llvm::cast<llvm::ConstantInt>(Right)->getZExtValue();
-      // Keep the bits that exact tests unchanged so the masked shift has
-      // the same poison condition as the original.
-      Bits.clearLowBits(Count);
-      if (Bits.isZero())
-        Bits.setBit(Width - 1);
-    } else if (Bits.isZero()) {
+    if (!Exact && Bits.isZero())
       Bits.setAllBits();
-    }
-    auto *Mask = llvm::ConstantInt::get(Type, Bits);
+    auto *Mask = Exact ? exactShiftMask(llvm::cast<llvm::Constant>(Right), Bits)
+                       : llvm::ConstantInt::get(Type, Bits);
     auto *Masked = Builder.CreateXor(Left, Mask, "native.mix.masked");
     llvm::Value *Shifted;
     if (Exact) {
@@ -377,15 +405,14 @@ bool rewriteIntegerOperations(llvm::Function &Function,
     if (!Operation)
       continue;
     unsigned Opcode = Operation->getOpcode();
-    bool IsBitwiseOrShiftMix =
-        IsMix && (isBitwise(Opcode) || Operation->isShift());
-    if (!isArithmetic(Opcode) && !IsBitwiseOrShiftMix)
+    if (!isArithmetic(Opcode) &&
+        !(IsMix && (isBitwise(Opcode) || Operation->isShift())))
       continue;
     ++Statistics.CandidateSites;
 
     auto *Type = Operation->getType();
     auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type);
-    bool HasSupportedVector = (IsEncode || IsBitwiseOrShiftMix) && Vector &&
+    bool HasSupportedVector = (IsEncode || IsMix) && Vector &&
                               Vector->getNumElements() <= 16 &&
                               hasSupportedWidth(Vector->getElementType());
     if (!hasSupportedWidth(Type) && !HasSupportedVector) {

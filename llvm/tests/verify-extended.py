@@ -106,10 +106,12 @@ def test(args, work):
         assert totals["skipped_optnone_functions"] == 1
 
         expected = {"flags": "skipped_flags", "width": "skipped_type",
-                    "vector": "skipped_type", "optnone": "skipped_optnone",
+                    "optnone": "skipped_optnone",
                     "naked": "skipped_unsafe_control_flow"}
         no_candidates = ["identity", "exact"]
         if pass_name == "native-mix":
+            assert reports["method_vector"]["eligible"] == reports["method_vector"]["transformed"] == 1
+            assert original["method_vector"] != rejected["method_vector"]
             expected.update({name: "skipped_undefined" for name in ("unknown", "undef", "poison")})
             expected["disjoint"] = "skipped_flags"
             expected.update(shift_no_wrap="skipped_flags", shift_exact="skipped_flags",
@@ -120,7 +122,7 @@ def test(args, work):
         else:
             expected.update({name: "skipped_unsafe_control_flow" for name in UNSAFE_ROUTE})
             expected.update(unknown="skipped_guard", constant="skipped_guard",
-                            address_taken="skipped_unsafe_blocks")
+                            address_taken="skipped_unsafe_blocks", vector="skipped_type")
             no_candidates.extend(("disjoint", "shift_no_wrap", "shift_exact",
                                   "shift_undefined_count", "shift_oversized"))
         for name, reason in expected.items():
