@@ -187,17 +187,17 @@ dependencies compatible with the JVM that runs your protected artifact.
 ## Select a static initializer
 
 Use an exact signature such as `--include 'app/Numbers#<clinit>()V'` with
-`analyze` first. The supported subset is primitive computation with straight-line code or
-bounded forward branches that reads or writes the class's own private mutable
-nonvolatile primitive fields. The JVM still initializes the class, registers the native
-methods, and invokes a private native helper from the initializer. It also
-owns initialization locking and error propagation.
+`analyze` first. A supported initializer writes at least one of its own private,
+mutable, nonvolatile static fields and ends with a single return. The native
+compiler can translate primitive and reference fields, array and object
+construction, eligible calls, loops, switches, and exception handlers.
+The JVM owns initialization locking and failure propagation. It registers
+the native methods and calls the private helper from the original initializer.
 
-Primitive initializers can use loops, conditional branches, dense and sparse
-switches, and stack operations used by chained assignments. Initializers with
-final field writes, field access across classes, calls, object allocation, or
-exception handlers remain in Java with `--unsupported retain`.
-Class annotation selection still leaves initializers out.
+Initializers that access another class's static fields directly, write final
+fields, or exceed the initializer limits stay in Java with
+`--unsupported retain`. Calls through a verified bridge keep the JVM's usual
+linkage and initialization order. Class annotation selection skips initializers.
 
 ## Native numeric VM
 

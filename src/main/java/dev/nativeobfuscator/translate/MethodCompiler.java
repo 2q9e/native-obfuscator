@@ -205,10 +205,7 @@ public final class MethodCompiler {
     public static List<MethodNode> rebuildBridges(ClassNode owner, MethodNode method,
                                                     ReferenceHierarchy hierarchy, Long stringSeed,
                                                     boolean customDynamic) throws Unsupported {
-        if (method.name.equals(NativeInitializer.NAME)) {
-            NativeInitializer.check(owner, method);
-            return List.of();
-        }
+        if (method.name.equals(NativeInitializer.NAME)) NativeInitializer.check(owner, method);
         // Use the same verified reachability and deterministic naming as native emission.
         boolean rebuild = !method.tryCatchBlocks.isEmpty();
         for (AbstractInsnNode instruction : method.instructions) {

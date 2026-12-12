@@ -90,6 +90,24 @@ public final class InitCases {
             return narrow == 8 && wide == 20L && first == 0x700000013L && first == second;
         }
     }
+    public static class Reference {
+        private static String name;
+        private static int[] counts;
+        static {
+            name = new StringBuilder(Dependency.start()).append("ed").toString();
+            counts = new int[] {name.length(), 0};
+            try {
+                counts[1] = Integer.parseInt(name);
+            } catch (NumberFormatException expected) {
+                counts[1] = name.indexOf('e');
+            }
+        }
+        public static String read() { return name + ":" + counts[0] + ":" + counts[1]; }
+    }
+    public static class Dependency {
+        private static String base = "initializ";
+        public static String start() { return base; }
+    }
     public static class Volatile {
         private static volatile int value;
         static { for (int i = 0; i < 4; i++) value += i; }
@@ -120,9 +138,10 @@ public class Harness {
     static void inspect(Path jar, boolean converted) throws Exception {
         try (var loader = new URLClassLoader(new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
             var safe = load(loader, "Safe", false);
-            var nativeInitializers = Set.of("Safe", "Fails", "Primitive", "Branch", "Loop", "Switches", "StackValues");
+            var nativeInitializers = Set.of("Safe", "Fails", "Primitive", "Branch", "Loop", "Switches", "StackValues",
+                    "Reference", "Dependency");
             for (String name : new String[]{"Safe", "Fails", "Primitive", "Branch", "Loop", "Switches", "StackValues",
-                    "Volatile", "Final", "CycleA", "CycleB", "Parent"}) {
+                    "Reference", "Dependency", "Volatile", "Final", "CycleA", "CycleB", "Parent"}) {
                 var nested = load(loader, name, false);
                 boolean helper = Arrays.stream(nested.getDeclaredMethods())
                     .anyMatch(m -> m.getName().equals("$$native$initialize")
@@ -153,6 +172,7 @@ public class Harness {
             check((int) load(loader, "Loop", true).getMethod("read").invoke(null) == 6);
             check((int) load(loader, "Switches", true).getMethod("read").invoke(null) == 215);
             check((boolean) load(loader, "StackValues", true).getMethod("values").invoke(null));
+            check(load(loader, "Reference", true).getMethod("read").invoke(null).equals("initialized:11:9"));
             check((int) load(loader, "Volatile", true).getMethod("read").invoke(null) == 6);
             check(load(loader, "Final", true).getField("value").getInt(null) == 42);
             check((int) load(loader, "CycleA", true).getMethod("read").invoke(null) == 4);
@@ -186,12 +206,16 @@ with open(sys.argv[1]) as file:
 selected = {r["method"] for r in records if r.get("result") == "selected"}
 assert selected == {"InitCases$Safe#<clinit>()V", "InitCases$Safe#read()J", "InitCases$Fails#<clinit>()V", "InitCases$Primitive#<clinit>()V",
                     "InitCases$Branch#<clinit>()V", "InitCases$Loop#<clinit>()V", "InitCases$Switches#<clinit>()V",
-                    "InitCases$StackValues#<clinit>()V"}, selected
+                    "InitCases$StackValues#<clinit>()V", "InitCases$Reference#<clinit>()V",
+                    "InitCases$Dependency#<clinit>()V"}, selected
 for name in ("Volatile", "Final", "CycleA", "CycleB"):
     assert any(r.get("method") == f"InitCases${name}#<clinit>()V" and r.get("result") == "retained"
                and "mutable" in r["reason"] for r in records), name
 assert all(r["jvmBridges"]["instructions"] == 0 for r in records
-           if r.get("result") == "selected" and r["method"].endswith("#<clinit>()V"))
+           if r.get("result") == "selected" and r["method"].endswith("#<clinit>()V")
+           and r["method"] not in {"InitCases$Reference#<clinit>()V", "InitCases$Dependency#<clinit>()V"})
+assert any(r.get("method") == "InitCases$Reference#<clinit>()V" and r.get("result") == "selected"
+           and r["jvmBridges"]["instructions"] > 0 for r in records)
 with open(sys.argv[2]) as file:
     assert [json.loads(line) for line in file][-1]["status"] == "verified"
 PY
