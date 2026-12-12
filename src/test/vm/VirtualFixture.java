@@ -74,7 +74,7 @@ public final class VirtualFixture {
     long vmInstance(int shift, long value) { return (value << shift) + shift; }
     synchronized int vmSynchronized(int value) { return value * 19; }
     static synchronized void vmVoid(int divisor) { int observed = 24 / divisor; }
-    static int unsupportedCall(int x) { return new StringBuilder().append(x).length(); }
+    static int unsupportedCall(int x) { return new StringBuilder(x & 15).append(x).length(); }
     static int unsupportedVolatile() { return volatileField; }
 
     private static long vmMemberNumericContributions(long value, float dividend, double divisor, int offset) {

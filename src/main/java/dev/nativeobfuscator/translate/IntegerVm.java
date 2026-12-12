@@ -119,6 +119,7 @@ public final class IntegerVm {
         }
     }
 
+    private record Bytecode(List<AbstractInsnNode> source, Map<LabelNode, Integer> labels) {}
     private record Instruction(Op op, int operand) {}
     private record SwitchTable(int fallback, int[] keys, int[] targets) {}
     private record Program(List<Instruction> instructions, List<SwitchTable> switches, List<Long> constants,
@@ -203,23 +204,18 @@ public final class IntegerVm {
             || method.maxLocals < signature.localSlots() || method.maxLocals > MAX_LOCALS)
             throw new Unsupported("invalid or oversized integer VM method limits");
 
-        var source = new ArrayList<AbstractInsnNode>();
-        var labels = new IdentityHashMap<LabelNode, Integer>();
-        int nodes = 0;
-        for (var insn : method.instructions) {
-            if (++nodes > MAX_TREE_NODES) throw new Unsupported("integer VM tree node limit exceeded");
-            if (insn instanceof LabelNode label) labels.put(label, source.size());
-            else if (!(insn instanceof LineNumberNode || insn instanceof FrameNode)) {
-                if (source.size() == MAX_INSTRUCTIONS)
-                    throw new Unsupported("integer VM instruction limit exceeded");
-                source.add(insn);
-            }
+        Bytecode bytecode = boundedBytecode(method);
+        var members = new VmMembers(owner, method, symbol, stringSeed, stringShare, hierarchy, customDynamic);
+        if (bytecode.source().stream().anyMatch(insn -> insn.getOpcode() == NEW)) {
+            method = members.rewriteConstructors();
+            bytecode = boundedBytecode(method);
         }
+        var source = bytecode.source();
+        var labels = bytecode.labels();
 
         var instructions = new ArrayList<Instruction>(source.size());
         var switches = new ArrayList<SwitchTable>();
         var constants = new ArrayList<Long>();
-        var members = new VmMembers(owner, method, symbol, stringSeed, stringShare, hierarchy, customDynamic);
         var arrays = new VmArrays(symbol);
         int switchEntries = 0;
         for (var insn : source) {
@@ -269,6 +265,22 @@ public final class IntegerVm {
             members, arrays), members.bridges(), members.protectedStrings(), protectedLookups);
     }
 
+    private static Bytecode boundedBytecode(MethodNode method) throws Unsupported {
+        var source = new ArrayList<AbstractInsnNode>();
+        var labels = new IdentityHashMap<LabelNode, Integer>();
+        int nodes = 0;
+        for (var insn : method.instructions) {
+            if (++nodes > MAX_TREE_NODES) throw new Unsupported("integer VM tree node limit exceeded");
+            if (insn instanceof LabelNode label) labels.put(label, source.size());
+            else if (!(insn instanceof LineNumberNode || insn instanceof FrameNode)) {
+                if (source.size() == MAX_INSTRUCTIONS)
+                    throw new Unsupported("integer VM instruction limit exceeded");
+                source.add(insn);
+            }
+        }
+        return new Bytecode(source, labels);
+    }
+
     private static Verification verifyTyped(ClassNode owner, MethodNode method, List<AbstractInsnNode> source,
                                     Program program, Signature signature, VmArrays arrays, VmMembers members,
                                     ReferenceHierarchy hierarchy) throws Unsupported {
@@ -302,7 +314,7 @@ public final class IntegerVm {
                     instructions.set(pc, new Instruction(op, arrays.index(original, frame)));
                 } else if (op == Op.STATIC_MEMBER) {
                     int binding = instructions.get(pc).operand();
-                    members.verify(binding, frame);
+                    members.verify(binding, frame, words);
                     if (members.returnsReference(binding)) arrays.producer();
                 }
                 char result = op.returnType();

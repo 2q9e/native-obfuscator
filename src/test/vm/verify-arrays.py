@@ -30,6 +30,12 @@ selected = {
     "vmAllocationLoop(I)I", "vmMixedLoop([Ljava/lang/Object;I)Ljava/lang/Object;",
 }
 selected = {"VmArrayFixture#" + signature for signature in selected}
+constructors = {
+    "VmArrayFixture#vmConstructValue(JI)Ljava/lang/Object;": (2, 2),
+    "VmArrayFixture#vmConstructString([CII)Ljava/lang/String;": (1, 2),
+    "VmArrayFixture#vmConstructNarrow()Ljava/lang/Object;": (1, 1),
+}
+selected.update(constructors)
 
 with tempfile.TemporaryDirectory(prefix="native-obfuscator-vm-arrays-") as directory:
     work = Path(directory)
@@ -40,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-vm-arrays-") as direc
     includes = [part for method in sorted(selected) for part in ("--include", method)]
     common = ["--input", original, *includes, "--padding", "off"]
     for mode in ("jni", "stack", "register", "dual"):
-        options = common if mode == "jni" else [*common, "--max-jvm-bridge-instructions", "0",
+        options = common if mode == "jni" else [*common, "--max-jvm-bridge-instructions", "12",
             "--native-vm-seed", "42", "--native-vm-mode", mode]
         staged = work / (mode + ".jar")
         result = run(tool, "harden", *options, "--output", staged)
@@ -48,19 +54,29 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-vm-arrays-") as direc
         assert {row["method"] for row in rows if row.get("result") == "selected"} == selected, mode
         virtualized = {row["method"] for row in rows if row.get("result") == "native-vm-selected"}
         assert virtualized == (set() if mode == "jni" else selected), (mode, virtualized)
+        if mode != "jni":
+            bridges = {row["method"]: row["jvmBridges"] for row in rows if row.get("result") == "selected"}
+            for method in selected - constructors.keys():
+                assert bridges[method]["instructions"] == 0, (mode, method, bridges[method])
+            for method, (count, bridge_count) in constructors.items():
+                footprint = bridges[method]
+                assert footprint["methods"] == bridge_count, (mode, method, footprint)
+                assert footprint["operations"]["allocations"] == footprint["operations"]["constructorCalls"] == count, (
+                    mode, method, footprint)
         run(tool, "verify", *options, "--staged", staged)
         result = run(jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
                      "-jar", staged, "native")
         assert result.stdout == expected and "WARNING in native method" not in result.stderr, (mode, result)
 
     unsupported = {
-        "VmArrayFixture#unsupportedObjectAllocation()Ljava/lang/Object;",
+        "VmArrayFixture#unsupportedObjectAllocation(I)Ljava/lang/Object;",
         "VmArrayFixture#unsupportedMonitor(Ljava/lang/Object;)I",
     }
     includes = [part for method in sorted(unsupported) for part in ("--include", method)]
     analysis = run(tool, "analyze", "--input", original, *includes, "--native-vm-seed", "42", "--unsupported", "retain")
     rows = [json.loads(line) for line in analysis.stdout.splitlines()]
-    assert {row["method"] for row in rows if row.get("result") == "retained"} == unsupported, rows
+    retained = {row["method"]: row["reason"] for row in rows if row.get("result") == "retained"}
+    assert set(retained) == unsupported, rows
 
     classpath = tool.parent.parent / "lib" / "*"
     malformed = work / "malformed.jar"

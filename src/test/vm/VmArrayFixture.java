@@ -1,4 +1,6 @@
 import java.lang.reflect.Modifier;
+import java.util.Date;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class VmArrayFixture {
     static boolean vmBoolean(boolean[] values, int index, int value) {
@@ -139,7 +141,22 @@ public final class VmArrayFixture {
         return current;
     }
 
-    static Object unsupportedObjectAllocation() { return new Object(); }
+    static Object vmConstructValue(long timestamp, int date) {
+        if (date != 0) return new Date(timestamp);
+        return new Object();
+    }
+
+    static String vmConstructString(char[] text, int offset, int length) {
+        try {
+            return new String(text, offset, length);
+        } catch (IndexOutOfBoundsException failure) {
+            return null;
+        }
+    }
+
+    static Object unsupportedObjectAllocation(int capacity) { return new StringBuilder(capacity < 0 ? 0 : capacity); }
+    static Object vmConstructNarrow() { return new AtomicBoolean(true); }
+
     static int unsupportedMonitor(Object lock) {
         synchronized (lock) {
             return 1;
@@ -201,6 +218,7 @@ public final class VmArrayFixture {
             check(ints[0] == 23);
         }
         checkReferenceOperations(fixture);
+        checkConstructors();
         System.out.println(checksum);
     }
 
@@ -245,6 +263,22 @@ public final class VmArrayFixture {
             check(vmAllocationLoop(iterations) == expected);
             check(fixture.vmMixedLoop(values, iterations) == other && fixture.vmMixedLoop(values, 0) == null);
         }
+    }
+
+    private static void checkConstructors() {
+        for (long timestamp : new long[]{Long.MIN_VALUE, -1, 0, Long.MAX_VALUE}) {
+            var date = (Date) vmConstructValue(timestamp, 1);
+            check(date.getTime() == timestamp && date != vmConstructValue(timestamp, -1));
+        }
+        Object plain = vmConstructValue(0, 0);
+        check(plain.getClass() == Object.class && plain != vmConstructValue(0, 0));
+        check(((AtomicBoolean) vmConstructNarrow()).get());
+
+        char[] text = {'a', 'b', 'c'};
+        String substring = vmConstructString(text, 1, 2);
+        check("bc".equals(substring) && substring != vmConstructString(text, 1, 2));
+        check(vmConstructString(text, -1, 2) == null);
+        expect(NullPointerException.class, () -> vmConstructString(null, 0, 1));
     }
 
     private static void expect(Class<? extends RuntimeException> type, Runnable body) {

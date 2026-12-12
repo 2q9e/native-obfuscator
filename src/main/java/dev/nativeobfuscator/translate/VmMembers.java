@@ -61,6 +61,7 @@ final class VmMembers {
     private final List<AbstractInsnNode> instructions = new ArrayList<>();
     private final List<Site> sites = new ArrayList<>();
     private final Map<Member, Integer> slots = new LinkedHashMap<>();
+    private VmConstructors constructors;
     private int protectedStrings;
 
     VmMembers(ClassNode owner, MethodNode method, String symbol, Long stringSeed, byte[] stringShare,
@@ -75,6 +76,11 @@ final class VmMembers {
         methodIdentity = owner.name + "#" + method.name + method.desc;
         linkage = new NativeStrings.Linkage(methodIdentity, symbol + "_vm", stringSeed, stringShare);
         bridges = new JvmBridges(owner, method, customDynamic);
+    }
+
+    MethodNode rewriteConstructors() throws Unsupported {
+        constructors = VmConstructors.rewrite(owner, caller, bridges);
+        return constructors.body();
     }
 
     static boolean handles(AbstractInsnNode insn) {
@@ -95,25 +101,36 @@ final class VmMembers {
         return instructions.size() - 1;
     }
 
-    void verify(int binding, Frame<BasicValue> frame) throws Unsupported {
+    void verify(int binding, Frame<BasicValue> frame, int stackWords) throws Unsupported {
         AbstractInsnNode insn = instructions.get(binding);
-        int index = caller.instructions.indexOf(insn);
-        Site site = switch (insn) {
-            case MethodInsnNode call -> method(call, frame, index);
-            case FieldInsnNode field -> field(field, frame, index);
-            case InvokeDynamicInsnNode call -> dynamic(call, frame, index);
-            case LdcInsnNode constant -> constant(constant, index);
-            case TypeInsnNode check -> check.getOpcode() == ANEWARRAY
-                ? allocateReferenceArray(check, index, Type.getType("[" + Type.getObjectType(check.desc).getDescriptor()))
-                : typeCheck(check, frame, index);
-            case MultiANewArrayInsnNode allocation -> allocateReferenceArray(allocation, index, Type.getType(allocation.desc));
-            default -> throwException(frame, index);
-        };
+        MethodNode constructor = constructors == null ? null : constructors.sites().get(insn);
+        Site site;
+        if (constructor != null) {
+            // Pure pushes make the original constructor call the peak of this sequence.
+            if (stackWords + 2 > caller.maxStack)
+                throw new Unsupported("integer VM stack exceeds declared maxStack at original constructor call");
+            site = callBridge(constructor, Kind.STATIC_CALL);
+        } else {
+            int index = constructors == null ? caller.instructions.indexOf(insn)
+                : constructors.originalIndex(constructors.body().instructions.indexOf(insn));
+            site = switch (insn) {
+                case MethodInsnNode call -> method(call, frame, index);
+                case FieldInsnNode field -> field(field, frame, index);
+                case InvokeDynamicInsnNode call -> dynamic(call, frame, index);
+                case LdcInsnNode constant -> constant(constant, index);
+                case TypeInsnNode check -> check.getOpcode() == ANEWARRAY
+                    ? allocateReferenceArray(check, index, Type.getType("[" + Type.getObjectType(check.desc).getDescriptor()))
+                    : typeCheck(check, frame, index);
+                case MultiANewArrayInsnNode allocation -> allocateReferenceArray(allocation, index, Type.getType(allocation.desc));
+                default -> throwException(frame, index);
+            };
+        }
         sites.set(binding, site);
         if (site.kind() != Kind.LITERAL) slots.computeIfAbsent(site.member(), ignored -> slots.size());
     }
 
     int catchBinding(int instructionIndex, List<TryCatchBlockNode> handlers) {
+        if (constructors != null) instructionIndex = constructors.originalIndex(instructionIndex);
         Site site = callBridge(bridges.catchException(instructionIndex, handlers), Kind.STATIC_CALL);
         int binding = sites.size();
         instructions.add(null);

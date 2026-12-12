@@ -259,9 +259,13 @@ Repeat the register ratio for staged verification.
 
 The VM also handles float and double arithmetic, comparisons, negation, and
 numeric conversions. Differential tests cover edge values, NaNs, infinities,
-and seeded inputs. The VM still rejects object construction with `new` and
-explicit `monitorenter` and `monitorexit`. Those methods follow the configured
-unsupported or VM fallback policy.
+and seeded inputs. A contiguous object construction sequence can use a JVM
+bridge when `NEW` is followed by `DUP`, local loads or primitive constants,
+and the matching constructor. The JVM allocates and initializes the object,
+and the VM handles any exception through the original exception table.
+Constructor argument expressions that need calls or branches, and explicit
+`monitorenter` and `monitorexit`, follow the configured unsupported or VM
+fallback policy.
 
 `--native-vm-include` and `--native-vm-exclude` are repeatable signature globs
 that narrow virtualization within the normal method selection. Exclusions
