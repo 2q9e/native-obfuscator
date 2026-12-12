@@ -1,5 +1,6 @@
 #include "NativeTransforms.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Plugins/PassPlugin.h"
@@ -185,6 +186,8 @@ public:
     auto *Functions = Kind == Transform::Dispatch
         ? &Analysis.getResult<llvm::FunctionAnalysisManagerModuleProxy>(Module).getManager()
         : nullptr;
+    llvm::SmallString<512> FunctionReport;
+    llvm::raw_svector_ostream ReportStream(FunctionReport);
     for (llvm::Function &Function : Module) {
       if (Function.isDeclaration())
         continue;
@@ -229,25 +232,26 @@ public:
       if (FunctionChanged && Config.Once)
         Function.setMetadata(OnceMarker, llvm::MDNode::get(Function.getContext(), {}));
       Changed |= FunctionChanged;
-      auto &Stream = llvm::errs();
-      Stream << "native-obfuscator-function: pass=" << Name
-             << " function=" << Function.getName() << " candidates="
-             << Statistics.CandidateSites - Before.CandidateSites
-             << " eligible="
-             << Statistics.EligibleSites - Before.EligibleSites
-             << " transformed="
-             << Statistics.TransformedSites - Before.TransformedSites
-             << " skipped_guard="
-             << Statistics.GuardFilteredSites - Before.GuardFilteredSites
-             << " skipped_cap="
-             << Statistics.CapSkippedSites - Before.CapSkippedSites
-             << " skipped_optnone="
-             << Statistics.OptimizeNoneFunctions - Before.OptimizeNoneFunctions
-             << " skipped_unsafe_control_flow="
-             << Statistics.UnsafeControlFlowFunctions -
-                    Before.UnsafeControlFlowFunctions;
-      writeSiteRejections(Stream, Kind, Statistics, Before);
-      Stream << '\n';
+      FunctionReport.clear();
+      ReportStream << "native-obfuscator-function: pass=" << Name
+                   << " function=" << Function.getName() << " candidates="
+                   << Statistics.CandidateSites - Before.CandidateSites
+                   << " eligible="
+                   << Statistics.EligibleSites - Before.EligibleSites
+                   << " transformed="
+                   << Statistics.TransformedSites - Before.TransformedSites
+                   << " skipped_guard="
+                   << Statistics.GuardFilteredSites - Before.GuardFilteredSites
+                   << " skipped_cap="
+                   << Statistics.CapSkippedSites - Before.CapSkippedSites
+                   << " skipped_optnone="
+                   << Statistics.OptimizeNoneFunctions - Before.OptimizeNoneFunctions
+                   << " skipped_unsafe_control_flow="
+                   << Statistics.UnsafeControlFlowFunctions -
+                          Before.UnsafeControlFlowFunctions;
+      writeSiteRejections(ReportStream, Kind, Statistics, Before);
+      ReportStream << '\n';
+      llvm::errs() << FunctionReport.str();
     }
     auto &Stream = llvm::errs();
     Stream << "native-obfuscator: " << Name
