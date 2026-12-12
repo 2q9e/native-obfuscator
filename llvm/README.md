@@ -99,8 +99,12 @@ mask in every lane.
 | `mul` | `(x + k) * y - k * y` or `(x ^ highBit) * (y & m) + x * (y & ~m)` with an even mask `m` |
 | `and` | `(x + y) - (x \| y)` |
 | `or` | `(x + y) - (x & y)` |
-| `xor` | `(x \| y) - (x & y)` |
+| `xor` | `((t + y) - 2 * (t & y)) ^ k`, with `t = x ^ k` |
 | `shl`, `lshr`, `ashr` | `shift(x ^ m, y) ^ shift(m, y)` |
+
+For XOR, the seed chooses the input mask and either the doubled intersection
+or doubled union identity. Both forms remove the same mask after computing
+the encoded XOR.
 
 LLVM ValueTracking must prove that reused operands are free of poison and
 `undef`. Most identities require that proof for both operands. Multiplication

@@ -277,7 +277,8 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
                          llvm::Value *Left, llvm::Value *Right,
                          uint64_t &State) {
   auto *Type = Operation.getType();
-  bool Alternate = nextRandom(State) & 1;
+  uint64_t Choice = nextRandom(State);
+  bool Alternate = Choice & 1;
 
   // Each identity is an equality on N-bit words, with arithmetic modulo 2^N.
   // Some identities use both inputs twice, so their operands must be defined.
@@ -339,14 +340,21 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
     return Builder.CreateSub(Sum, Common);
   }
   case llvm::Instruction::Xor: {
-    auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
-    if (Alternate) {
-      auto *Sum = Builder.CreateAdd(Left, Right, "native.mix.sum");
-      auto *Carry = Builder.CreateShl(Common, 1, "native.mix.carry");
-      return Builder.CreateSub(Sum, Carry);
-    }
-    auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
-    return Builder.CreateSub(Union, Common);
+    unsigned Width = Type->getScalarSizeInBits();
+    auto Bits = llvm::APInt(64, Choice).zextOrTrunc(Width);
+    if (Bits.isZero() || Bits.isAllOnes())
+      Bits = llvm::APInt(64, UINT64_C(0x5a5a5a5a5a5a5a5a)).zextOrTrunc(Width);
+    auto *Key = llvm::ConstantInt::get(Type, Bits);
+    auto *Keyed = Builder.CreateXor(Left, Key, "native.mix.keyed");
+    auto *Sum = Builder.CreateAdd(Keyed, Right, "native.mix.sum");
+    auto *Combined = Builder.CreateBinOp(
+        Alternate ? llvm::Instruction::And : llvm::Instruction::Or,
+        Keyed, Right, "native.mix.combined");
+    auto *Doubled = Builder.CreateShl(Combined, 1, "native.mix.doubled");
+    // Both sum - 2*and and 2*or - sum compute Keyed ^ Right.
+    auto *Different = Alternate ? Builder.CreateSub(Sum, Doubled)
+                                : Builder.CreateSub(Doubled, Sum);
+    return Builder.CreateXor(Different, Key);
   }
   case llvm::Instruction::Shl:
   case llvm::Instruction::LShr:

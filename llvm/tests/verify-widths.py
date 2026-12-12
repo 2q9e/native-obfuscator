@@ -444,6 +444,37 @@ def verify_exact_vector_shift(name, body, opcode, counts):
         raise AssertionError(f"native-mix used an invalid lane mask in {name}:\n{body}")
 
 
+def verify_optimized_keyed_xor(opt, bitcode, transformed, seed):
+    ir, _ = run(opt, "-S", "-verify-each", "-passes=default<O2>", bitcode, "-o", "-")
+    optimized = function_bodies(ir)
+    scalar_key, scalar_opcode, vector_key = {
+        42: (-42, "or", -14364),
+        49: (53, "and", 29318),
+    }[seed]
+    for name, size, key, opcode, one in (
+            ("method_xor_7", "i7", str(scalar_key), scalar_opcode, "1"),
+            ("method_vector_xor", "<4 x i16>", f"splat (i16 {vector_key})",
+             "or", "splat (i16 1)")):
+        # Six replacement instructions add at most five to the original XOR.
+        assert transformed[name].count(" = ") <= 6, transformed[name]
+        body = optimized[name]
+        results = {instruction: result for result, instruction in
+                   re.findall(r"(?m)^  (%[\w.]+) = (.+)$", body)}
+
+        def result_of(instruction):
+            assert instruction in results, body
+            return results[instruction]
+
+        keyed = result_of(f"xor {size} %left, {key}")
+        overlap = result_of(f"{opcode} {size} {keyed}, %right")
+        doubled = result_of(f"shl {size} {overlap}, {one}")
+        total = result_of(f"add {size} {keyed}, %right")
+        minuend, subtrahend = (total, doubled) if opcode == "and" else (doubled, total)
+        difference = result_of(f"sub {size} {minuend}, {subtrahend}")
+        restored = result_of(f"xor {size} {difference}, {key}")
+        assert f"  ret {size} {restored}\n" in body, body
+
+
 def verify_mix_boundaries(opt, plugin, work):
     # Keep poison-producing inputs and scalable vectors in the opt-only fixture.
     cases = (
@@ -593,6 +624,7 @@ def main():
             verify_isolated(pass_name, log, original, transformed)
             variants[pass_name] = output
             if pass_name == "native-mix":
+                verify_optimized_keyed_xor(opt, output, transformed, seed=42)
                 repeat = work / "native-mix-repeat.bc"
                 run(opt, f"-load-pass-plugin={args.plugin}", "-verify-each",
                     f"-passes={pipeline}", baseline, "-o", repeat)
@@ -606,6 +638,7 @@ def main():
                 alternate_ir, _ = run(opt, "-S", alternate, "-o", "-")
                 alternate_bodies = function_bodies(alternate_ir)
                 verify_isolated(pass_name, alternate_log, original, alternate_bodies)
+                verify_optimized_keyed_xor(opt, alternate, alternate_bodies, seed=49)
                 for name in ("method_shl_64", *(f"method_vector_{op}" for op in ARITHMETIC)):
                     assert alternate_bodies[name] != transformed[name]
                 variants["native-mix-other-seed"] = alternate
