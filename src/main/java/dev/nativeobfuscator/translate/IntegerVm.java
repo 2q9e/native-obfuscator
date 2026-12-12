@@ -958,7 +958,7 @@ public final class IntegerVm {
                 default -> registerDispatch(op, signature.result(), onFailure);
             };
             code.append("        case ").append(tags[op.ordinal()]).append("U: ");
-            if (registerUsesImmediate(op))
+            if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
         }
@@ -1083,9 +1083,14 @@ public final class IntegerVm {
         if (exceptions.present()) code.append("        unsigned fault_pc = pc;\n");
         encoding.appendKey(code);
         code.append("        const volatile uint32_t *encoded = program[pc++];\n")
-            .append("        uint32_t opcode = ").append(encoding.header()).append(";\n")
-            .append("        uint32_t operand = ").append(encoding.operand()).append(";\n")
-            .append("        switch (opcode) {\n");
+            .append("        uint32_t opcode = ").append(encoding.header()).append(";\n");
+        // Repeated dispatch can amortize decoding at the point of use. The
+        // eager path keeps the simpler switch layout for short, acyclic methods.
+        boolean eagerOperand = backwardTargets(program).isEmpty() && program.instructions().stream()
+            .anyMatch(instruction -> instruction.op().jumps() || stackUsesDataOperand(instruction.op()));
+        if (eagerOperand) code.append("        uint32_t operand = ").append(encoding.operand()).append(";\n");
+        code.append("        switch (opcode) {\n");
+        String decodeOperand = eagerOperand ? "operand" : encoding.operand();
         var used = EnumSet.noneOf(Op.class);
         for (var instruction : program.instructions()) used.add(instruction.op());
         for (int n = 0; n < ordinaryTags; n++) {
@@ -1103,9 +1108,11 @@ public final class IntegerVm {
                     arrays.trackResult("stack[sp]"));
                 case ARRAY_ACCESS -> arrays.stackDispatch(stack, onFailure);
                 case RECLAIM_REFERENCES -> arrays.reclaim("locals", "stack", "operand", members.present());
-                default -> dispatch(op, word, signature.result(), onFailure);
+                default -> dispatch(op, word, signature.result(), onFailure, decodeOperand);
             };
-            code.append(body).append('\n');
+            if (!eagerOperand && stackUsesDataOperand(op))
+                code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
+            else code.append(body).append('\n');
         }
         for (int index = 0; index < superinstructions.size(); index++) {
             code.append("        case ").append(tags[ordinaryTags + index]).append("U: {\n");
@@ -1113,7 +1120,7 @@ public final class IntegerVm {
                 // The same nonthrowing handler bodies serve both standalone and combined instructions.
                 code.append("            do { const uint32_t operand = UINT32_C(")
                     .append(Integer.toUnsignedString(instruction.operand())).append("); (void)operand; ")
-                    .append(dispatch(instruction.op(), word, signature.result(), onFailure)).append(" } while (0);\n");
+                    .append(dispatch(instruction.op(), word, signature.result(), onFailure, "operand")).append(" } while (0);\n");
             }
             code.append("            break;\n        }\n");
         }
@@ -1167,12 +1174,17 @@ public final class IntegerVm {
         code.append("    };\n");
     }
 
-    private static boolean registerUsesImmediate(Op op) {
-        return op.jumps() || switch (op) {
+    private static boolean usesDataOperand(Op op) {
+        return switch (op) {
             case CONSTANT, FLOAT_CONSTANT, LONG_CONSTANT, DOUBLE_CONSTANT, INCREMENT,
                  SWITCH, STATIC_MEMBER, ARRAY_ACCESS, RECLAIM_REFERENCES -> true;
             default -> false;
         };
+    }
+
+    private static boolean stackUsesDataOperand(Op op) {
+        return usesDataOperand(op) || localLoad(op) || localStore(op)
+            || op == Op.LOAD_PAIR || op == Op.LOAD_PAIR_REVERSED;
     }
 
     private static String registerDispatch(Op op, char result, String onFailure) {
@@ -1292,7 +1304,7 @@ public final class IntegerVm {
             }""".formatted(key);
     }
 
-    private static String dispatch(Op op, String word, char result, String onFailure) {
+    private static String dispatch(Op op, String word, char result, String onFailure, String target) {
         return switch (op) {
             case LOAD, LONG_LOAD, FLOAT_LOAD, DOUBLE_LOAD -> "stack[sp++] = locals[operand]; break;";
             case STORE, LONG_STORE, FLOAT_STORE, DOUBLE_STORE -> "locals[operand] = stack[--sp]; break;";
@@ -1321,21 +1333,21 @@ public final class IntegerVm {
             case DUP2, DUP2_X1, DUP2_X2 -> duplicate(2, op.pops, word);
             case RETURN -> returningInt(result, "stack[sp - 1]");
             case VOID_RETURN -> "return;";
-            case JUMP -> "pc = operand; break;";
-            case EQ_ZERO -> branch("==", false);
-            case NE_ZERO -> branch("!=", false);
-            case LT_ZERO -> branch("<", false);
-            case GE_ZERO -> branch(">=", false);
-            case GT_ZERO -> branch(">", false);
-            case LE_ZERO -> branch("<=", false);
-            case EQ -> branch("==", true);
-            case NE -> branch("!=", true);
-            case LT -> branch("<", true);
-            case GE -> branch(">=", true);
-            case GT -> branch(">", true);
-            case LE -> branch("<=", true);
-            case REF_NULL, REF_NON_NULL -> referenceBranch(op, "stack[sp - 1]", null, "operand", "sp--; ");
-            case REF_EQ, REF_NE -> referenceBranch(op, "stack[sp - 2]", "stack[sp - 1]", "operand", "sp -= 2; ");
+            case JUMP -> "pc = " + target + "; break;";
+            case EQ_ZERO -> branch("==", false, target);
+            case NE_ZERO -> branch("!=", false, target);
+            case LT_ZERO -> branch("<", false, target);
+            case GE_ZERO -> branch(">=", false, target);
+            case GT_ZERO -> branch(">", false, target);
+            case LE_ZERO -> branch("<=", false, target);
+            case EQ -> branch("==", true, target);
+            case NE -> branch("!=", true, target);
+            case LT -> branch("<", true, target);
+            case GE -> branch(">=", true, target);
+            case GT -> branch(">", true, target);
+            case LE -> branch("<=", true, target);
+            case REF_NULL, REF_NON_NULL -> referenceBranch(op, "stack[sp - 1]", null, target, "sp--; ");
+            case REF_EQ, REF_NE -> referenceBranch(op, "stack[sp - 2]", "stack[sp - 1]", target, "sp -= 2; ");
             case LOAD_PAIR -> "stack[sp++] = locals[operand & 255U]; stack[sp++] = locals[operand >> 8]; break;";
             case LOAD_PAIR_REVERSED -> "stack[sp++] = locals[operand >> 8]; stack[sp++] = locals[operand & 255U]; break;";
             case LONG_CONSTANT, DOUBLE_CONSTANT -> "stack[sp++] = constants[operand]; break;";
@@ -1417,10 +1429,10 @@ public final class IntegerVm {
             + left + " == " + right + " ? 0 : " + (unorderedGreat ? "1" : "-1") + ")";
     }
 
-    private static String branch(String operator, boolean pair) {
-        if (!pair) return "if (bits_i(stack[--sp]) " + operator + " 0) pc = operand; break;";
+    private static String branch(String operator, boolean pair, String target) {
+        if (!pair) return "if (bits_i(stack[--sp]) " + operator + " 0) pc = " + target + "; break;";
         return "{ jint right = bits_i(stack[--sp]); jint left = bits_i(stack[--sp]); "
-            + "if (left " + operator + " right) pc = operand; break; }";
+            + "if (left " + operator + " right) pc = " + target + "; break; }";
     }
 
     private static String binary(String expression) {

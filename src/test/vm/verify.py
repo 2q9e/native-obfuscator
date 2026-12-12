@@ -166,6 +166,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
             "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed)
         pair, = instruction_tables(emitted)
         assert len(pair) == 2 * 2 * 4, "both local loads and the subtraction should share one program row"
+        reads = re.findall(r"\bencoded\[[01]\]", emitted.read_text(encoding="utf-8"))
+        assert len(reads) == 1, "the fused subtraction and return should read only the opcode word"
     run(tool, "verify", *common, "--staged", stage)
     run(tool, "protect", *common, "--output", replica)
     assert stage.read_bytes() == replica.read_bytes()

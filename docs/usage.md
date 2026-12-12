@@ -243,6 +243,8 @@ uses a stack interpreter by default. It combines selected runs of three to
 five nonthrowing instructions into method-specific handlers. Each combined
 instruction uses one dispatch and has a seed-dependent opcode. Jump, switch,
 and exception handler entries keep their own instruction boundaries.
+In methods with a loop, handlers decode the operand word only when they need
+it. Acyclic methods that use operand words keep the eager dispatch layout.
 Set `--native-vm-mode register` for an interpreter with explicit source and
 destination registers. It can fold local loads and stores into adjacent
 instructions when no other branch can enter between them and the merge
