@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         "-C", work, "VirtualFixture.class", "-C", work, "StackFixture.class")
     selected = {
         "VirtualFixture#kernel(III)I", "VirtualFixture#vmBranch(II)I", "VirtualFixture#vmLoop(II)I",
-        "VirtualFixture#vmPair(II)I", "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
+        "VirtualFixture#vmPair(II)I", "VirtualFixture#vmStoreResult(II)I",
+        "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
         "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
         "VirtualFixture#vmWideDivide(JJ)J", "VirtualFixture#vmWideRemainder(JJ)J", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
         "VirtualFixture#vmInstance(IJ)J", "VirtualFixture#vmSynchronized(I)I", "VirtualFixture#vmVoid(I)V",
@@ -203,6 +204,10 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
             "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
         pair, = instruction_tables(emitted, "register")
         assert len(pair) == 2 * 2 * 4, "register arithmetic should name both input locals directly"
+        run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmStoreResult(II)I",
+            "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
+        stored, = instruction_tables(emitted, "register")
+        assert len(stored) == len(pair), "register arithmetic should write the result local directly"
     rejected = work / "rejected.jar"
     failed = run(tool, "harden", *common, "--include", "VirtualFixture#unsupportedCall(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout

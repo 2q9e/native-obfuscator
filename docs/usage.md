@@ -243,9 +243,10 @@ uses a stack interpreter by default. It combines selected runs of three to
 five nonthrowing instructions into method-specific handlers. Each combined
 instruction uses one dispatch and has a seed-dependent opcode. Jump, switch,
 and exception handler entries keep their own instruction boundaries.
-Set `--native-vm-mode register` for an
-interpreter with explicit source and destination registers. It can fold local
-loads into adjacent instructions when no other branch can enter between them.
+Set `--native-vm-mode register` for an interpreter with explicit source and
+destination registers. It can fold local loads and stores into adjacent
+instructions when no other branch can enter between them and the merge
+preserves exception handling.
 With `--native-vm-mode dual`, each method has both implementations and alternates
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.

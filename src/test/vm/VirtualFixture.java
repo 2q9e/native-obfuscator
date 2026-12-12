@@ -46,6 +46,10 @@ public final class VirtualFixture {
     }
 
     static int vmPair(int a, int b) { return a - b; }
+    static int vmStoreResult(int a, int b) {
+        int result = a - b;
+        return result;
+    }
     static int vmConstant() { return 0x719afa23; }
 
     static int vmDense(int x) {
@@ -128,6 +132,7 @@ public final class VirtualFixture {
             for (int b : edges) {
                 checkDivision(a, b);
                 require(vmPair(a, b) == a - b, "fused local loads");
+                require(vmStoreResult(a, b) == a - b, "fused local result store");
                 checksum = checksum * 31 + vmBranch(a, b);
                 checksum = checksum * 31 + vmLoop(a, b);
             }

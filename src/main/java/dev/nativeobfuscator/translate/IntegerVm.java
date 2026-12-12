@@ -835,8 +835,19 @@ public final class IntegerVm {
             int right = foldedRight >= 0 ? foldedRight : op.pops > 1 ? base + 1 : 0;
             int operand = instruction.operand();
             if (program.exceptions().covers(pc)) faultLocations[pc] = lowered.size();
+            int destination = op.pushes == 0 ? 0 : base;
+            // The store consumes the only copy of the result. Keep its own entry when
+            // control can enter there or when the producer needs a distinct fault state.
+            if (op.pushes == 1 && !op.canThrow() && !op.stackPermutation() && pc + 1 < source.size()
+                    && !entryTargets.get(pc + 1) && !program.referenceCleanups().containsKey(pc + 1)) {
+                var next = source.get(pc + 1);
+                if (localStore(next.op())) {
+                    destination = next.operand();
+                    pc++;
+                }
+            }
             switch (op) {
-                case LOAD, LONG_LOAD, FLOAT_LOAD, DOUBLE_LOAD -> move(lowered, top, operand);
+                case LOAD, LONG_LOAD, FLOAT_LOAD, DOUBLE_LOAD -> move(lowered, destination, operand);
                 case STORE, LONG_STORE, FLOAT_STORE, DOUBLE_STORE -> move(lowered, operand, left);
                 case INCREMENT -> lowered.add(new RegisterInstruction(op, operand & 65535, 0, 0, (short)(operand >>> 16)));
                 case NOP, POP, POP2 -> { }
@@ -850,7 +861,7 @@ public final class IntegerVm {
                 case DUP2, DUP2_X1, DUP2_X2 -> duplicateRegisters(lowered, base, top, 2);
                 case STATIC_MEMBER -> lowered.add(new RegisterInstruction(op, top - members.site(operand).pops(), 0, 0, operand));
                 case ARRAY_ACCESS -> lowered.add(new RegisterInstruction(op, top - arrays.site(operand).pops(), 0, 0, operand));
-                default -> lowered.add(new RegisterInstruction(op, op.pushes == 0 ? 0 : base, left, right, operand));
+                default -> lowered.add(new RegisterInstruction(op, destination, left, right, operand));
             }
         }
         // Some JVM instructions disappear and some expand to a sequence of register moves.
@@ -868,6 +879,10 @@ public final class IntegerVm {
 
     private static boolean localLoad(Op op) {
         return op == Op.LOAD || op == Op.LONG_LOAD || op == Op.FLOAT_LOAD || op == Op.DOUBLE_LOAD;
+    }
+
+    private static boolean localStore(Op op) {
+        return op == Op.STORE || op == Op.LONG_STORE || op == Op.FLOAT_STORE || op == Op.DOUBLE_STORE;
     }
 
     private static void move(List<RegisterInstruction> output, int destination, int source) {
