@@ -236,3 +236,24 @@ method selection, input checksum checks, and paired samples. The report keeps
 `new-vm` as the stack result and adds `register-vm` and `dual-vm`. Each entry
 includes JAR size and ratios to stack, direct JNI, and Java. Omit `--baseline`
 to run only the candidate modes and their references.
+
+### Stack superinstruction follow-up
+
+A Linux ARM64 run compared the stack VM at `a365581` with the seeded
+superinstructions and instruction word encoding at `cece663`. The run used
+Temurin 21.0.13.1, GCC 16.2.1, CPU affinity 4–7, and the full sampling profile
+of 12 forks, five warmups, and seven trials of 262,144 calls. The benchmark
+matched the JVM probe and timed checksums in every case.
+
+| Fixture | Original stack VM | Updated stack VM | Register VM | Dual VM | Direct JNI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Branch loop | 488.315 | 316.008 | 407.627 | 368.120 | 43.704 |
+| Switch | — | 52.141 | 85.984 | 73.500 | 13.675 |
+| Mixed long | — | 58.372 | 91.104 | 73.328 | 12.295 |
+
+Values are median nanoseconds per call. The paired branch loop median ratio
+was 0.646× the original stack VM. Its protected JAR grew from 14,131 to
+14,464 bytes. The runner uses the old distribution for the branch loop.
+Across the three fixtures, the updated stack VM took 3.71–7.21× as long as
+direct JNI by paired median ratios. These results describe the measured
+kernels on this host.

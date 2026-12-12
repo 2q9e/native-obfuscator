@@ -2,6 +2,23 @@
 
 **Scope.** Public JVMTP material reviewed December 10, 2026, compared with the Native Obfuscator checkout updated the same day. JVMTP entries below describe vendor documentation or vendor tests. Native Obfuscator entries describe checked-in code and test records. An undocumented feature is unknown. No JVMTP binary was run for this report.
 
+## Follow-up implementation
+
+The stack VM now uses method-specific superinstructions for short verified
+arithmetic sequences. Both interpreters store opcode and operand words in a
+seeded order with a position-dependent mask. Tigress documents similar
+instruction fusion. JVMTP documents operand encoding and fusion, and xVMP
+describes per-block encryption. Our encoding is reversible using parameters
+in the generated interpreter. [Tigress Virtualize](https://tigress.wtf/virtualize.html) ·
+[JVMTP features][features] · [xVMP paper](https://doi.org/10.1109/SANER56733.2023.00082)
+
+The VM also uses the JNI backend's opt-in policy for eligible third-party
+dynamic call sites and constants. The differential fixture exercises lazy
+linkage, mutable call sites, reference identity, and failure replay in all
+three modes. See the [VM guide](usage.md#native-numeric-vm) and the
+[stack benchmark follow-up](../benchmarks/README.md#stack-superinstruction-follow-up)
+for the current implementation and measurements.
+
 ## Summary
 
 - **JVMTP has the broader publicly documented VM and dynamic call support.** It advertises encrypted stack and register interpreters, dual execution, and a test on a JAR processed by Zelix KlassMaster (ZKM). Our experimental interpreter covers bounded static numeric kernels, with stack, register and dual modes plus deterministic per-build method selection. Our ordinary JNI backend handles a wider set of Java operations than that VM does, including selected standard dynamic sites. (JVMTP, n.d.-a, n.d.-b.) [Vendor features][features] · [Vendor benchmarks][benchmarks] · [Our VM](usage.md#optional-integer-vm) · [Our JNI coverage](native-coverage.md)

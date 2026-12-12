@@ -67,8 +67,9 @@ def build_artifact(runner, command, source, directory, selector, vm_seed, zig, v
     require(selected == {selector} and virtualized == ({selector} if vm_seed is not None else set()),
             f"Unexpected native or VM selection for {selector}. See {directory / 'harden'}.*")
     if vm_mode is not None:
+        mode_reasons = {f"{label} virtual machine ({vm_mode})" for label in ("integer", "numeric")}
         require(any(row.get("result") == "native-vm-selected" and row.get("method") == selector
-                    and row.get("reason") == f"integer virtual machine ({vm_mode})" for row in decisions),
+                    and row.get("reason") in mode_reasons for row in decisions),
                 f"Build did not select {vm_mode} for {selector}. See {directory / 'harden'}.*")
     verification = final.get("verification", {})
     artifact_hash = digest(artifact)
