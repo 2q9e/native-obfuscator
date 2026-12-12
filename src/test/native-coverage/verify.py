@@ -69,6 +69,8 @@ assert selected == expected, {"unexpected": sorted(selected - expected), "missin
 bridge_surface = {d["method"].split("#")[1].split("(")[0]: d["jvmBridges"] for d in decisions
                   if d.get("result") == "selected" and d["method"] not in utilities}
 assert bridge_surface["covFields"] == {"methods": 0, "instructions": 0, "operations": {}}, bridge_surface["covFields"]
+for direct_call in ("covSameClassSubtype", "covSameClassInterfaceChoice"):
+    assert bridge_surface[direct_call] == {"methods": 0, "instructions": 0, "operations": {}}, bridge_surface[direct_call]
 assert bridge_surface["covExternalSystemField"] == {
     "methods": 1, "instructions": 2, "operations": {"fieldAccesses": 1}}, bridge_surface["covExternalSystemField"]
 assert bridge_surface["covDirectTypeTests"]["methods"] == 0, bridge_surface["covDirectTypeTests"]
@@ -103,7 +105,7 @@ assert synchronized_declarations == {"covStaticMonitor", "covInstanceMonitor", "
 retained = {d["method"].split("#")[1].split("(")[0]: d["reason"] for d in decisions if d.get("result") == "retained"}
 serialization_retained = {"rejectDefaultPrivate", "rejectDefaultInherited", "rejectDefaultExternal",
                           "rejectDefaultPlatformDirect", "rejectDefaultPlatformIndirect"}
-assert set(retained) == {"rejectRawCall", "rejectDirectHierarchy", "rejectUnknownHierarchy",
+assert set(retained) == {"rejectRawCall", "rejectUnknownHierarchy",
                          "rejectLongAllocation", "rejectMalformedLambdaLayout", "rejectSplitAllocation",
                          "rejectUnknownReturn", "rejectUnknownField"} | serialization_retained, retained
 for method in serialization_retained:
@@ -115,7 +117,6 @@ for owner, method in (("DefaultPrivate", "rejectDefaultPrivate"), ("PlatformDefa
     strict_decision = json.loads(strict.stdout)
     assert strict_decision["result"] == "rejected", strict.stdout
     assert strict_decision["reason"] == retained[method], strict.stdout
-assert "bytecode verification failed" in retained["rejectDirectHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownHierarchy"]
 assert "bytecode verification failed" in retained["rejectUnknownReturn"]
 assert "bytecode verification failed" in retained["rejectUnknownField"]
@@ -242,6 +243,7 @@ for outcome in ("interned-literal:true", "class-literals:true", "literal-loop:81
                 "constructor-dynamic:dynamic:null/-9223372036854775798/1223",
                 "constructor-array:array", "reference-monitor:true/true", "nested-monitor:true", "nested-construction:nested",
                 "subtype-returns:true/true/true", "subtype-fields:true", "subtype-null-fields:true",
+                "same-class-subtype:15", "same-class-interface-choice:13/23/-1",
                 "platform-call:3/[7, 3, 1]", "platform-assignments:true", "unknown-call:last", "unknown-assignments:true",
                 "conditional-allocation:7/9", "branch-allocation:-1/64/52/52266",
                 "array-initializer:ok", "field-receiver:19", "fixed-arrays:127/0/true/5/false",

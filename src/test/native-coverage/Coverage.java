@@ -306,6 +306,10 @@ public class Coverage {
     private static int covInterfaceChoiceArgument(boolean first, FirstMetric left, SecondMetric right) {
         return MetricSink.read(first ? left : right);
     }
+    private static int localAcceptsMetric(LeftMetric metric) { return metric == null ? -1 : metric.metric(); }
+    private static int covSameClassInterfaceChoice(boolean first, FirstMetric left, SecondMetric right) {
+        return localAcceptsMetric(first ? left : right);
+    }
     private static RightMetric covInterfaceChoiceReturn(boolean first, FirstMetric left, SecondMetric right) {
         return first ? left : right;
     }
@@ -365,7 +369,7 @@ public class Coverage {
         return chooseLeft ? left : right;
     }
     private static int localAcceptsParent(VirtualPeer peer) { return peer.scale(5); }
-    private static int rejectDirectHierarchy(VirtualChild peer) { return localAcceptsParent(peer); }
+    private static int covSameClassSubtype(VirtualChild peer) { return localAcceptsParent(peer); }
     public static void covPlatformArgument(ArrayList<Integer> values) { Collections.reverse(values); }
     public static int covPlatformReceiver(ArrayList<Integer> values) {
         Collection<Integer> receiver = values;
@@ -888,6 +892,9 @@ public class Coverage {
                 + covInterfaceChoiceElement(false, new FirstMetric[][]{firstMetrics}, new SecondMetric[][]{secondMetrics}) + "/"
                 + covInterfaceChoiceLoop(firstMetric, secondMetric, 2049);
         });
+        show(() -> "same-class-interface-choice:" + covSameClassInterfaceChoice(true, firstMetric, secondMetric)
+            + "/" + covSameClassInterfaceChoice(false, firstMetric, secondMetric)
+            + "/" + covSameClassInterfaceChoice(false, firstMetric, null));
         show(() -> covInterfaceChoiceDispatch(false, firstMetric, null));
         show(() -> covPlatformInterfaceChoice(false, "yes", new StringBuilder("joined")));
         var dispatch = new SuperDispatch();
@@ -918,7 +925,7 @@ public class Coverage {
             + "/" + (covHierarchyJoin(false, inherited, defaultDispatch) == defaultDispatch)
             + "/" + (covHierarchyAlternatives(true, inherited, overrideDispatch) == inherited)
             + "/" + (covHierarchyAlternatives(false, inherited, overrideDispatch) == overrideDispatch));
-        show(() -> rejectDirectHierarchy(new VirtualChild()));
+        show(() -> "same-class-subtype:" + covSameClassSubtype(new VirtualChild()));
         show(() -> {
             var values = new ArrayList<>(List.of(1, 3, 7));
             covPlatformArgument(values);

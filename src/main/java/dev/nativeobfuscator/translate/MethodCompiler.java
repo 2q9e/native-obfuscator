@@ -768,10 +768,10 @@ public final class MethodCompiler {
             int start = 0;
             if (instruction instanceof MethodInsnNode call) {
                 boolean constructor = call.getOpcode() == INVOKESPECIAL && call.name.equals("<init>");
-                if (!constructor && !JvmBridges.usesCallBridge(owner, call)) return super.naryOperation(instruction, values);
+                if (!constructor && !JvmBridges.supportsCall(call)) return super.naryOperation(instruction, values);
                 parameters = Type.getArgumentTypes(call.desc);
                 if (call.getOpcode() != INVOKESTATIC) receiver = Type.getObjectType(call.owner);
-                if (call.getOpcode() == INVOKESPECIAL) {
+                if (call.getOpcode() == INVOKESPECIAL && (constructor || JvmBridges.usesCallBridge(owner, call))) {
                     start = 1;
                     if (!constructor) {
                         validateSpecialCall(call, values.getFirst());
@@ -790,6 +790,8 @@ public final class MethodCompiler {
             for (int i = start; i < values.size(); i++) {
                 Type expected = i < firstArgument ? receiver : parameters[i - firstArgument];
                 BasicValue value = values.get(i);
+                // Direct JNI calls pass reference handles unchanged, so a proof for every
+                // incoming type is sufficient even when the common frame type is too broad.
                 BasicValue operand = widenReference(instruction, value, expected);
                 if (operand == value) continue;
                 if (checked == null) checked = new ArrayList<>(values);
