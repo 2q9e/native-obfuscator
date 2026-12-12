@@ -1,6 +1,8 @@
 package dev.nativeobfuscator;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -27,6 +30,8 @@ final class Archive {
     private static final long TOTAL_LIMIT = 384L * 1024 * 1024;
     private static final int ENTRY_COUNT_LIMIT = 30_000;
     private static final int ZIP_NAME_LIMIT = 0xffff;
+    private static final int ZIP_BUFFER_SIZE = 64 * 1024;
+    private static final Pattern SIGNED_ENTRY = Pattern.compile("META-INF/([^/]+\\.(SF|RSA|DSA|EC)|SIG-[^/]+)");
     // The writer emits each name twice. Allow for DEFLATE expansion, ZIP64 records and timestamps.
     static final long FILE_SIZE_LIMIT = TOTAL_LIMIT + TOTAL_LIMIT / 100
         + ENTRY_COUNT_LIMIT * (2L * ZIP_NAME_LIMIT + 256) + 1024;
@@ -69,14 +74,12 @@ final class Archive {
                 String name = entry.getName();
                 checkName(name);
                 if (files.containsKey(name)) throw new IOException("Duplicate JAR entry " + name);
-                if (rejectSigned && name.toUpperCase(Locale.ROOT).matches("META-INF/([^/]+\\.(SF|RSA|DSA|EC)|SIG-[^/]+)"))
+                if (rejectSigned && SIGNED_ENTRY.matcher(name.toUpperCase(Locale.ROOT)).matches())
                     throw new IOException("Signed input JAR must be supplied before signing: " + name);
                 checkExpandedSize(name, entry.getSize(), total);
                 additionalCheck.accept(name, entry.getSize());
                 try (var input = zip.getInputStream(entry)) {
-                    byte[] data = input.readNBytes((int) entry.getSize() + 1);
-                    if (data.length != entry.getSize())
-                        throw new IOException("Invalid expanded entry size: " + name);
+                    byte[] data = readEntry(input, name, (int) entry.getSize());
                     var crc = new CRC32();
                     crc.update(data);
                     if (crc.getValue() != entry.getCrc()) throw new IOException("Entry CRC mismatch: " + name);
@@ -90,15 +93,39 @@ final class Archive {
         return new ReadJar(files, Set.copyOf(storedNestedJars));
     }
 
-    static void checkName(String name) throws IOException {
-        if (name == null || name.length() > ZIP_NAME_LIMIT) throw new IOException("Unsafe JAR entry name");
-        String path = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
-        for (String component : path.split("/", -1)) {
-            if (component.isEmpty() || component.equals(".") || component.equals("..")
-                || component.indexOf('\\') >= 0 || component.indexOf(':') >= 0
-                || component.chars().anyMatch(Character::isISOControl))
-                throw new IOException("Unsafe JAR entry name");
+    private static byte[] readEntry(InputStream input, String name, int size) throws IOException {
+        if (size <= ZIP_BUFFER_SIZE) {
+            byte[] data = new byte[size];
+            if (input.readNBytes(data, 0, size) == size && input.read() == -1) return data;
+        } else {
+            // Grow with the input so a false size in a JAR header cannot force a large allocation.
+            byte[] data = input.readNBytes(size + 1);
+            if (data.length == size) return data;
         }
+        throw new IOException("Invalid expanded entry size: " + name);
+    }
+
+    static void checkName(String name) throws IOException {
+        if (name == null || name.isEmpty() || name.length() > ZIP_NAME_LIMIT)
+            throw new IOException("Unsafe JAR entry name");
+        int end = name.endsWith("/") ? name.length() - 1 : name.length();
+        int start = 0;
+        for (int i = 0; i < end; i++) {
+            char c = name.charAt(i);
+            if (c == '/') {
+                checkComponent(name, start, i);
+                start = i + 1;
+            } else if (c == '\\' || c == ':' || Character.isISOControl(c)) {
+                throw new IOException("Unsafe JAR entry name");
+            }
+        }
+        checkComponent(name, start, end);
+    }
+
+    private static void checkComponent(String name, int start, int end) throws IOException {
+        int length = end - start;
+        if (length == 0 || (length <= 2 && name.charAt(start) == '.' && (length == 1 || name.charAt(start + 1) == '.')))
+            throw new IOException("Unsafe JAR entry name");
     }
 
     static void checkEntryCount(int existing, int additional) throws IOException {
@@ -111,6 +138,9 @@ final class Archive {
     }
 
     private static void checkNameEncoding(String name) throws IOException {
+        int ascii = 0;
+        while (ascii < name.length() && name.charAt(ascii) <= 0x7f) ascii++;
+        if (ascii == name.length()) return;
         try {
             if (StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(name)).remaining() > ZIP_NAME_LIMIT)
                 throw new IOException("JAR entry name exceeds ZIP size limit");
@@ -157,7 +187,8 @@ final class Archive {
         try {
             MessageDigest digest = recordDigest ? sha256() : null;
             try (var fileStream = Files.newOutputStream(temporary);
-                 var zip = new ZipOutputStream(digest == null ? fileStream : new DigestOutputStream(fileStream, digest))) {
+                 var zip = new ZipOutputStream(new BufferedOutputStream(
+                     digest == null ? fileStream : new DigestOutputStream(fileStream, digest), ZIP_BUFFER_SIZE))) {
                 for (var file : files.entrySet()) {
                     ZipEntry entry = new ZipEntry(file.getKey());
                     entry.setTimeLocal(LocalDateTime.of(1980, 1, 1, 0, 0));

@@ -48,7 +48,12 @@ public final class ArchiveLimitsTest {
 
     private static void checkRoundTripAndPreservation(Path output) throws Exception {
         String longName = "\u00e9".repeat(32_700) + "x";
-        Map<String, byte[]> entries = Map.of("folder/", EMPTY, "folder/file", new byte[] {1, 2}, longName, EMPTY);
+        byte[] small = new byte[64 * 1024];
+        byte[] large = new byte[small.length + 1];
+        Arrays.fill(small, (byte) 1);
+        Arrays.fill(large, (byte) 2);
+        Map<String, byte[]> entries = Map.of("folder/", EMPTY, "folder/file", new byte[] {1, 2},
+            "folder/small.bin", small, "folder/large.bin", large, longName, EMPTY);
         Archive.write(entries, output);
         Map<String, byte[]> restored = Archive.read(output);
         if (!entries.keySet().equals(restored.keySet())) throw new AssertionError("Round trip changed entry names");
@@ -58,7 +63,10 @@ public final class ArchiveLimitsTest {
         }
 
         byte[] original = Files.readAllBytes(output);
-        reject("Unsafe JAR entry name", () -> Archive.write(Map.of("../outside", EMPTY), output));
+        for (String name : new String[]{"../outside", "a/../b", "./inside", "a//b", "a//", "/", "a\\b",
+                "a:b", "a/\u009fb"}) {
+            reject("Unsafe JAR entry name", () -> Archive.write(Map.of(name, EMPTY), output));
+        }
         String overlongName = "\u00e9".repeat(32_768);
         reject("name exceeds ZIP size limit", () -> Archive.write(Map.of(overlongName, EMPTY), output));
         reject("Invalid UTF-8", () -> Archive.write(Map.of("\ud800", EMPTY), output));
