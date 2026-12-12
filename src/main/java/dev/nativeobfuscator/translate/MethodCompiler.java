@@ -1104,22 +1104,27 @@ public final class MethodCompiler {
 
     private static void emitReferenceResult(StringBuilder code, String destination, String call,
                                             Supplier<String> failure, ReferenceResult references) {
+        emitReferenceResult(code, destination, call, failure, references, references == ReferenceResult.FRAMED ? 1 : 0);
+    }
+
+    private static void emitReferenceResult(StringBuilder code, String destination, String call,
+                                            Supplier<String> failure, ReferenceResult references, int frameCapacity) {
         String retain = "remember_local(owned, &owned_count, " + destination + ", declaring);";
-        if (references != ReferenceResult.FRAMED) {
+        if (frameCapacity == 0) {
             line(code, destination + " = " + call + ";");
             pending(code, failure);
             if (references == ReferenceResult.OWNED) line(code, retain);
             return;
         }
-        // A handler can resume in this invocation. Discard any temporary
-        // references from a failed call while keeping earlier handles valid.
+        // Drop temporaries from failed calls before resuming in a handler. On success
+        // only the result escapes the frame, including when the call returns an input handle.
         line(code, "{");
-        line(code, "if ((*env)->PushLocalFrame(env, 1) < 0) { " + failure.get() + " }");
+        line(code, "if ((*env)->PushLocalFrame(env, " + frameCapacity + ") < 0) { " + failure.get() + " }");
         line(code, "jobject result = " + call + ";");
         line(code, "if ((*env)->ExceptionCheck(env)) { (void)(*env)->PopLocalFrame(env, NULL); "
             + failure.get() + " }");
         line(code, destination + " = (*env)->PopLocalFrame(env, result);");
-        line(code, retain);
+        if (references != ReferenceResult.UNTRACKED) line(code, retain);
         pending(code, failure);
         line(code, "}");
     }
@@ -1343,17 +1348,9 @@ public final class MethodCompiler {
             String ready = intrinsic == null ? null : lookups.intrinsicSlot(instructionIndex);
             if (ready != null) {
                 line(code, "if (" + ready + (guard == null ? "" : " && " + guard) + ") {");
-                boolean jniEnv = custom != null && custom.jniEnv();
-                if (jniEnv)
-                    line(code, "    if ((*env)->PushLocalFrame(env, 16) < 0) { " + failure.get() + " }");
-                intrinsic.lines().forEach(statement -> line(code, "    " + statement));
-                if (jniEnv) {
-                    // PopLocalFrame is allowed with a pending exception. Drop the hook's local
-                    // references before handing that exception to the original call site's handlers.
-                    line(code, "    jboolean intrinsic_pending = (*env)->ExceptionCheck(env);");
-                    line(code, "    (*env)->PopLocalFrame(env, NULL);");
-                    line(code, "    if (intrinsic_pending) { " + failure.get() + " }");
-                }
+                if (custom == null) intrinsic.lines().forEach(statement -> line(code, "    " + statement));
+                else emitCustomIntrinsic(code, intrinsic, Type.getReturnType(insn.desc), firstArgument,
+                    custom.jniEnv(), references, failure);
                 line(code, "} else {");
             }
             // The first successful call at each loop site performs JVM linkage and class initialization.
@@ -1409,10 +1406,25 @@ public final class MethodCompiler {
             if (isNarrow(type)) guards.add(value + " == " + argument);
             call.append(argument);
         }
-        call.append(')');
-        Type result = Type.getReturnType(descriptor);
-        String assignment = stack(firstArgument) + "." + field(result) + " = " + narrowed(result, call.toString()) + ";";
-        return new PrimitiveIntrinsics.Lowering(assignment, guards.isEmpty() ? null : String.join(" && ", guards));
+        return new PrimitiveIntrinsics.Lowering(call.append(')').toString(),
+            guards.isEmpty() ? null : String.join(" && ", guards));
+    }
+
+    private static void emitCustomIntrinsic(StringBuilder code, String call, Type result, int firstArgument,
+                                            boolean jniEnv, ReferenceResult references, Supplier<String> failure) {
+        String destination = stack(firstArgument) + "." + field(result);
+        if (jniEnv && isReferenceType(result)) {
+            emitReferenceResult(code, destination, call, failure, references, 16);
+            return;
+        }
+        if (jniEnv) line(code, "    if ((*env)->PushLocalFrame(env, 16) < 0) { " + failure.get() + " }");
+        // Hooks without a JNIEnv can return borrowed handles. Their original ownership stays intact.
+        line(code, "    " + (result.getSort() == Type.VOID ? call : destination + " = " + narrowed(result, call)) + ";");
+        if (jniEnv) {
+            line(code, "    jboolean intrinsic_pending = (*env)->ExceptionCheck(env);");
+            line(code, "    (void)(*env)->PopLocalFrame(env, NULL);");
+            line(code, "    if (intrinsic_pending) { " + failure.get() + " }");
+        }
     }
 
     private static String integerIntrinsic(MethodInsnNode call, int firstArgument) {

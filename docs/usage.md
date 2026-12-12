@@ -321,31 +321,43 @@ which constructors are eligible before building.
 ## Custom C intrinsics
 
 `--native-intrinsics PATH` loads a local JSON manifest and its sibling C source.
-The manifest maps exact static primitive method signatures to C function names:
+The manifest maps exact external static method signatures to C function names.
+Parameters can be primitives, objects, or arrays. Results also support `void`.
 
 ```json
 {
   "source": "intrinsics.c",
   "mappings": {
     "example/MathOps#mix(II)I": "native_mix",
-    "example/MathOps#checked(I)I": {"function": "native_checked", "jniEnv": true}
+    "example/MathOps#checked(I)I": {"function": "native_checked", "jniEnv": true},
+    "example/ArrayOps#transform([I)[I": {"function": "native_transform", "jniEnv": true}
   }
 }
 ```
 
-The C function must use the matching JNI primitive signature, such as
-`static jint native_mix(jint left, jint right)`. The CLI checks the ABI at C
-compile time, limits manifest and source sizes, and binds both files to staged
-verification with a SHA-256 fingerprint. The source must be self-contained;
-preprocessor directives and includes are rejected. Only exact `INVOKESTATIC`
-calls with a mapped owner, name, and descriptor use the intrinsic. Java keeps
-class initialization and the first call through a bridge, preserving normal
-linkage and initialization behavior.
+The C function must use matching JNI types. For example, use
+`static jint native_mix(jint left, jint right)` or
+`static jintArray native_transform(JNIEnv *env, jintArray values)`. Use
+`jobject` for object types and `jobjectArray` for object and multidimensional
+arrays. The generated C checks the function prototype at compile time. The
+hook must return a reference of the declared Java type. The CLI bounds the
+manifest and source sizes and binds both files to staged verification with a
+SHA-256 fingerprint. It accepts self-contained C source without preprocessor
+directives or includes.
+
+An eligible external `INVOKESTATIC` call inside a loop first uses a Java
+bridge. After a successful call, subsequent executions of the same site in
+that invocation can use the hook. The JVM performs linkage and class
+initialization through the bridge. Cold calls and Integer VM calls use their
+normal linkage paths.
 
 Set `jniEnv` to `true` in a mapping object to pass `JNIEnv *` as the first C
 parameter, for example `static jint native_checked(JNIEnv *env, jint value)`.
 The translator gives the call a local reference frame and sends pending Java
-exceptions through the original call site's exception handlers.
+exceptions through the original call site's exception handlers. It promotes
+the returned reference to the caller's frame and releases the temporary
+references. Hooks without `JNIEnv *` can return references they borrow from
+the inputs.
 
 Keep the manifest and source beside each other, and provide the same files and
 `--native-intrinsics` option to `harden`, `verify`, and `apply`. Treat the C

@@ -30,6 +30,8 @@ public final class CustomIntrinsics {
     private static final int MAX_SOURCE_BYTES = 512 * 1024;
     private static final int MAX_MAPPINGS = 128;
     private static final int MAX_SIGNATURE_LENGTH = 512;
+    private static final int MAX_JVM_SLOTS = 255;
+    private static final int MAX_ARRAY_DIMENSIONS = 255;
     private static final Pattern SOURCE_NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,123}\\.c");
     private static final Pattern C_IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,62}");
     private static final Set<String> C_KEYWORDS = Set.of("auto", "break", "case", "char", "const", "continue",
@@ -37,8 +39,7 @@ public final class CustomIntrinsics {
         "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
         "switch", "typedef", "union", "unsigned", "void", "volatile", "while");
     private static final String JVM_NAME = "[A-Za-z_$][A-Za-z0-9_$]*";
-    private static final Pattern METHOD = Pattern.compile(JVM_NAME + "(?:/" + JVM_NAME + ")*#" + JVM_NAME
-        + "(\\([ZBCSIJFD]*\\)[ZBCSIJFD])");
+    private static final Pattern METHOD_PREFIX = Pattern.compile(JVM_NAME + "(?:/" + JVM_NAME + ")*#" + JVM_NAME + "\\(");
     private static final Pattern PREPROCESSOR = Pattern.compile("#|%:|\\?\\?[=/]|\\\\\\h*[\\r\\n]|\\b(?:_Pragma|__pragma)\\b");
 
     record Mapping(String function, boolean jniEnv) {}
@@ -94,14 +95,16 @@ public final class CustomIntrinsics {
             String descriptor = key.substring(key.indexOf('('));
             Type[] arguments = Type.getArgumentTypes(descriptor);
             checked.append("_Static_assert(_Generic(&").append(mapping.function()).append(", ")
-                .append(MethodCompiler.jni(Type.getReturnType(descriptor))).append(" (*)(");
+                .append(jniType(Type.getReturnType(descriptor))).append(" (*)(");
             if (mapping.jniEnv()) checked.append("JNIEnv *");
             else if (arguments.length == 0) checked.append("void");
             for (int i = 0; i < arguments.length; i++) {
                 if (i > 0 || mapping.jniEnv()) checked.append(", ");
-                checked.append(MethodCompiler.jni(arguments[i]));
+                checked.append(jniType(arguments[i]));
             }
-            checked.append("): 1, default: 0), \"Custom intrinsic signature mismatch for ").append(key).append("\");\n");
+            // JVM class names in descriptors can include characters with meaning in a C literal.
+            String diagnostic = key.replaceAll("[^A-Za-z0-9_$#()/;\\[\\]]", "_");
+            checked.append("): 1, default: 0), \"Custom intrinsic signature mismatch for ").append(diagnostic).append("\");\n");
         });
         return new CustomIntrinsics(mappings, checked.toString(), fingerprint(configBytes, sourceBytes));
     }
@@ -115,8 +118,15 @@ public final class CustomIntrinsics {
     }
 
     Mapping mapping(MethodInsnNode call) {
-        if (call.getOpcode() != INVOKESTATIC || call.itf) return null;
+        if (call.getOpcode() != INVOKESTATIC) return null;
         return mappings.get(call.owner + "#" + call.name + call.desc);
+    }
+
+    private static String jniType(Type type) {
+        if (type.getSort() != Type.ARRAY) return MethodCompiler.jni(type);
+        Type element = type.getElementType();
+        if (type.getDimensions() != 1 || element.getSort() == Type.OBJECT) return "jobjectArray";
+        return MethodCompiler.jni(element) + "Array";
     }
 
     private static Map<String, Mapping> readMappings(JsonReader reader) throws IOException {
@@ -126,11 +136,7 @@ public final class CustomIntrinsics {
             if (entries.size() == MAX_MAPPINGS) throw new IOException("Too many custom intrinsic mappings");
             String method = reader.nextName();
             if (method.length() > MAX_SIGNATURE_LENGTH) throw new IOException("Custom intrinsic signature exceeds size limit");
-            var signature = METHOD.matcher(method);
-            if (!signature.matches()) throw new IOException("Invalid custom intrinsic primitive method signature: " + method);
-            int slots = 0;
-            for (Type argument : Type.getArgumentTypes(signature.group(1))) slots += argument.getSize();
-            if (slots > 255) throw new IOException("Custom intrinsic method exceeds JVM argument slots: " + method);
+            validateSignature(method);
             Mapping mapping = readMapping(reader);
             String function = mapping.function();
             if (!C_IDENTIFIER.matcher(function).matches() || C_KEYWORDS.contains(function))
@@ -140,6 +146,51 @@ public final class CustomIntrinsics {
         }
         reader.endObject();
         return entries;
+    }
+
+    private static void validateSignature(String method) throws IOException {
+        var prefix = METHOD_PREFIX.matcher(method);
+        if (!prefix.lookingAt()) throw invalidSignature(method);
+        int cursor = prefix.end();
+        int slots = 0;
+        while (cursor < method.length() && method.charAt(cursor) != ')') {
+            char kind = method.charAt(cursor);
+            cursor = fieldEnd(method, cursor);
+            slots += kind == 'J' || kind == 'D' ? 2 : 1;
+        }
+        int result = cursor + 1;
+        if (result >= method.length()) throw invalidSignature(method);
+        int end = method.charAt(result) == 'V' ? result + 1 : fieldEnd(method, result);
+        if (end != method.length()) throw invalidSignature(method);
+        if (slots > MAX_JVM_SLOTS) throw new IOException("Custom intrinsic method exceeds JVM argument slots: " + method);
+    }
+
+    private static int fieldEnd(String method, int start) throws IOException {
+        int cursor = start;
+        while (cursor < method.length() && method.charAt(cursor) == '[') cursor++;
+        if (cursor - start > MAX_ARRAY_DIMENSIONS)
+            throw new IOException("Custom intrinsic type exceeds JVM array dimensions: " + method);
+        if (cursor == method.length()) throw invalidSignature(method);
+        char kind = method.charAt(cursor++);
+        if ("ZBCSIJFD".indexOf(kind) >= 0) return cursor;
+        if (kind != 'L') throw invalidSignature(method);
+
+        int component = cursor;
+        for (; cursor < method.length(); cursor++) {
+            char ch = method.charAt(cursor);
+            if (ch == '/' || ch == ';') {
+                if (cursor == component) throw invalidSignature(method);
+                if (ch == ';') return cursor + 1;
+                component = cursor + 1;
+            } else if (ch == '.' || ch == '[' || ch == 0) {
+                throw invalidSignature(method);
+            }
+        }
+        throw invalidSignature(method);
+    }
+
+    private static IOException invalidSignature(String method) {
+        return new IOException("Invalid custom intrinsic method signature: " + method);
     }
 
     private static Mapping readMapping(JsonReader reader) throws IOException {
