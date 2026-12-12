@@ -151,6 +151,16 @@ static bool hasRequiredMixOperands(const llvm::BinaryOperator &Operation) {
            llvm::isGuaranteedNotToBeUndefOrPoison(Operation.getOperand(0))));
 }
 
+static bool canPreserveExactShift(const llvm::BinaryOperator &Operation) {
+  if ((Operation.getOpcode() != llvm::Instruction::LShr &&
+       Operation.getOpcode() != llvm::Instruction::AShr) ||
+      !Operation.getType()->isIntegerTy() || !Operation.isExact())
+    return false;
+  auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Operation.getOperand(1));
+  return Count && !Count->isZero() &&
+         Count->getZExtValue() < Operation.getType()->getScalarSizeInBits();
+}
+
 static llvm::Value *absorbProductCorrection(llvm::BinaryOperator &Original,
                                             llvm::BinaryOperator &Correction) {
   if (!Original.hasOneUse())
@@ -189,7 +199,7 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
                          const llvm::BinaryOperator &Operation,
                          llvm::Value *Left, llvm::Value *Right,
                          uint64_t &State) {
-  auto *Type = llvm::cast<llvm::IntegerType>(Operation.getType());
+  auto *Type = Operation.getType();
   bool Alternate = nextRandom(State) & 1;
 
   // Each identity is an equality on N-bit words, with arithmetic modulo 2^N.
@@ -224,7 +234,7 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
         Multiplier && !Multiplier->isZero())
       return buildConstantProduct(Builder, Right, Multiplier, State);
     if (Alternate) {
-      unsigned Width = Type->getBitWidth();
+      unsigned Width = Type->getScalarSizeInBits();
       auto Mask = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Width);
       Mask.clearBit(0);
       if (Mask.isZero())
@@ -232,7 +242,7 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
       return buildSplitProduct(Builder, Left, Right, Mask);
     }
     return buildOffsetProduct(Builder, Left, Right,
-                              encodingFactor(Type->getBitWidth(), State),
+                              encodingFactor(Type->getScalarSizeInBits(), State),
                               "native.mix");
   }
   case llvm::Instruction::And: {
@@ -266,15 +276,32 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
   case llvm::Instruction::Shl:
   case llvm::Instruction::LShr:
   case llvm::Instruction::AShr: {
-    auto Bits = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Type->getBitWidth());
-    if (Bits.isZero())
-      Bits.setAllBits();
-    auto *Mask = llvm::ConstantInt::get(Type, Bits);
     auto Opcode = Operation.getOpcode();
+    unsigned Width = Type->getScalarSizeInBits();
+    auto Bits = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Width);
+    bool Exact = Opcode != llvm::Instruction::Shl && Operation.isExact();
+    if (Exact) {
+      unsigned Count = llvm::cast<llvm::ConstantInt>(Right)->getZExtValue();
+      // Keep the bits that exact tests unchanged so the masked shift has
+      // the same poison condition as the original.
+      Bits.clearLowBits(Count);
+      if (Bits.isZero())
+        Bits.setBit(Width - 1);
+    } else if (Bits.isZero()) {
+      Bits.setAllBits();
+    }
+    auto *Mask = llvm::ConstantInt::get(Type, Bits);
     auto *Masked = Builder.CreateXor(Left, Mask, "native.mix.masked");
-    // A bit shift distributes over XOR, including replicated sign bits.
-    // Both shifts preserve poison for a count outside the operand width.
-    auto *Shifted = Builder.CreateBinOp(Opcode, Masked, Right, "native.mix.shifted");
+    llvm::Value *Shifted;
+    if (Exact) {
+      // The builder's constant folder can drop exact on constant operands.
+      Shifted = Builder.Insert(llvm::BinaryOperator::CreateExact(Opcode, Masked, Right),
+                               "native.mix.shifted");
+    } else {
+      Shifted = Builder.CreateBinOp(Opcode, Masked, Right, "native.mix.shifted");
+    }
+    // Shifts distribute over XOR in each lane, including sign extension.
+    // Retaining the count preserves poison for out-of-range lanes.
     auto *Correction = Builder.CreateBinOp(Opcode, Mask, Right, "native.mix.correction");
     return Builder.CreateXor(Shifted, Correction);
   }
@@ -350,20 +377,23 @@ bool rewriteIntegerOperations(llvm::Function &Function,
     if (!Operation)
       continue;
     unsigned Opcode = Operation->getOpcode();
-    if (!isArithmetic(Opcode) &&
-        !(IsMix && (isBitwise(Opcode) || Operation->isShift())))
+    bool IsBitwiseOrShiftMix =
+        IsMix && (isBitwise(Opcode) || Operation->isShift());
+    if (!isArithmetic(Opcode) && !IsBitwiseOrShiftMix)
       continue;
     ++Statistics.CandidateSites;
 
     auto *Type = Operation->getType();
     auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type);
-    if (!hasSupportedWidth(Type) &&
-        !(IsEncode && Vector && Vector->getNumElements() <= 16 &&
-          hasSupportedWidth(Vector->getElementType()))) {
+    bool HasSupportedVector = (IsEncode || IsBitwiseOrShiftMix) && Vector &&
+                              Vector->getNumElements() <= 16 &&
+                              hasSupportedWidth(Vector->getElementType());
+    if (!hasSupportedWidth(Type) && !HasSupportedVector) {
       ++Statistics.TypeFilteredSites;
       continue;
     }
-    if (Operation->hasPoisonGeneratingFlags()) {
+    if (Operation->hasPoisonGeneratingFlags() &&
+        !(IsMix && canPreserveExactShift(*Operation))) {
       ++Statistics.FlagFilteredSites;
       continue;
     }

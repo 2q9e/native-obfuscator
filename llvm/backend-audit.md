@@ -6,12 +6,15 @@ default would require a separate change to the CLI.
 
 | Pass | Default sites per function | Eligibility and semantic boundary |
 | --- | ---: | --- |
-| `native-encode` | 8 | Scalar add, subtract, and multiply on unflagged 4 to 64 bit words. Odd scales have multiplicative inverses modulo 2ⁿ. The rewrite uses each original operand once. |
-| `native-diversify` | 2 | Branches on four bits of an explicit `noundef` argument. It preserves entry frame setup and the other operand's ability to produce poison. |
-| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, and XOR on the same widths. Rewrites that reuse operands require a definedness proof. Nonzero constant multiplication uses its variable operand once. Poison-generating flags remain unsupported. |
-| `native-route` | 1 | Branches on a bit of a proved-defined nonconstant operand. Offset multiplication repeats only that operand. |
-| `native-compare` | 1 | Splits a single-use ordered comparison with nonconstant operands and distinct branch destinations. The high comparison retains signedness. Equal high portions use the unsigned order of the low bits. It skips `samesign` and freezes potentially undefined operands before duplicating them. |
-| `native-dispatch` | 16 | Normalizes duplicate edges and demotes PHIs and cross-block values with RegToMem. CFG sizes and spill costs have separate limits. |
+| `native-encode` | 8 | Unflagged add, subtract, and multiply on 4- to 64-bit scalar integers or fixed vectors of up to 16 lanes. Odd scales are invertible modulo 2ⁿ. Each original operand has one use. |
+| `native-diversify` | 2 | Routes scalar add, subtract, and multiply on 4- to 64-bit integers using four bits of an explicit `noundef` argument. It preserves entry frame setup and poison propagation from the other operand. |
+| `native-mix` | 4 | Covers scalar add, subtract, and multiply, plus scalar and fixed-vector AND, OR, XOR, and shifts. Uses 4- to 64-bit elements and up to 16 lanes. Reused operands need a definedness proof. Scalar `lshr exact` and `ashr exact` retain `exact` for nonzero, in-range literal counts. Other sites with poison-generating flags are skipped. |
+| `native-route` | 1 | Routes scalar add, subtract, and multiply on 4- to 64-bit integers using a bit of a proved-defined nonconstant operand. Offset multiplication repeats only that operand. |
+| `native-compare` | 1 | Splits a scalar equality or ordered comparison of 4- to 64-bit integers that feeds only a branch with distinct destinations. One operand can be an integer literal. It skips `samesign`, freezes potentially undefined operands, and uses unsigned order for the low portions of ordered comparisons. |
+| `native-select` | 4 | Uses a masked choice for 4- to 64-bit scalar integers or fixed vectors of up to 16 lanes. The condition and both arms must be proved defined and non-poison. |
+| `native-switch` | 1 | Applies a bijection to a 4- to 64-bit selector and up to 64 case values. Successor order, PHIs, and profile weights stay in place. Generated dispatch tables are skipped. |
+| `native-intrinsic` | 4 | Covers integer min/max and funnel shifts on 4- to 64-bit scalar integers or fixed vectors of up to 16 lanes. Requires canonical calls and proved-defined, non-poison arguments. |
+| `native-dispatch` | 16 | Counts one site per branch and one per switch case, with a minimum of one per switch. Normalizes duplicate edges and demotes PHIs and cross-block values with RegToMem. CFG sizes and spill costs have separate limits. |
 
 The [LLVM language reference](https://llvm.org/docs/LangRef.html) and
 [undefined behavior manual](https://llvm.org/docs/UndefinedBehavior.html)

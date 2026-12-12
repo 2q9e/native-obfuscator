@@ -14,6 +14,7 @@ WIDTHS = (4, 5, 7, 9, 17, 24, 33, 48, 63, 64)
 ARITHMETIC = ("add", "sub", "mul")
 BITWISE = ("and", "or", "xor")
 SHIFTS = ("shl", "lshr", "ashr")
+VECTOR_OPS = (*BITWISE, *SHIFTS)
 RELATIONS = ("eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge")
 INTEGER_PASSES = ("native-encode", "native-diversify", "native-mix", "native-route")
 
@@ -37,8 +38,14 @@ def function_bodies(ir):
     )}
 
 
-def llvm_binary_function(opcode, width):
-    name = f"method_{opcode}_{width}"
+def exact_shift_cases(width):
+    for opcode in ("lshr", "ashr"):
+        for count in (1, width - 1):
+            yield f"{opcode}_exact_{width}_{count}", opcode, count
+
+
+def llvm_binary_function(operation, opcode, width, exact_count=None):
+    name = f"method_{operation}"
     size = f"i{width}"
     narrow = "" if width == 64 else (
         f"  %a = trunc i64 %left to {size}\n"
@@ -49,17 +56,39 @@ def llvm_binary_function(opcode, width):
     widened = "" if width == 64 else f"  %wide = zext {size} %value to i64"
     result = "%value" if width == 64 else "%wide"
     left_attributes = "" if opcode in SHIFTS else "noundef "
+    instruction = opcode if exact_count is None else f"{opcode} exact"
+    count_or_operand = "%right" if exact_count is None else exact_count
+    return f"""define {size} @{name}({size} {left_attributes}%left, {size} noundef %right) {{
+entry:
+  %value = {instruction} {size} %left, {count_or_operand}
+  ret {size} %value
+}}
+
+define i64 @api_{operation}(i64 noundef %left, i64 noundef %right) {{
+entry:
+{narrow}  %value = call {size} @{name}({size} noundef {left}, {size} noundef {right})
+{widened}
+  ret i64 {result}
+}}"""
+
+
+def llvm_vector_function(opcode):
+    size = "<4 x i16>"
+    name = f"method_vector_{opcode}"
+    left_attributes = "" if opcode in SHIFTS else "noundef "
     return f"""define {size} @{name}({size} {left_attributes}%left, {size} noundef %right) {{
 entry:
   %value = {opcode} {size} %left, %right
   ret {size} %value
 }}
 
-define i64 @api_{opcode}_{width}(i64 noundef %left, i64 noundef %right) {{
+define i64 @api_vector_{opcode}(i64 noundef %left, i64 noundef %right) {{
 entry:
-{narrow}  %value = call {size} @{name}({size} noundef {left}, {size} noundef {right})
-{widened}
-  ret i64 {result}
+  %a = bitcast i64 %left to {size}
+  %b = bitcast i64 %right to {size}
+  %value = call {size} @{name}({size} noundef %a, {size} noundef %b)
+  %packed = bitcast {size} %value to i64
+  ret i64 %packed
 }}"""
 
 
@@ -128,7 +157,9 @@ def make_ir():
     functions = []
     for width in WIDTHS:
         for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS):
-            functions.append(llvm_binary_function(opcode, width))
+            functions.append(llvm_binary_function(f"{opcode}_{width}", opcode, width))
+        for name, opcode, count in exact_shift_cases(width):
+            functions.append(llvm_binary_function(name, opcode, width, count))
         for name, predicate, left_constant, right_constant in comparison_cases(width):
             functions.append(llvm_compare_function(name, predicate, width,
                                                    left_constant, right_constant))
@@ -136,6 +167,7 @@ def make_ir():
         functions.extend((rejected_integer_function(width),
                           rejected_compare_function(width)))
     functions.append(llvm_compare_function("cmp_constant_pair", "eq", 32, 7, 9))
+    functions.extend(llvm_vector_function(opcode) for opcode in VECTOR_OPS)
     return 'source_filename = "native-widths"\n\n' + "\n\n".join(functions) + "\n"
 
 
@@ -213,19 +245,24 @@ def make_c_harness():
 
         operations = [(f"{opcode}_{width}", opcode, None, None)
                       for opcode in (*ARITHMETIC, *BITWISE, *SHIFTS)]
+        exact_shifts = [(name, opcode, None, count)
+                        for name, opcode, count in exact_shift_cases(width)]
         for operation, opcode, left_constant, right_constant in (
-                *operations, *comparison_cases(width)):
+                *operations, *exact_shifts, *comparison_cases(width)):
             name = f"api_{operation}"
             checks.append(f"  result |= check_{name}();")
             declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
             left = "raw_left & mask" if left_constant is None else number(left_constant)
             right = "raw_right & mask" if right_constant is None else number(right_constant)
-            shift_count = f" % {width}" if opcode in SHIFTS else ""
+            exact = opcode in SHIFTS and right_constant is not None
+            shift_count = f" % {width}" if opcode in SHIFTS and not exact else ""
+            # Exact right shifts are defined only when all discarded bits are zero.
+            preserve_exact = (f" & ~{number((1 << right_constant) - 1)}" if exact else "")
             expected = expected_expression(opcode, width)
             tests.append(f"""static int check_{name}(void) {{
   const uint64_t mask = {number((1 << width) - 1)};
   for (size_t index = 0; index < sizeof(pairs_{width}) / sizeof(pairs_{width}[0]); ++index) {{
-    uint64_t raw_left = pairs_{width}[index].left;
+    uint64_t raw_left = pairs_{width}[index].left{preserve_exact};
     uint64_t raw_right = pairs_{width}[index].right{shift_count};
     uint64_t left = {left};
     uint64_t right = {right};
@@ -234,6 +271,34 @@ def make_c_harness():
     if (observed != expected) {{
       fprintf(stderr, "{name} mismatch at pair %zu: got %016llx expected %016llx\\n",
               index, (unsigned long long)observed, (unsigned long long)expected);
+      return 1;
+    }}
+  }}
+  return 0;
+}}""")
+
+    # The same lane-wise operations apply regardless of bitcast lane order.
+    for opcode in VECTOR_OPS:
+        name = f"api_vector_{opcode}"
+        checks.append(f"  result |= check_{name}();")
+        declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
+        counts = " & UINT64_C(0x000f000f000f000f)" if opcode in SHIFTS else ""
+        expected = expected_expression(opcode, 16)
+        tests.append(f"""static int check_{name}(void) {{
+  for (size_t index = 0; index < sizeof(pairs_64) / sizeof(pairs_64[0]); ++index) {{
+    uint64_t raw_left = pairs_64[index].left;
+    uint64_t raw_right = pairs_64[index].right{counts};
+    uint64_t packed = 0;
+    for (unsigned offset = 0; offset < 64; offset += 16) {{
+      uint64_t left = (raw_left >> offset) & UINT64_C(0xffff);
+      uint64_t right = (raw_right >> offset) & UINT64_C(0xffff);
+      uint64_t expected = {expected};
+      packed |= expected << offset;
+    }}
+    uint64_t observed = {name}(raw_left, raw_right);
+    if (observed != packed) {{
+      fprintf(stderr, "{name} mismatch at pair %zu: got %016llx expected %016llx\\n",
+              index, (unsigned long long)observed, (unsigned long long)packed);
       return 1;
     }}
   }}
@@ -306,7 +371,74 @@ def verify_isolated(pass_name, log, original, transformed):
             raise AssertionError(f"{pass_name} did not reject {name}: {report}")
         if original[name] != transformed[name]:
             raise AssertionError(f"{pass_name} changed rejected function {name}")
+    if pass_name == "native-mix":
+        for opcode in VECTOR_OPS:
+            verify_mix_site(f"method_vector_{opcode}", reports, original, transformed)
+        for width in WIDTHS:
+            for operation, opcode, count in exact_shift_cases(width):
+                name = f"method_{operation}"
+                verify_mix_site(name, reports, original, transformed)
+                verify_exact_shift(name, transformed[name], opcode, width, count)
     return reports, totals
+
+
+def verify_mix_site(name, reports, original, transformed, rejection=None):
+    report = reports[name]
+    sites = 1 if rejection is None else 0
+    if report["candidates"] != 1 or report["eligible"] != sites or report["transformed"] != sites:
+        raise AssertionError(f"native-mix unexpected report for {name}: {report}")
+    if rejection is None:
+        if original[name] == transformed[name]:
+            raise AssertionError(f"native-mix left eligible function {name} unchanged")
+    elif report[rejection] != 1 or original[name] != transformed[name]:
+        raise AssertionError(f"native-mix did not reject {name} with {rejection}: {report}")
+
+
+def verify_exact_shift(name, body, opcode, width, count):
+    if not re.search(rf"(?m)^  .* = {opcode} exact i{width} [^,\n]+, {count}$", body):
+        raise AssertionError(f"native-mix lost the exact shift or changed its count in {name}:\n{body}")
+
+
+def verify_mix_boundaries(opt, plugin, work):
+    # Keep poison-producing inputs and scalable vectors in the opt-only fixture.
+    cases = (
+        ("exact_constant_left", "i4", "", "lshr exact i4 3, 1", None),
+        ("exact_zero", "i4", "i4 %left", "lshr exact i4 %left, 0", "skipped_flags"),
+        ("exact_oversized", "i4", "i4 %left", "ashr exact i4 %left, 4", "skipped_flags"),
+        ("exact_variable", "i4", "i4 %left, i4 noundef %right",
+         "lshr exact i4 %left, %right", "skipped_flags"),
+        ("vector_exact", "<2 x i8>", "<2 x i8> %left",
+         "ashr exact <2 x i8> %left, <i8 1, i8 7>", "skipped_flags"),
+        ("vector_unknown_count", "<2 x i8>", "<2 x i8> %left, <2 x i8> %right",
+         "shl <2 x i8> %left, %right", "skipped_undefined"),
+        ("vector_undef_lane", "<2 x i8>", "<2 x i8> %left",
+         "lshr <2 x i8> %left, <i8 1, i8 undef>", "skipped_undefined"),
+        ("vector_arithmetic", "<2 x i8>", "<2 x i8> noundef %left, <2 x i8> noundef %right",
+         "add <2 x i8> %left, %right", "skipped_type"),
+        ("vector_narrow", "<2 x i3>", "<2 x i3> %left",
+         "shl <2 x i3> %left, zeroinitializer", "skipped_type"),
+        ("vector_max_lanes", "<16 x i4>", "<16 x i4> %left, <16 x i4> noundef %right",
+         "shl <16 x i4> %left, %right", None),
+        ("vector_too_many_lanes", "<17 x i4>", "<17 x i4> %left, <17 x i4> noundef %right",
+         "shl <17 x i4> %left, %right", "skipped_type"),
+        ("vector_scalable", "<vscale x 4 x i16>", "<vscale x 4 x i16> %left",
+         "shl <vscale x 4 x i16> %left, zeroinitializer", "skipped_type"),
+    )
+    source = work / "mix-boundaries.ll"
+    source.write_text("\n\n".join(f"""define {size} @method_{name}({parameters}) {{
+entry:
+  %value = {instruction}
+  ret {size} %value
+}}""" for name, size, parameters, instruction, _ in cases) + "\n", encoding="utf-8")
+    before, _ = run(opt, "-S", "-passes=verify", source, "-o", "-")
+    after, log = run(opt, f"-load-pass-plugin={plugin}", "-verify-each", "-S",
+                     "-passes=native-mix<seed=42;max=4;prefix=method_>,verify", source, "-o", "-")
+    original, transformed = function_bodies(before), function_bodies(after)
+    reports, _ = parse_reports(log, "native-mix")
+    for name, _, _, _, rejection in cases:
+        verify_mix_site(f"method_{name}", reports, original, transformed, rejection)
+    name = "method_exact_constant_left"
+    verify_exact_shift(name, transformed[name], "lshr", 4, 1)
 
 
 def target_backends(llc):
@@ -358,6 +490,7 @@ def main():
     llc = llvm_binary(args.llvm_bin, "llc")
     with tempfile.TemporaryDirectory(prefix="native-llvm-widths-") as temporary:
         work = Path(temporary)
+        verify_mix_boundaries(opt, args.plugin, work)
         source = work / "widths.ll"
         source.write_text(make_ir(), encoding="utf-8")
         baseline = work / "baseline.bc"

@@ -84,10 +84,13 @@ An eligible site adds at most three blocks and ten IR instructions. The
 branch can introduce input-dependent timing.
 
 `native-mix` accepts the same options and defaults to four sites per function.
-It substitutes scalar integer widths from 4 through 64 bits for `add`, `sub`,
-`mul`, `and`, `or`, `xor`, `shl`, `lshr`, and `ashr` instructions. The seed and
-function name select the identity and any offset or bit mask. Arithmetic wraps
-at the operand width.
+It rewrites `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `lshr`, and `ashr`
+on 4- to 64-bit scalar integers. The bitwise and shift rewrites also accept
+fixed vectors of up to 16 lanes with 4- to 64-bit integer elements. Each
+vector instruction uses one site from the cap.
+The seed and function name select the identity and any offset or bit mask.
+Arithmetic wraps at the element width, and shift masks are splatted across
+the vector lanes.
 
 | Operation | Example identity |
 | --- | --- |
@@ -104,9 +107,12 @@ LLVM ValueTracking must prove that reused operands are free of poison and
 by a nonzero integer constant uses its variable operand once, so it can
 transform values such as loop PHIs whose definedness is unproven. Shift rewrites
 use the shifted value once and require a defined shift count. They preserve
-poison for counts outside the width and skip shifts carrying `exact`, `nuw`,
-or `nsw`. When a product has a single unflagged add, subtract, or XOR consumer, an immediate
-on its other input can absorb the product's sign-bit correction.
+poison for out-of-range counts in each lane. Scalar `lshr exact` and `ashr exact`
+with nonzero, in-range literal counts keep `exact` on the shifted value. Their
+XOR mask leaves the discarded low bits unchanged, preserving the original
+poison condition. When a product has a single unflagged add, subtract, or XOR
+consumer, an immediate on its other input can absorb the product's sign-bit
+correction.
 Examples of eligible inputs include integer constants, `noundef` arguments,
 and results of `freeze`. The pass skips `optnone` and `naked` functions and
 instructions with poison-generating flags such as `nuw`, `nsw`, and `disjoint`.
