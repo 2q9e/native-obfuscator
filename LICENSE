@@ -1,21 +1,46 @@
-MIT License
+Native Obfuscator - Proprietary License
 
-Copyright (c) 2026 2q9e
+Copyright (c) 2026 2q9e. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Scope
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This notice applies to the original Native Obfuscator software, source code,
+documentation, and other project materials owned by 2q9e (the "Software").
+Third-party components remain governed by their respective licenses.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Rights reserved
+
+Except as expressly authorized by a separate written agreement with the
+copyright owner or as permitted by applicable law, no permission is granted
+to use, copy, modify, adapt, distribute, publish, sublicense, sell, resell,
+or otherwise exploit the Software, in whole or in part. Access to the
+repository or possession of a copy does not by itself grant a license.
+
+3. Separate commercial agreements
+
+The copyright owner may offer separate written agreements for personal-use
+source code, commercial development and integration, resale and distribution,
+or acquisition of ownership. The scope, price, duration, transferability,
+and other conditions of any such rights are determined by the applicable
+agreement. No ownership or intellectual property rights are transferred
+unless expressly provided in a written assignment.
+
+4. Third-party and existing rights
+
+This notice does not restrict rights independently granted under third-party
+licenses or valid licenses previously granted for earlier copies of the
+Software. It does not claim ownership of users' independently developed
+applications or input materials. Rights relating to any project-owned
+components incorporated into generated output are governed by the applicable
+written agreement.
+
+5. Warranty and liability
+
+To the maximum extent permitted by applicable law, the Software is provided
+"AS IS", without warranties of any kind, express or implied, including
+merchantability, fitness for a particular purpose, and noninfringement.
+The copyright owner shall not be liable for claims, damages, or other
+liability arising from use of the Software, except as required by applicable
+law or expressly agreed in writing.
+
+For licensing inquiries, contact 2q9e.
