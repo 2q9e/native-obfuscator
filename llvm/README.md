@@ -104,16 +104,18 @@ mask in every lane.
 
 LLVM ValueTracking must prove that reused operands are free of poison and
 `undef`. Most identities require that proof for both operands. Multiplication
-by a nonzero scalar integer constant uses its variable operand once, so it can
-transform values such as loop PHIs whose definedness is unproven. Shift rewrites
+by a nonzero scalar literal or a fixed vector of integer literals with at least
+one nonzero lane uses its variable operand once, so it can transform values
+such as loop PHIs whose definedness is unproven. Zero multiplier lanes use
+zero masks and keep the original multiply by zero. Shift rewrites
 use the shifted value once and require a defined shift count. They preserve
 poison for out-of-range counts in each lane. `lshr exact` and `ashr exact`
 keep `exact` for nonzero, in-range scalar literal counts or fixed vectors
 with in-range literal counts and at least one nonzero lane. The XOR mask
 leaves the discarded low bits unchanged in each lane, preserving the original
 poison condition. When a product has a single unflagged add, subtract, or XOR
-consumer, an immediate on its other input can absorb the product's sign-bit
-correction.
+consumer, a scalar or vector immediate on its other input can absorb the
+product's sign-bit correction.
 Examples of eligible inputs include integer constants, `noundef` arguments,
 and results of `freeze`. The pass skips `optnone` and `naked` functions and
 instructions with poison-generating flags such as `nuw`, `nsw`, and `disjoint`.

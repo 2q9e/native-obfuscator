@@ -79,17 +79,18 @@ def vector_cases():
     yield "vector_lshr_exact", "lshr", (0, 1, 1, 0)
     yield "vector_ashr_exact", "ashr", (15, 3, 3, 15)
 
+    yield "vector_mul_literal", "mul", (6, 0, 0, 6)
 
-def vector_count_literal(counts):
-    return "<" + ", ".join(f"i16 {count}" for count in counts) + ">"
+def vector_literal(elements):
+    return "<" + ", ".join(f"i16 {element}" for element in elements) + ">"
 
 
-def llvm_vector_function(operation, opcode, counts):
+def llvm_vector_function(operation, opcode, literal):
     size = "<4 x i16>"
     name = f"method_{operation}"
-    left_attributes = "" if opcode in SHIFTS else "noundef "
-    instruction = opcode if counts is None else f"{opcode} exact"
-    right = "%right" if counts is None else vector_count_literal(counts)
+    left_attributes = "" if opcode in SHIFTS or literal is not None else "noundef "
+    instruction = f"{opcode} exact" if literal is not None and opcode in SHIFTS else opcode
+    right = "%right" if literal is None else vector_literal(literal)
     return f"""define {size} @{name}({size} {left_attributes}%left, {size} noundef %right) {{
 entry:
   %value = {instruction} {size} %left, {right}
@@ -291,7 +292,7 @@ def make_c_harness():
   return 0;
 }}""")
 
-    for operation, opcode, exact_counts in vector_cases():
+    for operation, opcode, literal in vector_cases():
         name = f"api_{operation}"
         checks.append(f"  result |= check_{name}();")
         declarations.append(f"extern uint64_t {name}(uint64_t, uint64_t);")
@@ -299,12 +300,12 @@ def make_c_harness():
         right_mask = ""
         setup = ""
         right = "(raw_right >> offset) & UINT64_C(0xffff)"
-        if exact_counts is not None:
-            discarded = sum(((1 << count) - 1) << (16 * lane)
-                            for lane, count in enumerate(exact_counts))
-            left_mask = f" & ~{number(discarded)}"
-            setup = f"  const unsigned counts[] = {{{', '.join(map(str, exact_counts))}}};\n"
-            right = "counts[offset / 16]"
+        if literal is not None:
+            if opcode in SHIFTS:
+                discarded = sum(((1 << count) - 1) << (16 * lane) for lane, count in enumerate(literal))
+                left_mask = f" & ~{number(discarded)}"
+            setup = f"  const unsigned operands[] = {{{', '.join(map(str, literal))}}};\n"
+            right = "operands[offset / 16]"
         elif opcode in SHIFTS:
             right_mask = " & UINT64_C(0x000f000f000f000f)"
         expected = expected_expression(opcode, 16)
@@ -396,11 +397,13 @@ def verify_isolated(pass_name, log, original, transformed):
         if original[name] != transformed[name]:
             raise AssertionError(f"{pass_name} changed rejected function {name}")
     if pass_name == "native-mix":
-        for operation, opcode, counts in vector_cases():
+        for operation, opcode, literal in vector_cases():
             name = f"method_{operation}"
             verify_mix_site(name, reports, original, transformed)
-            if counts is not None:
-                verify_exact_vector_shift(name, transformed[name], opcode, counts)
+            if literal is not None and opcode in SHIFTS:
+                verify_exact_vector_shift(name, transformed[name], opcode, literal)
+            if opcode == "mul" and literal is not None:
+                assert transformed[name].count("%left") == 2, transformed[name]
         for width in WIDTHS:
             for operation, opcode, count in exact_shift_cases(width):
                 name = f"method_{operation}"
@@ -427,7 +430,7 @@ def verify_exact_shift(name, body, opcode, size, count):
 
 
 def verify_exact_vector_shift(name, body, opcode, counts):
-    verify_exact_shift(name, body, opcode, "<4 x i16>", vector_count_literal(counts))
+    verify_exact_shift(name, body, opcode, "<4 x i16>", vector_literal(counts))
     match = re.search(r"(?m)^  .* = xor <4 x i16> %left, (.+)$", body)
     if match is None:
         raise AssertionError(f"native-mix did not mask the shift input in {name}:\n{body}")
@@ -472,7 +475,11 @@ def verify_mix_boundaries(opt, plugin, work):
         ("vector_arithmetic_poison", "<2 x i8>", "<2 x i8> noundef %left",
          "sub <2 x i8> %left, <i8 1, i8 poison>", "skipped_undefined"),
         ("vector_constant_multiplier_unknown", "<2 x i8>", "<2 x i8> %left",
-         "mul <2 x i8> %left, <i8 3, i8 5>", "skipped_undefined"),
+         "mul <2 x i8> <i8 3, i8 5>, %left", None),
+        ("vector_zero_multiplier_unknown", "<2 x i8>", "<2 x i8> %left",
+         "mul <2 x i8> %left, zeroinitializer", "skipped_undefined"),
+        ("vector_poison_multiplier_unknown", "<2 x i8>", "<2 x i8> %left",
+         "mul <2 x i8> %left, <i8 poison, i8 5>", "skipped_undefined"),
         ("vector_narrow", "<2 x i3>", "<2 x i3> %left",
          "shl <2 x i3> %left, zeroinitializer", "skipped_type"),
         ("vector_max_lanes", "<16 x i4>", "<16 x i4> noundef %left, <16 x i4> noundef %right",
@@ -487,7 +494,14 @@ def verify_mix_boundaries(opt, plugin, work):
 entry:
   %value = {instruction}
   ret {size} %value
-}}""" for name, size, parameters, instruction, _ in cases) + "\n", encoding="utf-8")
+}}""" for name, size, parameters, instruction, _ in cases) + """
+
+define <2 x i8> @method_vector_product_correction(<2 x i8> %x) {
+  %product = mul <2 x i8> %x, <i8 3, i8 0>
+  %result = add <2 x i8> %product, <i8 1, i8 2>
+  ret <2 x i8> %result
+}
+""", encoding="utf-8")
     before, _ = run(opt, "-S", "-passes=verify", source, "-o", "-")
     after, log = run(opt, f"-load-pass-plugin={plugin}", "-verify-each", "-S",
                      "-passes=native-mix<seed=42;max=4;prefix=method_>,verify", source, "-o", "-")
@@ -497,6 +511,9 @@ entry:
         verify_mix_site(f"method_{name}", reports, original, transformed, rejection)
     for name, opcode, size, count in (
             ("method_exact_constant_left", "lshr", "i4", 1),
+    corrected = transformed["method_vector_product_correction"]
+    assert corrected.count(" = xor ") == 1, corrected
+    assert "add <2 x i8> %product, <i8 -127, i8 2>" in corrected, corrected
             ("method_vector_exact_constant_left", "ashr", "<2 x i8>", "<i8 1, i8 7>")):
         verify_exact_shift(name, transformed[name], opcode, size, count)
 

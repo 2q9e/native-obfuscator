@@ -114,32 +114,77 @@ static llvm::Value *buildSplitProduct(llvm::IRBuilder<> &Builder, llvm::Value *L
   return Builder.CreateAdd(First, Other);
 }
 
+static llvm::Constant *integerLiteral(llvm::Value *Value) {
+  auto *Constant = llvm::dyn_cast<llvm::Constant>(Value);
+  if (!Constant)
+    return nullptr;
+  if (llvm::isa<llvm::ConstantInt>(Constant))
+    return Constant;
+  auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Value->getType());
+  if (!Vector)
+    return nullptr;
+  for (unsigned Lane = 0; Lane < Vector->getNumElements(); ++Lane)
+    if (!llvm::isa_and_nonnull<llvm::ConstantInt>(Constant->getAggregateElement(Lane)))
+      return nullptr;
+  return Constant;
+}
+
+static llvm::Constant *literalMultiplier(llvm::Value *Value) {
+  auto *Literal = integerLiteral(Value);
+  return Literal && !Literal->isNullValue() ? Literal : nullptr;
+}
+
+static llvm::Constant *productInputMask(llvm::ConstantInt *Multiplier,
+                                         uint64_t &State) {
+  auto *Type = Multiplier->getType();
+  unsigned Width = Multiplier->getBitWidth();
+  if (Multiplier->isZero())
+    return llvm::ConstantInt::get(Type, 0);
+  unsigned Pivot = Width - 1 - Multiplier->getValue().countr_zero();
+  unsigned End = Pivot + 1 + nextRandom(State) % (Width - Pivot);
+  return llvm::ConstantInt::get(Type, llvm::APInt::getBitsSet(Width, Pivot, End));
+}
+
+static llvm::Constant *productCorrection(llvm::ConstantInt *Multiplier) {
+  auto *Type = Multiplier->getType();
+  if (Multiplier->isZero())
+    return llvm::ConstantInt::get(Type, 0);
+  return llvm::ConstantInt::get(Type, llvm::APInt::getSignMask(Multiplier->getBitWidth()));
+}
+
 static llvm::Value *buildConstantProduct(llvm::IRBuilder<> &Builder,
                                           llvm::Value *Input,
-                                          llvm::ConstantInt *Multiplier,
+                                          llvm::Constant *Multiplier,
                                           uint64_t &State) {
-  auto *Type = Multiplier->getType();
-  unsigned Width = Multiplier->getValue().getBitWidth();
-  unsigned Pivot = Width - 1 - Multiplier->getValue().countr_zero();
-  unsigned MaskEnd = Pivot + 1 + nextRandom(State) % (Width - Pivot);
-  auto *InputMask = llvm::ConstantInt::get(Type, llvm::APInt::getBitsSet(Width, Pivot, MaskEnd));
-  auto *SignBit = llvm::ConstantInt::get(Type, llvm::APInt::getSignMask(Width));
+  llvm::Constant *InputMask;
+  llvm::Constant *Correction;
+  if (auto *Scalar = llvm::dyn_cast<llvm::ConstantInt>(Multiplier)) {
+    InputMask = productInputMask(Scalar, State);
+    Correction = productCorrection(Scalar);
+  } else {
+    auto *Vector = llvm::cast<llvm::FixedVectorType>(Multiplier->getType());
+    llvm::SmallVector<llvm::Constant *, 16> Masks, Corrections;
+    for (unsigned Lane = 0; Lane < Vector->getNumElements(); ++Lane) {
+      auto *LaneMultiplier = llvm::cast<llvm::ConstantInt>(Multiplier->getAggregateElement(Lane));
+      Masks.push_back(productInputMask(LaneMultiplier, State));
+      Corrections.push_back(productCorrection(LaneMultiplier));
+    }
+    InputMask = llvm::ConstantVector::get(Masks);
+    Correction = llvm::ConstantVector::get(Corrections);
+  }
   // The pivot flips the product's high bit. Higher input bits in the mask
-  // are discarded by multiplication modulo 2^N. Contiguous XOR masks
-  // are encodable as logical immediates on AArch64.
+  // are discarded by multiplication modulo 2^N. A contiguous scalar mask
+  // can lower to an AArch64 logical immediate.
   auto *Adjusted = Builder.CreateXor(Input, InputMask, "native.mix.shifted");
   auto *Product = Builder.CreateMul(Adjusted, Multiplier, "native.mix.product");
-  return Builder.CreateXor(Product, SignBit);
+  return Builder.CreateXor(Product, Correction);
 }
 
 static bool hasNonzeroConstantMultiplier(const llvm::BinaryOperator &Operation) {
   if (Operation.getOpcode() != llvm::Instruction::Mul)
     return false;
-  for (const auto &Operand : Operation.operands())
-    if (auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Operand.get());
-        Constant && !Constant->isZero())
-      return true;
-  return false;
+  return literalMultiplier(Operation.getOperand(0)) ||
+         literalMultiplier(Operation.getOperand(1));
 }
 
 static bool hasRequiredMixOperands(const llvm::BinaryOperator &Operation) {
@@ -210,20 +255,17 @@ static llvm::Value *absorbProductCorrection(llvm::BinaryOperator &Original,
     return &Correction;
   unsigned OtherIndex = User->getOperand(0) == &Original ? 1 : 0;
   auto *Other = User->getOperand(OtherIndex);
-  auto *Sign = llvm::cast<llvm::ConstantInt>(Correction.getOperand(1));
-  auto toggle = [&](llvm::ConstantInt &Constant) {
-    return llvm::ConstantInt::get(Constant.getType(), Constant.getValue() ^ Sign->getValue());
-  };
+  auto *Sign = llvm::cast<llvm::Constant>(Correction.getOperand(1));
   // A sign-bit toggle can be supplied by either input. Fold it into an
   // existing immediate to keep it off the product's dependency chain.
-  if (auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Other)) {
-    User->setOperand(OtherIndex, toggle(*Constant));
+  if (auto *Constant = integerLiteral(Other)) {
+    User->setOperand(OtherIndex, llvm::ConstantExpr::getXor(Constant, Sign));
   } else if (auto *Xor = llvm::dyn_cast<llvm::BinaryOperator>(Other);
              Xor && Xor->getOpcode() == llvm::Instruction::Xor && Xor->hasOneUse()) {
-    auto *Constant = llvm::dyn_cast<llvm::ConstantInt>(Xor->getOperand(1));
+    auto *Constant = integerLiteral(Xor->getOperand(1));
     if (!Constant)
       return &Correction;
-    Xor->setOperand(1, toggle(*Constant));
+    Xor->setOperand(1, llvm::ConstantExpr::getXor(Constant, Sign));
   } else {
     return &Correction;
   }
@@ -262,11 +304,9 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
     return Builder.CreateSub(Different, Carry);
   }
   case llvm::Instruction::Mul: {
-    if (auto *Multiplier = llvm::dyn_cast<llvm::ConstantInt>(Right);
-        Multiplier && !Multiplier->isZero())
+    if (auto *Multiplier = literalMultiplier(Right))
       return buildConstantProduct(Builder, Left, Multiplier, State);
-    if (auto *Multiplier = llvm::dyn_cast<llvm::ConstantInt>(Left);
-        Multiplier && !Multiplier->isZero())
+    if (auto *Multiplier = literalMultiplier(Left))
       return buildConstantProduct(Builder, Right, Multiplier, State);
     if (Alternate) {
       unsigned Width = Type->getScalarSizeInBits();

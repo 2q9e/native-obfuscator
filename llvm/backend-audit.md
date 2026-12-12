@@ -8,7 +8,7 @@ default would require a separate change to the CLI.
 | --- | ---: | --- |
 | `native-encode` | 8 | Unflagged add, subtract, and multiply on 4- to 64-bit scalar integers or fixed vectors of up to 16 lanes. Odd scales are invertible modulo 2ⁿ. Each original operand has one use. |
 | `native-diversify` | 2 | Routes scalar add, subtract, and multiply on 4- to 64-bit integers using four bits of an explicit `noundef` argument. It preserves entry frame setup and poison propagation from the other operand. |
-| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, XOR, and shifts on 4- to 64-bit scalars and fixed vectors of up to 16 lanes. Reused operands need a definedness proof. `lshr exact` and `ashr exact` retain `exact` for in-range literal counts with at least one nonzero lane or a nonzero scalar count. Other sites with poison-generating flags are skipped. |
+| `native-mix` | 4 | Covers add, subtract, multiply, AND, OR, XOR, and shifts on 4- to 64-bit scalars and fixed vectors of up to 16 lanes. Reused operands need a definedness proof. Scalar and vector literal multiplication can use the other input once. `lshr exact` and `ashr exact` retain `exact` for in-range literal counts with at least one nonzero lane or a nonzero scalar count. Other sites with poison-generating flags are skipped. |
 | `native-route` | 1 | Routes scalar add, subtract, and multiply on 4- to 64-bit integers using a bit of a proved-defined nonconstant operand. Offset multiplication repeats only that operand. |
 | `native-compare` | 1 | Splits a scalar equality or ordered comparison of 4- to 64-bit integers that feeds only a branch with distinct destinations. One operand can be an integer literal. It skips `samesign`, freezes potentially undefined operands, and uses unsigned order for the low portions of ordered comparisons. |
 | `native-select` | 4 | Uses a masked choice for 4- to 64-bit scalar integers or fixed vectors of up to 16 lanes. The condition and both arms must be proved defined and non-poison. |
@@ -24,8 +24,9 @@ overflow promises. For multiplication by a variable, partitioning the second
 operand with an even mask means the added high bit contributes a multiple of
 2ⁿ. In the constant multiplier form, toggling bit `n - 1 - ctz(k)` of the
 input flips just the product's high bit modulo 2ⁿ. Toggling that output bit
-restores the product. The width, extended, and randomized suites compare
-linked results against independent computations. They are differential
+restores the product. The rule applies independently to each nonzero vector
+lane. A zero multiplier lane uses zero masks. The width, extended, and
+randomized suites compare linked results against independent computations. They are differential
 checks rather than a formal verification of all LLVM rewrites.
 
 Use the LLVM string attribute `"native-no-control-flow"` to keep a function
