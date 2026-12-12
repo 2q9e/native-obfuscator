@@ -742,11 +742,15 @@ static llvm::APInt nonzeroMask(unsigned Width, uint64_t &State) {
   return Mask;
 }
 
-static llvm::Constant *integerMask(llvm::Type *Type, uint64_t &State) {
+static llvm::Constant *integerMask(llvm::Type *Type, uint64_t &State,
+                                   bool Partition = false) {
   auto *LaneType = llvm::cast<llvm::IntegerType>(Type->getScalarType());
   auto NextLane = [&] {
-    return llvm::ConstantInt::get(LaneType,
-                                  nonzeroMask(LaneType->getBitWidth(), State));
+    unsigned Width = LaneType->getBitWidth();
+    auto Mask = nonzeroMask(Width, State);
+    if (Partition && Mask.isAllOnes())
+      Mask.clearBit(nextRandom(State) % Width);
+    return llvm::ConstantInt::get(LaneType, Mask);
   };
   if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type)) {
     llvm::SmallVector<llvm::Constant *, 16> Lanes;
@@ -836,13 +840,17 @@ bool rewriteSwitches(llvm::Function &Function, const TransformOptions &Config,
                                               checkSwitch, encodeSwitch);
 }
 
+constexpr llvm::StringLiteral CtpopMarker = "nativeobfuscator.ctpop";
+
 static ValueSite checkIntrinsic(const llvm::IntrinsicInst &Call) {
   auto ID = Call.getIntrinsicID();
   if (!llvm::isa<llvm::MinMaxIntrinsic>(Call) && ID != llvm::Intrinsic::fshl &&
-      ID != llvm::Intrinsic::fshr)
+      ID != llvm::Intrinsic::fshr && ID != llvm::Intrinsic::ctpop)
     return ValueSite::Ignored;
   if (!hasSupportedIntegerShape(Call.getType()))
     return ValueSite::UnsupportedType;
+  if (ID == llvm::Intrinsic::ctpop && Call.getMetadata(CtpopMarker))
+    return ValueSite::Guard;
   // Only replace the canonical intrinsic call. Additional attributes,
   // metadata and operand bundles can impose call-specific semantics.
   auto *Callee = Call.getCalledFunction();
@@ -891,6 +899,23 @@ static llvm::Value *maskedFunnel(llvm::IRBuilder<> &Builder,
   return Builder.CreateXor(Encoded, Correction, "native.intrinsic.funnel");
 }
 
+static llvm::Value *partitionCtpop(llvm::IRBuilder<> &Builder,
+                                  llvm::IntrinsicInst &Call, uint64_t &State) {
+  auto *Mask = integerMask(Call.getType(), State, /*Partition=*/true);
+  auto *Input = Call.getArgOperand(0);
+  auto *Left = Builder.CreateAnd(Input, Mask, "native.intrinsic.ctpop.left");
+  auto *Right = Builder.CreateAnd(Input, Builder.CreateNot(Mask),
+                                 "native.intrinsic.ctpop.right");
+  auto *Callee = Call.getCalledFunction();
+  auto *LeftCount = Builder.CreateCall(Callee, {Left});
+  auto *RightCount = Builder.CreateCall(Callee, {Right});
+  auto *Marker = llvm::MDNode::get(Call.getContext(), {});
+  LeftCount->setMetadata(CtpopMarker, Marker);
+  RightCount->setMetadata(CtpopMarker, Marker);
+  // Every bit contributes to exactly one count, and their sum fits each lane.
+  return Builder.CreateAdd(LeftCount, RightCount, "native.intrinsic.ctpop");
+}
+
 static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
   llvm::IRBuilder<> Builder(&Call);
   Builder.SetCurrentDebugLocation(Call.getDebugLoc());
@@ -901,6 +926,8 @@ static void replaceIntrinsic(llvm::IntrinsicInst &Call, uint64_t &State) {
     auto *Condition = Builder.CreateICmp(MinMax->getPredicate(), Left, Right,
                                           "native.intrinsic.compare");
     Result = maskedChoice(Builder, Condition, Left, Right, State, "native.intrinsic.minmax");
+  } else if (Call.getIntrinsicID() == llvm::Intrinsic::ctpop) {
+    Result = partitionCtpop(Builder, Call, State);
   } else {
     Result = maskedFunnel(Builder, Call, State);
   }

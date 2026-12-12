@@ -2,14 +2,17 @@
 """Check integer intrinsic expansion against native baseline and reference arithmetic."""
 
 import argparse
+from collections import Counter
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 
-OPERATIONS = ("smin", "smax", "umin", "umax", "fshl", "fshr")
+OPERATIONS = ("smin", "smax", "umin", "umax", "fshl", "fshr", "ctpop")
+OPERANDS = {"fshl": "abc", "fshr": "abc", "ctpop": "a"}
 WIDTHS = (4, 5, 7, 8, 17, 24, 32, 63, 64)
+VECTOR_WIDTHS = (13, 32)
 TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-windows-gnu",
            "aarch64-windows-gnu", "x86_64-apple-macos11.0", "aarch64-apple-macos11.0")
 
@@ -25,7 +28,7 @@ def scalar_ir(operation, width):
     kind = f"i{width}"
     name = f"{operation}_{width}"
     intrinsic = f"llvm.{operation}.{kind}"
-    arguments = "abc" if operation.startswith("f") else "ab"
+    arguments = OPERANDS.get(operation, "ab")
     declaration = ", ".join(kind for _ in arguments)
     function_arguments = ", ".join(f"{kind} noundef %{arg}" for arg in arguments)
     operands = ", ".join(f"{kind} %{arg}" for arg in arguments)
@@ -49,7 +52,7 @@ def vector_ir(operation, width):
     kind, widened = f"<4 x i{width}>", "<4 x i32>"
     name = f"{operation}_v{width}"
     intrinsic = f"llvm.{operation}.v4i{width}"
-    arguments = "abc" if operation.startswith("f") else "ab"
+    arguments = OPERANDS.get(operation, "ab")
     declaration = ", ".join(kind for _ in arguments)
     function_arguments = ", ".join(f"{kind} noundef %{arg}" for arg in arguments)
     operands = ", ".join(f"{kind} %{arg}" for arg in arguments)
@@ -74,14 +77,16 @@ define void @api_{name}(ptr %a, ptr %b, ptr %c, ptr %out) {{
 
 def make_ir():
     modules = [scalar_ir(operation, width) for width in WIDTHS for operation in OPERATIONS]
-    modules.extend(vector_ir(operation, width) for width in (13, 32) for operation in OPERATIONS)
+    modules.extend(vector_ir(operation, width) for width in VECTOR_WIDTHS for operation in OPERATIONS)
     modules.append("""
 define i32 @method_cap(i32 noundef %a, i32 noundef %b, i32 noundef %c) {
   %minimum = call i32 @llvm.smin.i32(i32 %a, i32 %b)
   %maximum = call i32 @llvm.umax.i32(i32 %a, i32 %c)
   %shifted = call i32 @llvm.fshr.i32(i32 %a, i32 %b, i32 %c)
+  %counted = call i32 @llvm.ctpop.i32(i32 %a)
   %combined = xor i32 %minimum, %maximum
-  %answer = add i32 %combined, %shifted
+  %shifted_sum = add i32 %combined, %shifted
+  %answer = add i32 %shifted_sum, %counted
   ret i32 %answer
 }
 """)
@@ -97,14 +102,16 @@ def harness():
             declarations.append(f"extern uint64_t api_{operation}_{width}(uint64_t, uint64_t, uint64_t);")
         cases = ", ".join(f"api_{operation}_{width}" for operation in OPERATIONS)
         scalar.append(f"    {{{width}, {{{cases}}}}},")
-    for width in (13, 32):
+    for width in VECTOR_WIDTHS:
         for operation in OPERATIONS:
             declarations.append(f"extern void api_{operation}_v{width}(const uint32_t *, const uint32_t *, const uint32_t *, uint32_t *);")
         cases = ", ".join(f"api_{operation}_v{width}" for operation in OPERATIONS)
         vectors.append(f"    {{{width}, {{{cases}}}}},")
     return "\n".join(("#include <stdint.h>", "#include <stdio.h>", *declarations,
-        "static const struct { unsigned width; uint64_t (*run[6])(uint64_t, uint64_t, uint64_t); } scalars[] = {", *scalar, "};",
-        "static const struct { unsigned width; void (*run[6])(const uint32_t *, const uint32_t *, const uint32_t *, uint32_t *); } vectors[] = {", *vectors, "};", """
+        "extern uint32_t method_cap(uint32_t, uint32_t, uint32_t);",
+        f"enum {{ operation_count = {len(OPERATIONS)} }};",
+        "static const struct { unsigned width; uint64_t (*run[operation_count])(uint64_t, uint64_t, uint64_t); } scalars[] = {", *scalar, "};",
+        "static const struct { unsigned width; void (*run[operation_count])(const uint32_t *, const uint32_t *, const uint32_t *, uint32_t *); } vectors[] = {", *vectors, "};", """
 static uint64_t expected(unsigned operation, unsigned width, uint64_t left, uint64_t right, uint64_t count) {
     uint64_t mask = UINT64_MAX >> (64 - width);
     uint64_t sign = UINT64_C(1) << (width - 1);
@@ -118,6 +125,12 @@ static uint64_t expected(unsigned operation, unsigned width, uint64_t left, uint
         case 3: return left > right ? left : right;
         case 4: return shift ? ((left << shift) | (right >> (width - shift))) & mask : left;
         case 5: return shift ? ((left << (width - shift)) | (right >> shift)) & mask : right;
+        case 6: {
+            unsigned bits = 0;
+            for (; left; left >>= 1)
+                bits += left & 1;
+            return bits;
+        }
         default: return 0;
     }
 }
@@ -128,7 +141,7 @@ static uint64_t step(uint64_t *state) {
 }
 
 static int scalar_check(unsigned i, uint64_t left, uint64_t right, uint64_t count) {
-    for (unsigned op = 0; op < 6; ++op) {
+    for (unsigned op = 0; op < operation_count; ++op) {
         uint64_t value = scalars[i].run[op](left, right, count);
         if (value != expected(op, scalars[i].width, left, right, count)) {
             fprintf(stderr, "scalar width %u operation %u count %llu\\n", scalars[i].width, op,
@@ -150,6 +163,7 @@ int main(void) {
                     for (unsigned c = 0; c < limit; ++c)
                         if (scalar_check(i, a, b, c)) return 1;
         }
+        if (scalar_check(i, 0, 0, 0) || scalar_check(i, UINT64_MAX, 0, 0)) return 1;
         for (unsigned trial = 0; trial < 512; ++trial) {
             uint64_t a = step(&state), b = step(&state), c = step(&state);
             if (scalar_check(i, a, b, c) || scalar_check(i, a, b, 0) ||
@@ -166,8 +180,12 @@ int main(void) {
                 b[lane] = (uint32_t)step(&state);
                 counts[lane] = (uint32_t)step(&state);
             }
+            if (trial == 0) {
+                a[0] = 0;
+                a[1] = UINT32_MAX;
+            }
             counts[trial & 3U] = trial % 3 ? width : 0;
-            for (unsigned op = 0; op < 6; ++op) {
+            for (unsigned op = 0; op < operation_count; ++op) {
                 vectors[i].run[op](a, b, counts, out);
                 for (unsigned lane = 0; lane < 4; ++lane) {
                     if (out[lane] != expected(op, width, a[lane], b[lane], counts[lane])) {
@@ -178,7 +196,16 @@ int main(void) {
             }
         }
     }
-    puts("six intrinsic operations matched at nine scalar widths and two vector widths");
+    for (unsigned trial = 0; trial < 512; ++trial) {
+        uint32_t a = step(&state), b = step(&state), c = step(&state);
+        uint64_t combined = expected(0, 32, a, b, c) ^ expected(3, 32, a, c, c);
+        uint32_t answer = combined + expected(5, 32, a, b, c) + expected(6, 32, a, b, c);
+        if (method_cap(a, b, c) != answer) {
+            fprintf(stderr, "capped method failed at trial %u\\n", trial);
+            return 3;
+        }
+    }
+    puts("seven intrinsic operations matched at nine scalar widths and two vector widths");
     return 0;
 }
 """))
@@ -197,6 +224,8 @@ declare i32 @llvm.smax.i32(i32, i32)
 declare i32 @llvm.fshr.i32(i32, i32, i32)
 declare <17 x i32> @llvm.fshl.v17i32(<17 x i32>, <17 x i32>, <17 x i32>)
 declare i32 @llvm.ctpop.i32(i32)
+declare i3 @llvm.ctpop.i3(i3)
+declare i32 @llvm.bswap.i32(i32)
 define i32 @method_poison(i32 noundef %val) {
   %out = call i32 @llvm.smax.i32(i32 poison, i32 %val)
   ret i32 %out
@@ -221,14 +250,23 @@ define <17 x i32> @method_large_vector(<17 x i32> noundef %a) {
   %out = call <17 x i32> @llvm.fshl.v17i32(<17 x i32> %a, <17 x i32> %a, <17 x i32> %a)
   ret <17 x i32> %out
 }
-define i32 @method_unrelated(i32 noundef %val) {
+define i32 @method_ctpop_undefined(i32 %val) {
   %out = call i32 @llvm.ctpop.i32(i32 %val)
+  ret i32 %out
+}
+define i3 @method_ctpop_narrow(i3 noundef %val) {
+  %out = call i3 @llvm.ctpop.i3(i3 %val)
+  ret i3 %out
+}
+define i32 @method_unrelated(i32 noundef %val) {
+  %out = call i32 @llvm.bswap.i32(i32 %val)
   ret i32 %out
 }
 !0 = !{!"keep call"}
 """)
     _, info = transform(source, "rejections", "native-intrinsic")
     for method, reason in (("poison", "undefined"), ("undef", "undefined"), ("large_vector", "type"),
+                           ("ctpop_undefined", "undefined"), ("ctpop_narrow", "type"),
                            ("attributed", "flags"), ("bundled", "flags"), ("annotated", "flags")):
         observed = info[f"method_{method}"]
         assert observed[f"skipped_{reason}"] == "1" and observed["transformed"] == "0", observed
@@ -253,13 +291,31 @@ def verify(args, work):
     other, _ = transform(source, "reseeded", pipeline.replace("42", "51"))
     assert ir != other and "native.intrinsic.minmax.value" in ir and "native.intrinsic.funnel" in ir
     assert "tail call" not in ir
+    assert not re.search(r"\bcall\b[^\n]* @llvm\.(?:[su](?:min|max)|fsh[lr])\.", ir)
+    ctpop_types = [*(f"i{width}" for width in WIDTHS), *(f"v4i{width}" for width in VECTOR_WIDTHS)]
+    assert Counter(re.findall(r"^declare .+ @llvm\.ctpop\.(\w+)\(", ir, re.M)) == Counter(ctpop_types)
+    subcalls = re.findall(r"^  .+ = call .+ @llvm\.ctpop\.(\w+)\((.*)$", ir, re.M)
+    assert Counter(kind for kind, _ in subcalls) == Counter({
+        kind: 4 if kind == "i32" else 2 for kind in ctpop_types
+    })
+    assert all(re.search(r", !nativeobfuscator\.ctpop !\d+", call) for _, call in subcalls)
+    mask_lines = r"^  %native\.intrinsic\.ctpop\.left = and .+$"
+    assert re.findall(mask_lines, ir, re.M) != re.findall(mask_lines, other, re.M)
+
+    twice, second_info = transform(source, "twice", f"{pipeline},{pipeline}")
+    assert twice == ir
     for name, site in info.items():
-        assert site["transformed"] == ("3" if name == "method_cap" else "1"), (name, site)
-    assert len(info) == len(OPERATIONS) * (len(WIDTHS) + 2) + 1, info
+        selected = "4" if name == "method_cap" else "1"
+        assert site["candidates"] == site["eligible"] == site["transformed"] == selected, (name, site)
+        second = second_info[name]
+        generated = "2" if name.startswith("method_ctpop_") or name == "method_cap" else "0"
+        assert second["candidates"] == second["skipped_guard"] == generated, (name, second)
+        assert second["eligible"] == second["transformed"] == "0", (name, second)
+    assert len(info) == len(OPERATIONS) * (len(WIDTHS) + len(VECTOR_WIDTHS)) + 1, info
     for cap in (0, 1):
         _, observed = transform(source, f"cap{cap}", f"native-intrinsic<max={cap};functions=method_cap>")
         assert observed["method_cap"]["transformed"] == str(cap), observed
-        assert observed["method_cap"]["skipped_cap"] == str(3-cap), observed
+        assert observed["method_cap"]["skipped_cap"] == str(4 - cap), observed
     check_rejections(transform, work)
 
     for variant in ("baseline", "transformed", "reseeded", "cap1"):
