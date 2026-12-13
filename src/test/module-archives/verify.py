@@ -35,6 +35,18 @@ def runtime(app, library, version, resource):
     assert result.strip() == f"42:{version}:{resource}", result
 
 
+def version_source(label):
+    return f"""package demo.app;
+public class Version {{
+    private static int token = 13;
+    private static int secret() {{ return 29; }}
+    static String text() {{
+        if (token + secret() != 42) throw new IllegalStateException();
+        return "{label}";
+    }}
+}}"""
+
+
 with tempfile.TemporaryDirectory(prefix="native-module-archives-") as directory:
     work = Path(directory)
     library_sources = java_sources(work / "library", {
@@ -45,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="native-module-archives-") as directory:
     })
     app_sources = java_sources(work / "app", {
         "module-info.java": "module demo.app { requires demo.library; uses demo.api.Value; }",
-        "demo/app/Version.java": 'package demo.app; public class Version { static String text() { return "base"; } }',
+        "demo/app/Version.java": version_source("base"),
         "demo/app/App.java": """package demo.app;
 import demo.api.Value;
 import java.nio.charset.StandardCharsets;
@@ -94,11 +106,12 @@ public class App {
     result = run(tool, "verify", *app_options, "--staged", tampered, expected=1)
     assert "Module descriptor does not match trusted build inputs" in result, result
 
-    variant_source, = java_sources(work / "variant", {
-        "demo/app/Version.java": 'package demo.app; public class Version { static String text() { return "java21"; } }',
-    })
-    variant = work / "variant-classes"
-    run(jdk / "javac", "--release", "21", "-d", variant, variant_source)
+    variants = {}
+    for target in (21, 25):
+        source, = java_sources(work / f"src-{target}", {"demo/app/Version.java": version_source(f"java{target}")})
+        classes = work / f"classes-{target}"
+        run(jdk / "javac", "--release", "21", "-d", classes, source)
+        variants[f"META-INF/versions/{target}/demo/app/Version.class"] = (classes / "demo/app/Version.class").read_bytes()
     multi = work / "multi.jar"
     with ZipFile(app) as original, ZipFile(multi, "w") as output:
         descriptor = original.read("module-info.class")
@@ -108,28 +121,66 @@ public class App {
                 contents = contents.replace(b"\r\n\r\n", b"\r\nMulti-Release: true\r\n\r\n", 1)
             output.writestr(entry, contents)
         output.writestr("META-INF/versions/21/module-info.class", descriptor)
-        output.writestr("META-INF/versions/21/demo/app/Version.class", (variant / "demo/app/Version.class").read_bytes())
+        for path, contents in variants.items():
+            output.writestr(path, contents)
         output.writestr("META-INF/versions/21/demo/app/data.txt", b"java21-resource")
         output.writestr("META-INF/versions/25/demo/app/data.txt", b"java25-resource")
         output.writestr("META-INF/versions/021/demo/app/data.txt", b"ignored")
         output.writestr("META-INF/versions/21/META-INF/ignored.txt", b"ignored")
 
     protected_multi = work / "protected-multi.jar"
-    multi_options = ["--input", multi, "--include", "demo/app/App#kernel*", "--padding", "off"]
+    multi_options = ["--input", multi, "--include", "demo/app/App#kernel*", "--padding", "off", "--jvm-all-seed", "42"]
     run(tool, "harden", *multi_options, "--output", protected_multi)
     run(tool, "verify", *multi_options, "--staged", protected_multi)
     release = int(
         subprocess.run([jdk / "java", "-version"], capture_output=True, text=True, check=True)
         .stderr.split('"')[1].split(".")[0])
-    runtime(protected_multi, protected_library, "java21", "java25-resource" if release >= 25 else "java21-resource")
+    current = 25 if release >= 25 else 21
+    runtime(protected_multi, protected_library, f"java{current}", f"java{current}-resource")
+
+    jvm_multi = work / "jvm-multi.jar"
+    jvm_options = ["--input", multi, "--jvm-all-seed", "42"]
+    run(tool, "protect-jvm", *jvm_options, "--output", jvm_multi)
+    run(tool, "verify-jvm", *jvm_options, "--staged", jvm_multi)
+    runtime(jvm_multi, protected_library, f"java{current}", f"java{current}-resource")
+    jvm_multi_repeated = work / "jvm-multi-repeated.jar"
+    run(tool, "protect-jvm", *jvm_options, "--output", jvm_multi_repeated)
+    assert jvm_multi.read_bytes() == jvm_multi_repeated.read_bytes()
+
+    keep = work / "keep.txt"
+    keep.write_text("demo/app/Version\n", encoding="utf-8")
+    kept = work / "jvm-kept.jar"
+    run(tool, "protect-jvm", *jvm_options, "--jvm-keep", keep, "--output", kept)
+    unchanged = work / "jvm-no-seed.jar"
+    run(tool, "strip-metadata", "--input", multi, "--output", unchanged)
+    with ZipFile(jvm_multi) as jvm, ZipFile(protected_multi) as native, ZipFile(kept) as frozen, ZipFile(unchanged) as plain:
+        for path, secret in (("demo/app/Version.class", b"base"), *zip(variants, (b"java21", b"java25"))):
+            baseline = plain.read(path)
+            assert frozen.read(path) == baseline, path
+            assert jvm.read(path) == native.read(path), path
+            for literal in (secret, b"token", b"secret"):
+                assert literal in baseline and literal not in jvm.read(path), (path, literal)
+        assert jvm.read("META-INF/versions/21/module-info.class") == plain.read("META-INF/versions/21/module-info.class")
+        assert b"Multi-Release: true" in jvm.read("META-INF/MANIFEST.MF")
+
+    tampered_variant = work / "tampered-variant.jar"
+    replaced = "META-INF/versions/25/demo/app/Version.class"
+    with ZipFile(jvm_multi) as staged, ZipFile(unchanged) as plain, ZipFile(tampered_variant, "w") as output:
+        for entry in staged.infolist():
+            output.writestr(entry, plain.read(replaced) if entry.filename == replaced else staged.read(entry))
+    result = run(tool, "verify-jvm", *jvm_options, "--staged", tampered_variant, expected=1)
+    assert f"Unexpected bytes: {replaced}" in result, result
 
     for requested, version, resource in ((17, "base", "base-resource"), (21, "java21", "java21-resource"),
-                                         (25, "java21", "java25-resource")):
+                                         (25, "java25", "java25-resource")):
         selected = work / f"release-{requested}.jar"
         report = json.loads(run(tool, "select-release", "--input", multi, "--java-release", str(requested),
                                 "--output", selected))
         assert report["javaRelease"] == requested
         runtime(selected, protected_library, version, resource)
+        protected_view = work / f"protected-view-{requested}.jar"
+        run(tool, "select-release", "--input", jvm_multi, "--java-release", str(requested), "--output", protected_view)
+        runtime(protected_view, protected_library, version, resource)
         with ZipFile(selected) as archive:
             assert not any(name.startswith("META-INF/versions/") for name in archive.namelist())
             assert "META-INF/ignored.txt" not in archive.namelist()
@@ -147,4 +198,4 @@ public class App {
             run(tool, "verify-jvm", "--input", selected, "--staged", projected_jvm, "--jvm-noise-seed", "42")
             runtime(projected_jvm, protected_library, version, resource)
 
-print("Named modules, service loading, module descriptor validation, native target splitting and multi-release selection passed.")
+print("Named modules, service loading, native target splitting, and multi-release projection and JVM protection passed.")

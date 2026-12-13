@@ -125,10 +125,16 @@ java --enable-native-access=com.example.app \
   --module-path app-protected.jar:lib -m com.example.app/com.example.App
 ```
 
-For a multi-release JAR, you can protect classes with no version-specific
-overrides and keep all the overrides in the output. Native protection updates
-both the root and active versioned module descriptors. Use `select-release`
-when you need to protect a method inside a version-specific class. It creates
+JVM passes apply to the base class and each eligible version-specific class
+in a multi-release JAR. The output retains the multi-release layout, and
+`--jvm-keep` protects every copy of the named class. `verify-jvm` checks each
+entry using the original archive and seeds. The same JVM passes are available
+when you also convert methods to JNI.
+
+JNI conversion in a multi-release output covers classes with no
+version-specific overrides and updates the root and active versioned module
+descriptors. Use `select-release` for JNI conversion of version-specific
+methods. It creates
 a release-specific JAR by selecting the highest applicable override for
 each class or resource, including `module-info.class`. The selected entries
 move to their ordinary paths, and the output has no versioned tree. Start
@@ -735,7 +741,7 @@ public key before checking the JAR set.
 
 Set `--jvm-layout-seed 42` (JSON `jvmLayoutSeed`) to reorder eligible private members and add a small
 layout attribute to eligible original classes. The JVM ignores the namespaced attribute. Loader metadata,
-generated runtime classes, versioned classes, and known loader entry points and Mixin references stay outside
+generated runtime classes, and known loader entry points and Mixin references stay outside
 the pass. Repeat the seed with `verify` and `apply` so they can reconstruct the expected layout.
 
 Set `--jvm-integer-seed 42` (JSON `jvmIntegerSeed`) to encode integer and long literal loads in

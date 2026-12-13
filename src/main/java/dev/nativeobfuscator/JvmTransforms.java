@@ -85,21 +85,20 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         if (!enabled()) return new Candidates(Set.of(), Set.of());
         var kept = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
         kept.addAll(keep);
-        var versioned = Protector.versionedClasses(files.keySet());
+        boolean multiRelease = MultiReleaseArchive.enabled(MultiReleaseArchive.manifest(files));
         var candidates = new HashSet<String>();
         for (String entry : files.keySet()) {
-            if (!entry.endsWith(".class") || entry.equals("module-info.class")
-                    || entry.startsWith("META-INF/") || entry.startsWith("BOOT-INF/") || entry.startsWith("WEB-INF/"))
+            if (!entry.endsWith(".class")) continue;
+            var version = multiRelease ? MultiReleaseArchive.versioned(entry) : null;
+            String path = version == null ? entry : version.path();
+            if (path.equals("module-info.class") || path.startsWith("META-INF/")
+                    || path.startsWith("BOOT-INF/") || path.startsWith("WEB-INF/"))
                 continue;
-            String name = entry.substring(0, entry.length() - ".class".length());
-            if (!kept.contains(name) && !versioned.contains(name)) candidates.add(entry);
+            String name = path.substring(0, path.length() - ".class".length());
+            if (!kept.contains(name)) candidates.add(entry);
         }
         return new Candidates(Set.copyOf(candidates), privateMethodSeed == null && privateFieldSeed == null
             ? Set.of() : JvmPrivateNames.archiveNames(files));
-    }
-
-    Applied apply(String entry, byte[] bytes) throws IOException {
-        return apply(entry, bytes, Set.of());
     }
 
     Applied apply(String entry, byte[] bytes, Set<String> archiveNames) throws IOException {
