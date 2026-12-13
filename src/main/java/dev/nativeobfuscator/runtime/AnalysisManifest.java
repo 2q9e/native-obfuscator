@@ -143,8 +143,8 @@ public final class AnalysisManifest {
                 if (input == null) throw new IOException("Missing analysis resource " + path);
                 int remaining = lengths[i];
                 while (remaining > 0) {
-                    int read = input.readNBytes(buffer, 0, Math.min(remaining, buffer.length));
-                    if (read == 0) throw new IOException("Analysis resource length mismatch for " + path);
+                    int read = input.read(buffer, 0, Math.min(remaining, buffer.length));
+                    if (read <= 0) throw new IOException("Analysis resource length mismatch for " + path);
                     resourceDigest.update(buffer, 0, read);
                     remaining -= read;
                 }

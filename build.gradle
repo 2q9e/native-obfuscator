@@ -41,7 +41,8 @@ def compileRuntimeTemplates = tasks.register('compileRuntimeTemplates', JavaComp
     source = fileTree('src/main/java') { include 'dev/nativeobfuscator/runtime/**' }
     classpath = files()
     destinationDirectory = layout.buildDirectory.dir('classes/java/runtimeTemplates')
-    options.release = 11
+    options.release = 8
+    options.compilerArgs.add('-Xlint:-options')
 }
 sourceSets.main.java.exclude('dev/nativeobfuscator/runtime/**')
 sourceSets.main.output.dir(compileRuntimeTemplates.flatMap { it.destinationDirectory })

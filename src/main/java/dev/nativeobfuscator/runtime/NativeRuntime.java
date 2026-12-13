@@ -1,11 +1,14 @@
 package dev.nativeobfuscator.runtime;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryFlag;
 import java.nio.file.attribute.AclEntryPermission;
@@ -17,8 +20,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -40,13 +43,13 @@ public final class NativeRuntime {
     public static void register(Class<?> declaringClass, int index) {
         String path = new StringBuilder(resourceRoot()).append("registration/").append(index).append(".bin").toString();
         try (InputStream input = resource(path)) {
-            byte[] metadata = input.readNBytes(MAX_REGISTRATION_BYTES + 1);
+            byte[] metadata = readUpTo(input, MAX_REGISTRATION_BYTES + 1);
             if (metadata.length == 0 || metadata.length > MAX_REGISTRATION_BYTES)
                 throw new IOException("Invalid native registration metadata size");
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(metadata);
             register0(declaringClass, index, metadata, digest);
         } catch (IOException | NoSuchAlgorithmException failure) {
-            var error = new UnsatisfiedLinkError("Cannot load " + path + ": " + failure.getMessage());
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Cannot load " + path + ": " + failure.getMessage());
             error.initCause(failure);
             throw error;
         }
@@ -60,7 +63,7 @@ public final class NativeRuntime {
         String path = resourceRoot().concat("string-material.bin");
         try (InputStream input = NativeRuntime.class.getResourceAsStream(path)) {
             if (input == null) return;
-            byte[] share = input.readNBytes(33);
+            byte[] share = readUpTo(input, 33);
             try {
                 if (share.length != 32) throw new IOException("Invalid native string material size");
                 installStringShare0(share, MessageDigest.getInstance("SHA-256").digest(share));
@@ -68,7 +71,7 @@ public final class NativeRuntime {
                 Arrays.fill(share, (byte) 0);
             }
         } catch (IOException | NoSuchAlgorithmException failure) {
-            var error = new UnsatisfiedLinkError("Cannot load native string material: " + failure.getMessage());
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Cannot load native string material: " + failure.getMessage());
             error.initCause(failure);
             throw error;
         }
@@ -105,7 +108,7 @@ public final class NativeRuntime {
         try {
             byte[] expected;
             try (InputStream sha = resource(libraryPath.concat(".sha256"))) {
-                byte[] hex = sha.readNBytes(65);
+                byte[] hex = readUpTo(sha, 65);
                 if (hex.length != 64) throw new IOException("Invalid native library checksum length");
                 expected = decodeSha256(hex);
             }
@@ -115,7 +118,7 @@ public final class NativeRuntime {
             Path file = directory.resolve(binary);
             try {
                 try (InputStream input = library(libraryPath, targetPath);
-                     var output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
+                     OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
                     byte[] buffer = new byte[16384];
                     long total = 0;
@@ -127,7 +130,7 @@ public final class NativeRuntime {
                 }
                 file.toFile().deleteOnExit();
                 if (kernelTool != null) enableKernelIntegrity(kernelTool, file);
-                var posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
                 if (posix != null) posix.setPermissions(PosixFilePermissions.fromString("r--------"));
                 verifyExtracted(file, expected);
                 System.load(file.toAbsolutePath().toString());
@@ -141,23 +144,23 @@ public final class NativeRuntime {
                 throw failure;
             }
         } catch (IOException | NoSuchAlgorithmException | IllegalArgumentException failure) {
-            var error = new UnsatisfiedLinkError("Cannot load " + libraryPath + ": " + failure.getMessage());
+            UnsatisfiedLinkError error = new UnsatisfiedLinkError("Cannot load " + libraryPath + ": " + failure.getMessage());
             error.initCause(failure);
             throw error;
         }
     }
 
     private static Path extractionDirectory() throws IOException {
-        Path parent = Path.of(System.getProperty("nativeobfuscator.integrity.directory", System.getProperty("java.io.tmpdir")));
+        Path parent = Paths.get(System.getProperty("nativeobfuscator.integrity.directory", System.getProperty("java.io.tmpdir")));
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
             return Files.createTempDirectory(parent, "native-obfuscator-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         }
         Path directory = Files.createTempDirectory(parent, "native-obfuscator-");
         try {
-            var acl = Files.getFileAttributeView(directory, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            AclFileAttributeView acl = Files.getFileAttributeView(directory, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
             if (acl == null) throw new IOException("Cannot restrict native extraction directory access");
-            acl.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(acl.getOwner())
+            acl.setAcl(Collections.singletonList(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(acl.getOwner())
                 .setPermissions(EnumSet.allOf(AclEntryPermission.class))
                 .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
             return directory;
@@ -172,10 +175,10 @@ public final class NativeRuntime {
     }
 
     private static void enableKernelIntegrity(String tool, Path file) throws IOException {
-        if (!System.getProperty("os.name").equalsIgnoreCase("Linux") || !Path.of(tool).isAbsolute())
+        if (!System.getProperty("os.name").equalsIgnoreCase("Linux") || !Paths.get(tool).isAbsolute())
             throw new IOException("Native kernel integrity requires Linux and an absolute tool path");
         Process process = new ProcessBuilder(tool, "enable", "--hash-alg=sha256", file.toString())
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            .redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
         try {
             if (!process.waitFor(120, TimeUnit.SECONDS) || process.exitValue() != 0)
                 throw new IOException("Could not enable kernel integrity on the extracted native library");
@@ -188,12 +191,12 @@ public final class NativeRuntime {
     }
 
     private static void verifyExtracted(Path file, byte[] expected) throws IOException, NoSuchAlgorithmException {
-        var before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!before.isRegularFile() || before.size() > MAX_LIBRARY_BYTES)
             throw new IOException("Invalid extracted native library");
-        var digest = MessageDigest.getInstance("SHA-256");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long size = 0;
-        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+        try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             byte[] buffer = new byte[65536];
             for (int read; (read = input.read(buffer)) != -1;) {
                 size += read;
@@ -201,7 +204,7 @@ public final class NativeRuntime {
                 digest.update(buffer, 0, read);
             }
         }
-        var after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        BasicFileAttributes after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!after.isRegularFile() || size != before.size() || size != after.size()
                 || !before.lastModifiedTime().equals(after.lastModifiedTime()) || !Objects.equals(before.fileKey(), after.fileKey()))
             throw new IOException("Extracted native library changed during verification");
@@ -222,7 +225,7 @@ public final class NativeRuntime {
     private static InputStream library(String path, String target) throws IOException {
         InputStream bundled = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("libraries.zip"));
         if (bundled == null) return resource(path);
-        var zip = new ZipInputStream(bundled);
+        ZipInputStream zip = new ZipInputStream(bundled);
         try {
             int remaining = MAX_LIBRARY_BYTES;
             for (int count = 0; count < 6; count++) {
@@ -256,5 +259,23 @@ public final class NativeRuntime {
         InputStream input = NativeRuntime.class.getResourceAsStream(path);
         if (input == null) throw new IOException("Missing native resource " + path);
         return input;
+    }
+
+    private static byte[] readUpTo(InputStream input, int limit) throws IOException {
+        byte[] bytes = new byte[Math.min(limit, 4096)];
+        int length = 0;
+        while (length < limit) {
+            int count = input.read(bytes, length, bytes.length - length);
+            if (count < 0) break;
+            if (count == 0) {
+                int value = input.read();
+                if (value < 0) break;
+                bytes[length++] = (byte) value;
+            } else {
+                length += count;
+            }
+            if (length == bytes.length && length < limit) bytes = Arrays.copyOf(bytes, Math.min(limit, length * 2));
+        }
+        return length == bytes.length ? bytes : Arrays.copyOf(bytes, length);
     }
 }

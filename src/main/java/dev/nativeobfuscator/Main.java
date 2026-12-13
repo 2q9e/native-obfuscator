@@ -81,7 +81,7 @@ public final class Main {
                 --class-map PATH      Remap internal class paths before method selection.
 
                 Native build
-                --output-directory DIR  With protect, write combined.jar and one JAR per target to a new directory.
+                --output-directory DIR  With protect, write a combined archive and one archive per target to a new directory.
                 --native-jobs N|auto  Build targets concurrently (default 1). Auto uses available CPUs.
                 --native-optimization MODE  speed (default) or size.
                 --native-target-optimization TARGET=MODE  Override optimization for one target. Repeatable.

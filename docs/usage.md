@@ -298,8 +298,11 @@ Validate the resulting modules together on the intended Java version.
   artifacts. Use `audit-release --scan-native` to check for known literals.
 
 The CLI requires Java 21 or later. The injected JNI loader and analysis
-manifest are compiled for Java 11. Use an input JAR and application
-dependencies compatible with the JVM that runs your protected artifact.
+manifest are compiled for Java 8. Applications built for Java 8 can run after
+protection on a Java 8 runtime with the matching native library. The protected
+application still requires the Java version and APIs used by its own classes
+and dependencies. Use the native access flag in the examples on modern Java
+versions that support it.
 
 ## Select a static initializer
 
@@ -1045,8 +1048,9 @@ To build the combined JAR and a JAR for each target in one invocation, use
 
 The destination must be new and its parent must already exist. The tool compiles
 each target once, validates the combined archive, and publishes the directory
-after writing `combined.jar` and the `<target>.jar` variants. The final JSON
-record lists their paths. Use either `--output` or `--output-directory`.
+after writing `combined.jar` and the `<target>.jar` variants. For a WAR, the
+files use `.war` instead. The final JSON record lists their paths. Use either
+`--output` or `--output-directory`.
 
 `split-native --input protected.jar --output-directory NEW_DIR` produces a JAR
 for each packaged target without recompiling. It checks checksums and native
