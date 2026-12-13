@@ -46,7 +46,7 @@ final class JvmArchive {
             differences.add("Nested JAR compression differs from the input layout");
         if (!plan.layout().unpackComments().equals(output.layout().unpackComments()))
             differences.add("Nested JAR unpack metadata differs from the input layout");
-        if (!nestedLibraries(plan.entries()).equals(nestedLibraries(output.entries())))
+        if (!ApplicationArchives.nestedLibraries(plan.entries()).equals(ApplicationArchives.nestedLibraries(output.entries())))
             differences.add("Nested application library order differs from the input layout");
         return new Result(plan.report(), List.copyOf(differences));
     }
@@ -62,10 +62,6 @@ final class JvmArchive {
         if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
         packaged.putAll(transforms.decoyResources(entries.keySet()));
         return new Plan(packaged, archive.layout(), report);
-    }
-
-    private static List<String> nestedLibraries(Map<String, byte[]> entries) {
-        return entries.keySet().stream().filter(ApplicationArchives::nestedLibrary).toList();
     }
 
     private static void distinct(Path input, Path output) throws IOException {

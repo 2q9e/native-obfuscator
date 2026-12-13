@@ -231,10 +231,11 @@ final class Protector {
     private static int run(Config config, Archive.ReadJar original, Consumer<Decision> report,
                            Consumer<AnalysisReport> analysisReport, Consumer<LlvmBuildReport> llvmReport)
             throws IOException, InterruptedException {
-        if (ApplicationArchives.hasNestedLayout(original.entries().keySet()))
-            throw new IOException("Use protect-jvm on packaged application archives with BOOT-INF or WEB-INF classes");
-        var files = ClassPaths.remap(original.entries(), config.classPaths);
-        if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
+        var archiveLayout = ApplicationArchives.nativeLayout(original.entries().keySet());
+        var outer = ClassPaths.remap(original.entries(), config.classPaths);
+        var files = archiveLayout.application(outer);
+        if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE))
+                || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
         var exclusions = FabricExclusions.from(files);
         var jvmCandidates = config.jvmTransforms.candidates(files);
@@ -552,7 +553,7 @@ final class Protector {
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
-            var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.layout());
+            var artifact = Archive.write(archiveLayout.assemble(outer, packaged), config.output, analysisPlan != null, original.layout());
             reportJvmPass(report, "jvm-layout", jvmReport.layoutClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-integers", jvmReport.integerClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-strings", jvmReport.stringClasses(), jvmReport.candidateClasses());

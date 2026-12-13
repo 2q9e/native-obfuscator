@@ -9,12 +9,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 
 final class PackagedClassMapping {
-    private static final Pattern LAYER_ENTRY = Pattern.compile("(?m)^(  - \")([^\"\\r\\n]+)(\")(?=\\r?$)");
     private static final Pattern TOKEN = Pattern.compile("[\\p{javaJavaIdentifierPart}./]+");
     private static final Set<String> PROPERTIES = Set.of("properties", "factories", "components", "handlers", "schemas");
     private static final Set<String> CONFIGURATION = Set.of("xml", "json", "yaml", "yml", "imports", "jsp", "jspx", "tld");
@@ -26,24 +24,15 @@ final class PackagedClassMapping {
 
     static Map<String, byte[]> resources(Map<String, byte[]> files, Set<String> internalNames, Set<String> binaryNames,
                                          Map<String, String> renamedEntries) throws IOException {
-        var layerPaths = new HashSet<>(Set.of("BOOT-INF/layers.idx", "WEB-INF/layers.idx"));
-        var manifest = MultiReleaseArchive.manifest(files);
-        if (manifest != null) {
-            String layers = manifest.getMainAttributes().getValue("Spring-Boot-Layers-Index");
-            if (layers != null) layerPaths.add(layers);
-        }
+        var layerPaths = SpringBootLayers.paths(files);
         var names = new HashSet<>(internalNames);
         names.addAll(binaryNames);
         var updated = new LinkedHashMap<String, byte[]>();
         for (var entry : files.entrySet()) {
             String path = entry.getKey();
             if (layerPaths.contains(path)) {
-                String source = new String(entry.getValue(), StandardCharsets.UTF_8);
-                String rewritten = LAYER_ENTRY.matcher(source).replaceAll(match -> {
-                    String value = match.group(2);
-                    return Matcher.quoteReplacement(match.group(1) + renamedEntries.getOrDefault(value, value) + match.group(3));
-                });
-                if (!source.equals(rewritten)) updated.put(path, rewritten.getBytes(StandardCharsets.UTF_8));
+                byte[] rewritten = SpringBootLayers.rename(entry.getValue(), renamedEntries);
+                if (rewritten != entry.getValue()) updated.put(path, rewritten);
             } else if (path.endsWith(".class") && ApplicationArchives.nestedClassPath(path) == null) {
                 checkOuterClass(path, entry.getValue(), names);
             } else {

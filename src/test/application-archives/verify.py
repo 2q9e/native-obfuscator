@@ -32,6 +32,15 @@ def source(work, path, text):
     return target
 
 
+def runtime(work, archive, root, library):
+    extracted = work / ("runtime-" + archive.name)
+    with ZipFile(archive) as contents:
+        contents.extractall(extracted)
+    classpath = os.pathsep.join(map(str, (extracted / root / "classes", extracted / library)))
+    return run(jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+               "-cp", classpath, "example.App").strip()
+
+
 with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
     work = Path(directory)
     dependency = work / "dep"
@@ -85,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         manifest = ("Manifest-Version: 1.0\r\nMain-Class: org.springframework.boot.loader.launch.Launcher\r\n"
                     f"Start-Class: example.App\r\nSpring-Boot-Layers-Index: {layers}\r\n\r\n").encode("utf-8")
         index = f"{root}/classpath.idx"
-        application_layers = f'"application":\r\n  - "{root}/classes/example/Internal.class"\r\n'.encode("utf-8")
+        application_layers = f'- "application":\r\n  - "{root}/classes/example/Internal.class"\r\n'.encode("utf-8")
         with ZipFile(original, "w", ZIP_DEFLATED) as output:
             output.writestr("META-INF/MANIFEST.MF", manifest)
             output.writestr("META-INF/BOOT.SF", b"")
@@ -153,6 +162,47 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         assert "Nested JAR unpack metadata differs from the input layout" in failure["differences"], failure
         assert "Nested application library order differs from the input layout" in failure["differences"], failure
 
+        native = work / f"native-{extension}.{extension}"
+        native_options = ["--input", original, "--class-map", aliases, "--include", "example/App#kernel()I",
+                          "--padding", "off", "--native-string-seed", "42"]
+        if extension == "war":
+            native_options.extend(("--native-layout", "bundle"))
+        staged = json.loads(run(tool, "harden", *native_options, "--output", native).splitlines()[-1])
+        assert staged["verification"]["verifiedMethods"] == ["example/App#kernel()I"], staged
+        run(tool, "verify", *native_options, "--staged", native)
+        resource_root = f"{root}/classes/META-INF/native-obfuscator/"
+        with ZipFile(native) as output:
+            assert output.read(launcher) == (classes / launcher).read_bytes()
+            assert output.getinfo(second_library).comment == unpack and output.read(second_library) == data
+            registration, = (n for n in output.namelist() if n.startswith(resource_root) and n.endswith("/registration/0.bin"))
+            assert registration.encode("utf-8") in output.read(layers)
+            assert any(n.startswith(f"{root}/classes/dev/nativeobfuscator/runtime/") for n in output.namelist())
+        assert runtime(work, native, root, first_library) == "application-message:42:keep-this-literal"
+
+        split = work / f"split-{extension}"
+        run(tool, "split-native", "--input", native, "--output-directory", split)
+        target, = split.glob(f"*.{extension}")
+        assert runtime(work, target, root, first_library) == "application-message:42:keep-this-literal"
+        extracted = work / f"native-libraries-{extension}"
+        run(tool, "extract-native", "--input", native, "--output-directory", extracted)
+        library_path, = [path for path in extracted.glob("*/*") if path.is_file()]
+        repacked = work / f"repacked-{extension}.{extension}"
+        run(tool, "repack-native", "--input", native, "--output", repacked,
+            "--library", f"{library_path.parent.name}={library_path}")
+        run(tool, "verify", *native_options, "--staged", repacked)
+        assert runtime(work, repacked, root, first_library) == "application-message:42:keep-this-literal"
+
+        tampered_native = work / f"tampered-native-{extension}.{extension}"
+        with ZipFile(native) as archive, ZipFile(tampered_native, "w") as output:
+            for info in archive.infolist():
+                contents = archive.read(info)
+                if info.filename == registration:
+                    output.writestr(info.filename.removeprefix(f"{root}/classes/"), contents)
+                else:
+                    output.writestr(info, contents)
+        failure = json.loads(run(tool, "verify", *native_options, "--staged", tampered_native, expected=1).splitlines()[-1])
+        assert any("Unexpected entry outside the application" in error for error in failure["verification"]["errors"]), failure
+
         signed = work / f"signed.{extension}"
         with ZipFile(original) as archive, ZipFile(signed, "w") as output:
             for info in archive.infolist():
@@ -162,4 +212,4 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
                                 capture_output=True, text=True, timeout=90)
         assert result.returncode == 1 and "Signed input JAR" in result.stderr, result
 
-print("JVM application classes, executable JAR and WAR layouts, and nested library verification passed.")
+print("JVM and JNI protection, class maps, and native target tools passed for executable JAR and WAR layouts.")

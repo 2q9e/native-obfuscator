@@ -164,6 +164,8 @@ final class Workflow {
         String originalHash = sha256(original);
         String stagedHash = sha256(staged);
         var errors = new ArrayList<String>();
+        ApplicationArchives.NativeLayout archiveLayout;
+        Map<String, byte[]> outer;
         Map<String, byte[]> originalEntries;
         Map<String, byte[]> stagedEntries;
         Archive.Layout originalLayout;
@@ -175,7 +177,9 @@ final class Workflow {
         ReferenceHierarchy hierarchy;
         try {
             var archive = Archive.readWithLayout(original);
-            originalEntries = ClassPaths.remap(archive.entries(), classPaths);
+            archiveLayout = ApplicationArchives.nativeLayout(archive.entries().keySet());
+            outer = ClassPaths.remap(archive.entries(), classPaths);
+            originalEntries = archiveLayout.application(outer);
             originalLayout = archive.layout();
             fabric = FabricExclusions.from(originalEntries);
             jvmCandidates = jvmTransforms.candidates(originalEntries);
@@ -187,9 +191,13 @@ final class Workflow {
                 List.of(), 0, List.of(), Set.of(), List.of("Original JAR: " + failure.getMessage()), null, List.of());
         }
         try {
-            var archive = analysis.enabled() ? Archive.readWithLayout(staged, AnalysisVerification.archiveLimits(analysis))
+            var limits = AnalysisVerification.archiveLimits(analysis);
+            var archive = analysis.enabled() ? Archive.readWithLayout(staged, (entry, bytes) -> {
+                if (archiveLayout.owns(entry)) limits.accept(entry.substring(archiveLayout.prefix().length()), bytes);
+            })
                 : Archive.readWithLayout(staged);
-            stagedEntries = archive.entries();
+            archiveLayout.verifyOuter(outer, archive.entries(), errors);
+            stagedEntries = archiveLayout.application(archive.entries());
             stagedLayout = archive.layout();
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,

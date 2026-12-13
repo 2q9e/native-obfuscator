@@ -129,9 +129,27 @@ Use `.war` for a WAR output and deploy it as usual. Use package names such as
 `com/example/App` in `--jvm-keep` for classes called by reflection or framework
 configuration. Keep the application class directory prefix out of the keep
 file. For Spring Boot archives with shell launch scripts, use the `java -jar`
-entry point after protection. Packaged JARs and WARs in these layouts use JVM
-protection.
+entry point after protection.
 [Spring Boot archive layout](https://docs.spring.io/spring-boot/specification/executable-jar/nested-jars.html)
+
+For JNI protection, select methods using their ordinary JVM owner names.
+`harden` stores the loader and native libraries under the application class
+directory, where the application class loader can find them. It verifies the
+archive outside that directory, including the launcher, dependency order,
+and nested library metadata. Use `--unsupported retain` for methods that need
+to stay on the JVM. `verify`, `apply`, `split-native`, `extract-native`, and
+`repack-native` support the resulting archive. Split outputs keep the `.war`
+extension for WAR inputs.
+
+```sh
+native-obfuscator harden --input app.jar --output app-native.jar \
+  --include 'com/example/internal/Kernel#*' --unsupported retain
+java --enable-native-access=ALL-UNNAMED -jar app-native.jar
+```
+
+Use `--hierarchy-jar` for dependency classes needed in JNI type proofs. The
+embedded dependencies keep their original storage and are loaded by the
+application at runtime. Spring Boot layer indexes cover the new JNI entries.
 
 Use `generate-class-map` and `--class-map` to rename selected internal classes
 inside the packaged archive. Select owners such as `com/example/internal/Kernel`.

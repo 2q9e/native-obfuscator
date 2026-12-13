@@ -185,8 +185,11 @@ final class TargetArchives {
             Path combined = staging.resolve(filename);
             int generated = build.write(combined);
             var archive = Archive.readWithLayout(combined);
-            var targets = writeVariants(archive, inspect(archive.entries()), staging, destination);
-            var result = new ArchiveSet(destination.resolve(filename), targets, generated);
+            var payloads = inspect(archive.entries());
+            String published = "combined" + payloads.suffix();
+            if (!filename.equals(published)) Files.move(combined, staging.resolve(published));
+            var targets = writeVariants(archive, payloads, staging, destination);
+            var result = new ArchiveSet(destination.resolve(published), targets, generated);
             publish(staging, destination);
             return result;
         } catch (IOException | InterruptedException | RuntimeException failure) {
@@ -199,7 +202,7 @@ final class TargetArchives {
             throws IOException {
         var outputs = new LinkedHashMap<String, Path>();
         for (NativeTarget target : payloads.libraries().keySet()) {
-            String filename = target.key + ".jar";
+            String filename = target.key + payloads.suffix();
             Archive.write(variant(archive.entries(), payloads, target), staging.resolve(filename), false,
                 archive.layout());
             outputs.put(target.key, destination.resolve(filename));
@@ -237,13 +240,15 @@ final class TargetArchives {
             throw new IOException("Output directory already exists or cannot be checked: " + directory);
     }
 
-    private record Payloads(String root, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries,
+    private record Payloads(String root, String suffix, boolean bundled, Map<NativeTarget, byte[]> libraries, Set<String> entries,
             LibraryRequirements requirements) {}
     private record AnalysisResources(Set<String> paths, byte[] binding) {}
     private record LibraryRequirements(String loader, boolean stringShare, byte[] analysisBinding, byte[] registrationBinding) {}
     private record RuntimeEntry(String id, String loader) {}
 
     private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
+        var archiveLayout = ApplicationArchives.nativeLayout(entries.keySet());
+        entries = archiveLayout.application(entries);
         var runtime = requireRuntime(entries, ModuleArchives.layout(entries));
         String root = RESOURCE_ROOT + runtime.id() + "/";
         String loader = runtime.loader();
@@ -287,7 +292,9 @@ final class TargetArchives {
                 throw new IOException("Invalid input library for " + target.key + ": " + failure.getMessage(), failure);
             }
         }
-        return new Payloads(root, bundled, libraries, payloadEntries, requirements);
+        var physicalEntries = new HashSet<String>();
+        payloadEntries.forEach(entry -> physicalEntries.add(archiveLayout.path(entry)));
+        return new Payloads(archiveLayout.path(root), archiveLayout.suffix(), bundled, libraries, physicalEntries, requirements);
     }
 
     private static byte[] checksum(byte[] library) {
@@ -394,6 +401,7 @@ final class TargetArchives {
     private static Map<String, byte[]> variant(Map<String, byte[]> entries, Payloads payloads, NativeTarget target)
             throws IOException {
         var output = new LinkedHashMap<String, byte[]>();
+        var removed = new HashSet<String>();
         String binary = payloads.root() + libraryPath(target);
         String bundle = payloads.root() + NativeBundle.NAME;
         for (var entry : entries.entrySet()) {
@@ -402,7 +410,13 @@ final class TargetArchives {
                 output.put(name, NativeBundle.write(Map.of(target, payloads.libraries().get(target))));
             } else if (!payloads.entries().contains(name) || name.equals(binary) || name.equals(binary + CHECKSUM)) {
                 output.put(name, entry.getValue());
+            } else {
+                removed.add(name);
             }
+        }
+        if (!removed.isEmpty() && !payloads.root().startsWith(RESOURCE_ROOT)) {
+            for (String path : SpringBootLayers.paths(entries))
+                output.put(path, SpringBootLayers.remove(output.get(path), removed));
         }
         return output;
     }
