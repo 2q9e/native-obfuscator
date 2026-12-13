@@ -110,9 +110,11 @@ final class DebugMetadata {
             node.invisibleAnnotations.removeIf(annotation -> annotation.desc.equals(KOTLIN_SOURCE_MAP));
         for (var method : node.methods) {
             if (!mixin) method.localVariables = null;
-            for (var instruction : method.instructions.toArray()) {
+            for (var instruction = method.instructions.getFirst(); instruction != null;) {
+                var next = instruction.getNext();
                 if (instruction.getType() == AbstractInsnNode.LINE)
                     method.instructions.remove(instruction);
+                instruction = next;
             }
         }
         try {

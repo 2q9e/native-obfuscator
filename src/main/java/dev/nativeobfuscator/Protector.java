@@ -452,7 +452,7 @@ final class Protector {
             .append("        if (error != NULL) (*env)->ThrowNew(env, error, \"Native method registration failed\");\n")
             .append("    }\n}\n");
         if (config.emitC) {
-            Files.writeString(config.output, source);
+            writeSource(config.output, source);
             if (analysisPlan != null)
                 analysisReport.accept(analysisReport(config, analysisPlan, applicationMethods,
                     "c-emitted-resources-omitted", "requires-packaged-jar-runtime", nativePlan, utilitySections, List.of(), null));
@@ -460,7 +460,8 @@ final class Protector {
         }
         Path workspace = Files.createTempDirectory("native-obfuscator-build-");
         try {
-            Path c = Files.writeString(workspace.resolve("translated.c"), source);
+            Path c = workspace.resolve("translated.c");
+            writeSource(c, source);
             if (config.llvmPlugin != null)
                 config.llvmScope.stageSelection(workspace, selectedSymbols, config.llvmPasses);
             files.putAll(outputs);
@@ -565,6 +566,20 @@ final class Protector {
     }
 
     private record TargetBuild(NativeTarget target, NativeTarget.Build build, Map<String, Long> sizes) {}
+
+    private static void writeSource(Path output, StringBuilder source) throws IOException {
+        // A generated translation unit can be large. Encode it without making a second
+        // full copy of the string and a full-size UTF-8 byte array.
+        char[] chunk = new char[Math.min(source.length(), 16 * 1024)];
+        try (var writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8)) {
+            for (int start = 0; start < source.length();) {
+                int count = Math.min(chunk.length, source.length() - start);
+                source.getChars(start, start + count, chunk, 0);
+                writer.write(chunk, 0, count);
+                start += count;
+            }
+        }
+    }
 
     private static TargetBuild buildTarget(Path workspace, Path source, Config config, NativeTarget target,
                                            Map<String, String> symbols) throws IOException, InterruptedException {
