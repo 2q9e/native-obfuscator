@@ -113,18 +113,25 @@ one nonzero lane uses its variable operand once, so it can transform values
 such as loop PHIs whose definedness is unproven. Zero multiplier lanes use
 zero masks and keep the original multiply by zero. Shift rewrites
 use the shifted value once and require a defined shift count. They preserve
-poison for out-of-range counts in each lane. `lshr exact` and `ashr exact`
-keep `exact` for nonzero, in-range scalar literal counts or fixed vectors
-with in-range literal counts and at least one nonzero lane. The XOR mask
-leaves the discarded low bits unchanged in each lane, preserving the original
-poison condition. When a product has a single unflagged add, subtract, or XOR
-consumer, a scalar or vector immediate on its other input can absorb the
-product's sign-bit correction.
+poison for out-of-range counts in each lane.
+
+`lshr exact` and `ashr exact` keep `exact` for nonzero, in-range scalar literal
+counts or fixed vectors with in-range literal counts and at least one nonzero
+lane. The XOR mask leaves the discarded low bits unchanged in each lane.
+`shl nuw`, `shl nsw`, and `shl nuw nsw` keep their flags for in-range literal
+counts. The mask leaves the discarded high bits unchanged and, with `nsw`,
+also preserves the bit that becomes the result's sign. A site needs at least
+one lane with a nonzero count and a maskable bit. Other lanes with no maskable
+bits keep a zero mask.
+
 Examples of eligible inputs include integer constants, `noundef` arguments,
 and results of `freeze`. The pass skips `optnone` and `naked` functions and
-instructions with poison-generating flags such as `nuw`, `nsw`, and `disjoint`.
-One substitution adds at most five IR instructions. The even mask makes the
-high-bit toggle contribute a multiple of the wrap modulus. In the LLVM 23
+instructions with other poison-generating flags, such as `add nsw` and
+`or disjoint`.
+One substitution adds at most five IR instructions. When a product has a
+single unflagged add, subtract, or XOR consumer, a scalar or vector immediate
+on its other input can absorb the product's sign-bit correction. The even mask
+makes the high-bit toggle contribute a multiple of the wrap modulus. In the LLVM 23
 multiply fixture, an additional InstCombine and Reassociate pipeline reduced
 the offset form to a single multiply and left two multiplies in the masked
 form. Machine code can still simplify the high-bit toggle.

@@ -196,10 +196,17 @@ static bool hasRequiredMixOperands(const llvm::BinaryOperator &Operation) {
            llvm::isGuaranteedNotToBeUndefOrPoison(Operation.getOperand(0))));
 }
 
-static bool canPreserveExactShift(const llvm::BinaryOperator &Operation) {
-  if ((Operation.getOpcode() != llvm::Instruction::LShr &&
-       Operation.getOpcode() != llvm::Instruction::AShr) ||
-      !Operation.isExact())
+static unsigned shiftMaskableBits(const llvm::BinaryOperator &Operation,
+                                  unsigned Count) {
+  unsigned Width = Operation.getType()->getScalarSizeInBits();
+  // Left shifts with nsw must also preserve the bit that becomes the sign.
+  bool PreserveSign = Operation.getOpcode() == llvm::Instruction::Shl &&
+                      Operation.hasNoSignedWrap() && Count != 0;
+  return Width - Count - PreserveSign;
+}
+
+static bool canPreserveFlaggedShift(const llvm::BinaryOperator &Operation) {
+  if (!Operation.isShift())
     return false;
   auto *Count = llvm::dyn_cast<llvm::Constant>(Operation.getOperand(1));
   if (!Count)
@@ -207,28 +214,42 @@ static bool canPreserveExactShift(const llvm::BinaryOperator &Operation) {
   auto *Type = Operation.getType();
   unsigned Width = Type->getScalarSizeInBits();
   if (auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(Type)) {
-    bool HasNonzeroCount = false;
+    bool HasMaskableShift = false;
     for (unsigned I = 0; I < Vector->getNumElements(); ++I) {
       auto *Lane = llvm::dyn_cast_or_null<llvm::ConstantInt>(
           Count->getAggregateElement(I));
       if (!Lane || Lane->getZExtValue() >= Width)
         return false;
-      HasNonzeroCount |= !Lane->isZero();
+      unsigned Shift = Lane->getZExtValue();
+      HasMaskableShift |= Shift != 0 && shiftMaskableBits(Operation, Shift) != 0;
     }
-    return HasNonzeroCount;
+    return HasMaskableShift;
   }
   auto *Scalar = llvm::dyn_cast<llvm::ConstantInt>(Count);
-  return Scalar && !Scalar->isZero() && Scalar->getZExtValue() < Width;
+  return Scalar && !Scalar->isZero() && Scalar->getZExtValue() < Width &&
+         shiftMaskableBits(Operation, Scalar->getZExtValue()) != 0;
 }
 
-static llvm::Constant *exactShiftMask(llvm::Constant *Count,
-                                      const llvm::APInt &Bits) {
-  // Leave each lane's discarded low bits unchanged to preserve exact poison.
-  auto MaskLane = [&Bits](llvm::ConstantInt *Lane) {
+static llvm::Constant *flaggedShiftMask(const llvm::BinaryOperator &Operation,
+                                        llvm::Constant *Count,
+                                        const llvm::APInt &Bits) {
+  auto MaskLane = [&](llvm::ConstantInt *Lane) {
+    unsigned Shift = Lane->getZExtValue();
     auto Mask = Bits;
-    Mask.clearLowBits(Lane->getZExtValue());
-    if (Mask.isZero())
-      Mask.setBit(Mask.getBitWidth() - 1);
+    unsigned Maskable = shiftMaskableBits(Operation, Shift);
+    if (Maskable == 0)
+      return llvm::ConstantInt::get(Lane->getType(), 0);
+    if (Operation.getOpcode() == llvm::Instruction::Shl) {
+      // Keep discarded high bits for nuw and the result's sign bit for nsw.
+      Mask.clearHighBits(Mask.getBitWidth() - Maskable);
+      if (Mask.isZero())
+        Mask.setBit(Maskable - 1);
+    } else {
+      // Exact right shifts must keep the discarded low bits.
+      Mask.clearLowBits(Shift);
+      if (Mask.isZero())
+        Mask.setBit(Mask.getBitWidth() - 1);
+    }
     return llvm::ConstantInt::get(Lane->getType(), Mask);
   };
   if (auto *Scalar = llvm::dyn_cast<llvm::ConstantInt>(Count))
@@ -362,17 +383,19 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
     auto Opcode = Operation.getOpcode();
     unsigned Width = Type->getScalarSizeInBits();
     auto Bits = llvm::APInt(64, nextRandom(State)).zextOrTrunc(Width);
-    bool Exact = Opcode != llvm::Instruction::Shl && Operation.isExact();
-    if (!Exact && Bits.isZero())
+    bool Flagged = Operation.hasPoisonGeneratingFlags();
+    if (!Flagged && Bits.isZero())
       Bits.setAllBits();
-    auto *Mask = Exact ? exactShiftMask(llvm::cast<llvm::Constant>(Right), Bits)
-                       : llvm::ConstantInt::get(Type, Bits);
+    auto *Mask = Flagged
+        ? flaggedShiftMask(Operation, llvm::cast<llvm::Constant>(Right), Bits)
+        : llvm::ConstantInt::get(Type, Bits);
     auto *Masked = Builder.CreateXor(Left, Mask, "native.mix.masked");
     llvm::Value *Shifted;
-    if (Exact) {
-      // The builder's constant folder can drop exact on constant operands.
-      Shifted = Builder.Insert(llvm::BinaryOperator::CreateExact(Opcode, Masked, Right),
-                               "native.mix.shifted");
+    if (Flagged) {
+      // Keep poison-generating flags even on constant operands.
+      auto *WithFlags = llvm::BinaryOperator::Create(Opcode, Masked, Right);
+      WithFlags->copyIRFlags(&Operation);
+      Shifted = Builder.Insert(WithFlags, "native.mix.shifted");
     } else {
       Shifted = Builder.CreateBinOp(Opcode, Masked, Right, "native.mix.shifted");
     }
@@ -468,7 +491,7 @@ bool rewriteIntegerOperations(llvm::Function &Function,
       continue;
     }
     if (Operation->hasPoisonGeneratingFlags() &&
-        !(IsMix && canPreserveExactShift(*Operation))) {
+        !(IsMix && canPreserveFlaggedShift(*Operation))) {
       ++Statistics.FlagFilteredSites;
       continue;
     }

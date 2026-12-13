@@ -444,6 +444,42 @@ def verify_exact_vector_shift(name, body, opcode, counts):
         raise AssertionError(f"native-mix used an invalid lane mask in {name}:\n{body}")
 
 
+def verify_nowrap_shift(body, flags, width, counts, count_literal):
+    size = f"i{width}" if len(counts) == 1 else f"<{len(counts)} x i{width}>"
+    assert body.count("%left") == 2, body  # Parameter and a single use.
+    assert f"shl {flags} {size} %native.mix.masked, {count_literal}\n" in body, body
+    width_mask = (1 << width) - 1
+    sign = 1 << (width - 1)
+
+    def xor_lanes(operand):
+        match = re.search(rf"(?m)^  .* = xor {size} {re.escape(operand)}, (.+)$", body)
+        assert match is not None, body
+        literal = match[1]
+        if len(counts) == 1:
+            return [int(literal) & width_mask]
+        lanes = [int(lane) & width_mask for lane in re.findall(rf"i{width} (-?\d+)", literal)]
+        return lanes * len(counts) if literal.startswith("splat") else lanes
+
+    def shift(value, count):
+        unsigned = value << count
+        signed = (value if value < sign else value - (1 << width)) << count
+        if (("nuw" in flags and unsigned > width_mask) or
+                ("nsw" in flags and not -sign <= signed < sign)):
+            return None
+        return unsigned & width_mask
+
+    inputs = xor_lanes("%left")
+    corrections = xor_lanes("%native.mix.shifted")
+    assert len(inputs) == len(corrections) == len(counts), body
+    assert any(count and mask for count, mask in zip(counts, inputs)), body
+    for count, mask, correction in zip(counts, inputs, corrections):
+        # Exhaust the lane values, including signed and unsigned overflow.
+        for value in range(1 << width):
+            shifted = shift(value ^ mask, count)
+            actual = None if shifted is None else shifted ^ correction
+            assert actual == shift(value, count), (body, count, value, actual)
+
+
 def verify_optimized_keyed_xor(opt, bitcode, transformed, seed):
     ir, _ = run(opt, "-S", "-verify-each", "-passes=default<O2>", bitcode, "-o", "-")
     optimized = function_bodies(ir)
@@ -495,6 +531,18 @@ def verify_mix_boundaries(opt, plugin, work):
          "lshr exact <2 x i8> %left, <i8 undef, i8 1>", "skipped_flags"),
         ("vector_exact_poison", "<2 x i8>", "<2 x i8> %left",
          "ashr exact <2 x i8> %left, <i8 1, i8 poison>", "skipped_flags"),
+        ("shl_nuw_zero", "i4", "i4 %left", "shl nuw i4 %left, 0", "skipped_flags"),
+        ("shl_nuw_oversized", "i4", "i4 %left", "shl nuw i4 %left, 4", "skipped_flags"),
+        ("shl_nsw_no_mask", "i4", "i4 %left", "shl nsw i4 %left, 3", "skipped_flags"),
+        ("shl_dual_no_mask", "<2 x i8>", "<2 x i8> %left",
+         "shl nuw nsw <2 x i8> %left, <i8 0, i8 7>", "skipped_flags"),
+        ("shl_nuw_nsw_const", "i4", "", "shl nuw nsw i4 7, 1", None),
+        ("vector_shl_nsw_oversized", "<2 x i8>", "<2 x i8> %left",
+         "shl nsw <2 x i8> %left, <i8 2, i8 8>", "skipped_flags"),
+        ("vector_shl_nuw_undef", "<2 x i8>", "<2 x i8> %left",
+         "shl nuw <2 x i8> %left, <i8 undef, i8 1>", "skipped_flags"),
+        ("vector_shl_nuw_poison", "<2 x i8>", "<2 x i8> %left",
+         "shl nuw <2 x i8> %left, <i8 1, i8 poison>", "skipped_flags"),
         ("vector_unknown_count", "<2 x i8>", "<2 x i8> %left, <2 x i8> %right",
          "shl <2 x i8> %left, %right", "skipped_undefined"),
         ("vector_undef_lane", "<2 x i8>", "<2 x i8> %left",
@@ -522,6 +570,16 @@ def verify_mix_boundaries(opt, plugin, work):
         ("vector_scalable", "<vscale x 4 x i16>", "<vscale x 4 x i16> noundef %left",
          "sub <vscale x 4 x i16> %left, zeroinitializer", "skipped_type"),
     )
+    nowrap_cases = []
+    for flags in ("nuw", "nsw", "nuw nsw"):
+        label = flags.replace(" ", "_")
+        for count in range(1, 4 if flags == "nuw" else 3):
+            nowrap_cases.append((f"shl_{label}_{count}", flags, 4, (count,), str(count), "i4"))
+        nowrap_cases.append((f"vector_shl_{label}", flags, 8, (0, 2, 7, 7),
+                             "<i8 0, i8 2, i8 7, i8 7>", "<4 x i8>"))
+    cases += tuple((name, size, f"{size} %left", f"shl {flags} {size} %left, {literal}", None)
+                   for name, flags, _, _, literal, size in nowrap_cases)
+
     source = work / "mix-boundaries.ll"
     source.write_text("\n\n".join(f"""define {size} @method_{name}({parameters}) {{
 entry:
@@ -542,6 +600,9 @@ define <2 x i8> @method_vector_product_correction(<2 x i8> %x) {
     reports, _ = parse_reports(log, "native-mix")
     for name, _, _, _, rejection in cases:
         verify_mix_site(f"method_{name}", reports, original, transformed, rejection)
+    for name, flags, width, counts, literal, _ in nowrap_cases:
+        verify_nowrap_shift(transformed[f"method_{name}"], flags, width, counts, literal)
+    assert "shl nuw nsw i4 " in transformed["method_shl_nuw_nsw_const"]
     corrected = transformed["method_vector_product_correction"]
     assert corrected.count(" = xor ") == 1, corrected
     assert "add <2 x i8> %product, <i8 -127, i8 2>" in corrected, corrected
