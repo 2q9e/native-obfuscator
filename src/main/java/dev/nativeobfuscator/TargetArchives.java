@@ -30,7 +30,6 @@ import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 
 final class TargetArchives {
-    private static final String RUNTIME_PACKAGE = "dev/nativeobfuscator/runtime/";
     private static final String RESOURCE_ROOT = "META-INF/native-obfuscator/";
     private static final String CHECKSUM = ".sha256";
     private static final Pattern RUNTIME = Pattern.compile("Runtime[0-9a-f]{32}");
@@ -244,9 +243,10 @@ final class TargetArchives {
     private record LibraryRequirements(String loader, boolean stringShare, byte[] analysisBinding, byte[] registrationBinding) {}
 
     private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
-        String id = requireRuntime(entries);
+        var module = ModuleArchives.layout(entries);
+        String id = requireRuntime(entries, module);
         String root = RESOURCE_ROOT + id + "/";
-        String loader = RUNTIME_PACKAGE + id;
+        String loader = module.loader(id);
         var analysis = readAnalysis(entries, root, loader);
 
         String bundlePath = root + NativeBundle.NAME;
@@ -326,14 +326,16 @@ final class TargetArchives {
         return new AnalysisResources(paths, AnalysisBinding.payload(digest));
     }
 
-    private static String requireRuntime(Map<String, byte[]> entries) throws IOException {
+    private static String requireRuntime(Map<String, byte[]> entries, ModuleArchives.Layout module) throws IOException {
         String id = null;
         for (String name : entries.keySet()) {
-            if (!name.startsWith(RUNTIME_PACKAGE) || !name.endsWith(".class")) continue;
-            String candidate = name.substring(RUNTIME_PACKAGE.length(), name.length() - ".class".length());
-            if (!RUNTIME.matcher(candidate).matches()) continue;
+            var match = ModuleArchives.RUNTIME_CLASS.matcher(name);
+            if (!match.matches()) continue;
+            String candidate = match.group(1);
             if (id != null) throw new IOException("Input JAR contains multiple generated native runtimes");
-            requireClassName(entries.get(name), RUNTIME_PACKAGE + candidate);
+            String loader = module.loader(candidate);
+            if (!name.equals(loader + ".class")) throw new IOException("Generated native runtime has an unexpected module package");
+            requireClassName(entries.get(name), loader);
             id = candidate;
         }
         if (id == null) throw new IOException("Input JAR has no generated native runtime");

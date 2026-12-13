@@ -55,8 +55,6 @@ final class Workflow {
             + "(libprotected\\.(?:so|dylib)|protected\\.dll)$");
     private static final Pattern REGISTRATION = Pattern.compile(
         "^META-INF/native-obfuscator/(Runtime[0-9a-f]{32})/registration/(0|[1-9][0-9]*)\\.bin$");
-    private static final Pattern RUNTIME_CLASS = Pattern.compile(
-        "^dev/nativeobfuscator/runtime/(Runtime[0-9a-f]{32})\\.class$");
     private static final int REGISTRATION_LIMIT = 16 * 1024 * 1024;
 
     private Workflow() {}
@@ -276,6 +274,7 @@ final class Workflow {
         for (String entry : trustedEntries.keySet()) {
             if (expectedByClass.containsKey(entry)) expectedIndices.put(entry, expectedIndices.size());
         }
+        var module = ModuleArchives.layout(originalEntries);
         for (var entry : originalEntries.entrySet()) {
             byte[] updated = stagedEntries.get(entry.getKey());
             if (DebugMetadata.isGradleCache(entry.getKey())) {
@@ -285,6 +284,7 @@ final class Workflow {
             } else if (!expectedByClass.containsKey(entry.getKey())) {
                 byte[] trusted = entry.getValue();
                 if (entry.getKey().endsWith(".class")) {
+                    if (module.descriptors().contains(entry.getKey())) continue;
                     try {
                         trusted = DebugMetadata.stripClass(entry.getKey(), trusted, fabric);
                         if (jvmCandidates.entries().contains(entry.getKey())) trusted = jvmTransforms.apply(entry.getKey(), trusted, jvmCandidates.archiveNames()).bytes();
@@ -324,8 +324,12 @@ final class Workflow {
         var librariesByTarget = new LinkedHashMap<String, String>();
         int registrationCount = 0;
         for (var entry : stagedEntries.entrySet()) {
-            Matcher runtime = RUNTIME_CLASS.matcher(entry.getKey());
-            if (runtime.matches()) runtimeIds.add(runtime.group(1));
+            Matcher runtime = ModuleArchives.RUNTIME_CLASS.matcher(entry.getKey());
+            if (runtime.matches()) {
+                String id = runtime.group(1);
+                if (entry.getKey().equals(module.loader(id) + ".class")) runtimeIds.add(id);
+                else errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
+            }
 
             Matcher registration = REGISTRATION.matcher(entry.getKey());
             if (registration.matches()) {
@@ -362,7 +366,7 @@ final class Workflow {
                 errors.add("Native library name does not match target " + target);
             try {
                 NativeImage.executableBytes(entry.getValue(), nativeTarget);
-                String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
+                String loader = module.loader(runtimeId);
                 if (nativeStringSeed != null)
                     NativeExports.requireFunction(entry.getValue(), nativeTarget, Protector.stringShareExport(loader));
                 if (!analysis.enabled()) {
@@ -413,17 +417,23 @@ final class Workflow {
         List<AnalysisNativeVerification.TargetEvidence> nativeHelpers = List.of();
         if (runtimeIds.size() == 1) {
             String runtimeId = runtimeIds.first();
-            String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
+            String loader = module.loader(runtimeId);
             String runtimePath = loader + ".class";
+            var packages = ModuleArchives.newPackages(loader, generatedEntries.keySet());
+            for (String path : module.descriptors()) {
+                byte[] trusted = module.addPackages(path, originalEntries.get(path), packages);
+                if (!Arrays.equals(DebugMetadata.stripClass(path, trusted, fabric), stagedEntries.get(path)))
+                    errors.add("Module descriptor does not match trusted build inputs: " + path);
+            }
             byte[] runtimeBytes = stagedEntries.get(runtimePath);
             if (runtimeBytes == null) {
                 errors.add("Generated runtime class is missing: " + runtimePath);
             } else {
-                verifyRuntimeClass(runtimeBytes, runtimeId, analysis.enabled(), errors);
+                verifyRuntimeClass(runtimeBytes, loader, analysis.enabled(), errors);
                 byte[] trustedRuntime = analysis.enabled() ? AnalysisRuntime.loader(loader) : Protector.runtime(loader);
                 if (!sameClass(DebugMetadata.stripClass(runtimePath, trustedRuntime, fabric), runtimeBytes))
                     errors.add("Generated runtime class does not match trusted implementation");
-                verifyRegistrations(stagedEntries, runtimeId, addedNative,
+                verifyRegistrations(stagedEntries, runtimeId, loader, addedNative,
                     registrationResources, nativeStringSeed, errors);
             }
             String resourceRoot = "META-INF/native-obfuscator/" + runtimeId + "/";
@@ -471,7 +481,7 @@ final class Workflow {
                 if (actual == null) continue;
                 try {
                     byte[] rewritten = Protector.rewriteExpected(trusted,
-                        "dev/nativeobfuscator/runtime/" + runtimeId, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy,
+                        loader, expectedIndices.get(classEntry), ownerPlan.getValue(), hierarchy,
                         nativeStringSeed, customDynamic, outlineConstructors, expectedVmMethods, pinDefaultSerialUid);
                     byte[] expectedClass = DebugMetadata.stripClass(classEntry, rewritten, fabric);
                     if (jvmCandidates.entries().contains(classEntry)) expectedClass = jvmTransforms.apply(classEntry, expectedClass, jvmCandidates.archiveNames()).bytes();
@@ -485,8 +495,7 @@ final class Workflow {
                 if (originalEntries.containsKey(name) || generatedEntries.containsKey(name)
                         || metadataDecoys.containsKey(name)) continue;
                 if (watermark != null && name.equals(JarWatermark.ENTRY)) continue;
-                Matcher runtimeClass = RUNTIME_CLASS.matcher(name);
-                if (runtimeClass.matches() && runtimeClass.group(1).equals(runtimeId)) continue;
+                if (name.equals(runtimePath)) continue;
                 if (analysis.enabled() && name.equals(manifestClass)) continue;
                 boolean knownResource = REGISTRATION.matcher(name).matches()
                     || NATIVE_LIBRARY.matcher(name).matches()
@@ -723,7 +732,7 @@ final class Workflow {
             verifiedMethods, generatedClasses.stream().sorted().toList(), errors, analysis, nativeHelpers);
     }
 
-    private static void verifyRuntimeClass(byte[] bytes, String runtimeId, boolean analysis,
+    private static void verifyRuntimeClass(byte[] bytes, String expectedName, boolean analysis,
                                            List<String> errors) {
         ClassNode node = new ClassNode();
         try {
@@ -732,7 +741,6 @@ final class Workflow {
             errors.add("Generated runtime class is invalid");
             return;
         }
-        String expectedName = "dev/nativeobfuscator/runtime/" + runtimeId;
         if (!node.name.equals(expectedName))
             errors.add("Generated runtime class name does not match its JAR path");
         boolean register = node.methods.stream().anyMatch(method ->
@@ -747,10 +755,9 @@ final class Workflow {
         if (!register0) errors.add("Generated runtime is missing native " + nativeName);
     }
 
-    private static void verifyRegistrations(Map<String, byte[]> entries, String runtimeId,
+    private static void verifyRegistrations(Map<String, byte[]> entries, String runtimeId, String loader,
             Set<String> addedNative, Map<String, Map<Integer, byte[]>> resources,
             Long nativeStringSeed, List<String> errors) {
-        String loader = "dev/nativeobfuscator/runtime/" + runtimeId;
         Map<String, Set<String>> methodsByClass = new TreeMap<>();
         for (String method : addedNative) {
             int separator = method.indexOf('#');
@@ -888,7 +895,7 @@ final class Workflow {
         for (var entry : entries.entrySet()) {
             String name = entry.getKey();
             if (!name.endsWith(".class") || name.startsWith("META-INF/")
-                || name.equals("module-info.class") || RUNTIME_CLASS.matcher(name).matches()) continue;
+                || name.equals("module-info.class") || ModuleArchives.RUNTIME_CLASS.matcher(name).matches()) continue;
             try {
                 var reader = new ClassReader(entry.getValue());
                 String owner = reader.getClassName();

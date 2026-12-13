@@ -1,0 +1,72 @@
+package dev.nativeobfuscator;
+
+import java.io.IOException;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.jar.Attributes;
+import java.util.regex.Pattern;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.tree.ClassNode;
+
+final class ModuleArchives {
+    private static final String DESCRIPTOR = "module-info.class";
+    private static final String RUNTIME_ROOT = "dev/nativeobfuscator/runtime/";
+    static final Pattern RUNTIME_CLASS = Pattern.compile(
+        "^" + RUNTIME_ROOT + "(?:m[0-9a-f]{32}/)?(Runtime[0-9a-f]{32})\\.class$");
+
+    private ModuleArchives() {}
+
+    record Layout(Set<String> descriptors, boolean named) {
+        String loader(String id) {
+            // Distinct protected named modules must be able to share one class loader.
+            return RUNTIME_ROOT + (named ? "m" + id.substring("Runtime".length()) + "/" : "") + id;
+        }
+
+        byte[] addPackages(String path, byte[] original, Set<String> packages) throws IOException {
+            if (!descriptors.contains(path)) return original;
+            try {
+                var reader = new ClassReader(original);
+                var descriptor = new ClassNode();
+                reader.accept(descriptor, 0);
+                if (!DESCRIPTOR.equals(descriptor.name + ".class") || descriptor.module == null)
+                    throw new IOException("Invalid module descriptor " + path);
+                // If ModulePackages is absent, the module finder discovers packages from the JAR.
+                if (descriptor.module.packages == null) return original;
+                for (String name : packages) {
+                    if (!descriptor.module.packages.contains(name)) descriptor.module.packages.add(name);
+                }
+                var writer = new ClassWriter(reader, 0);
+                descriptor.accept(writer);
+                return writer.toByteArray();
+            } catch (RuntimeException invalid) {
+                throw new IOException("Invalid module descriptor " + path, invalid);
+            }
+        }
+    }
+
+    static Layout layout(Map<String, byte[]> entries) throws IOException {
+        var manifest = MultiReleaseArchive.manifest(entries);
+        var descriptors = new LinkedHashSet<String>();
+        if (entries.containsKey(DESCRIPTOR)) descriptors.add(DESCRIPTOR);
+        if (MultiReleaseArchive.enabled(manifest)) {
+            for (String name : entries.keySet()) {
+                var version = MultiReleaseArchive.versioned(name);
+                if (version != null && version.path().equals(DESCRIPTOR)) descriptors.add(name);
+            }
+        }
+        return new Layout(Set.copyOf(descriptors), !descriptors.isEmpty()
+            || manifest != null && manifest.getMainAttributes().getValue(new Attributes.Name("Automatic-Module-Name")) != null);
+    }
+
+    static Set<String> newPackages(String loader, Set<String> generatedClasses) {
+        var packages = new LinkedHashSet<String>();
+        packages.add(loader.substring(0, loader.lastIndexOf('/')));
+        for (String entry : generatedClasses) {
+            int separator = entry.lastIndexOf('/');
+            if (separator > 0) packages.add(entry.substring(0, separator));
+        }
+        return packages;
+    }
+}

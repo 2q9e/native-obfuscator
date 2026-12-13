@@ -33,6 +33,7 @@ public final class Main {
                   native-obfuscator --version
                   native-obfuscator --help-config [COMMAND]
                   native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator select-release --input IN.jar --java-release N --output OUT.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator extract-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator repack-native --input PROTECTED.jar --output NEW.jar --library TARGET=PATH
@@ -172,6 +173,15 @@ public final class Main {
             if (arguments[0].equals("strip-metadata")) return runStripMetadata(arguments);
             if (arguments[0].equals("generate-class-map")) return runClassMapPlan(arguments);
             var gson = new Gson();
+            if (arguments[0].equals("select-release")) {
+                var options = fileOptions(arguments, Set.of("--input", "--output", "--java-release"));
+                String release = options.get("--java-release");
+                if (release == null) throw new IllegalArgumentException("Required option --java-release");
+                var result = MultiReleaseArchive.project(ConfigOptions.path(options, "--input"),
+                    ConfigOptions.path(options, "--output"), Integer.parseInt(release));
+                System.out.println(gson.toJson(result));
+                return 0;
+            }
             if (arguments[0].equals("repack-native")) return runNativeRepack(arguments, gson);
             if (arguments[0].equals("install-zig")) {
                 var options = fileOptions(arguments, Set.of("--cache-directory", "--archive"));

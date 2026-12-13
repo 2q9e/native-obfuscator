@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -259,7 +260,8 @@ final class Protector {
         var nativePlan = config.analysis.nativeMethodLimit() == 0 ? null
             : new AnalysisNative(config.analysis, layout);
         String id = runtimeId(files, config, hierarchy);
-        String loader = RUNTIME.substring(0, RUNTIME.lastIndexOf('/') + 1) + id;
+        var module = ModuleArchives.layout(files);
+        String loader = module.loader(id);
         boolean maskRegistration = config.nativeStringSeed != null;
         byte[] stringShare = maskRegistration ? NativeStrings.archiveShare(id, config.nativeStringSeed) : null;
         String sharePath = RESOURCE + id + "/" + NativeStrings.SHARE_RESOURCE;
@@ -471,6 +473,13 @@ final class Protector {
             if (analysisPlan != null) {
                 files.put(manifestClass, AnalysisRuntime.manifest(loader));
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
+            }
+            if (!module.descriptors().isEmpty()) {
+                var generatedClasses = new LinkedHashSet<>(generated.classes().keySet());
+                generatedClasses.addAll(utilities.classes().keySet());
+                var packages = ModuleArchives.newPackages(loader, generatedClasses);
+                for (String descriptor : module.descriptors())
+                    files.put(descriptor, module.addPackages(descriptor, files.get(descriptor), packages));
             }
             var packaged = DebugMetadata.strip(files);
             if (config.nativeStringSeed != null) {

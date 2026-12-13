@@ -338,6 +338,7 @@ if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
     python3 "$root/src/test/vm/verify-members.py" "$tool"
     python3 "$root/src/test/intrinsics/verify.py" "$tool"
     python3 "$root/src/test/target-archives/verify.py" "$tool"
+    python3 "$root/src/test/module-archives/verify.py" "$tool"
     python3 "$root/src/test/annotation-selection/verify.py" "$tool"
     bash "$root/src/test/modern/verify-custom-dynamic.sh" "$tool"
     bash "$root/src/test/initializers/verify.sh" "$tool"

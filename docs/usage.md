@@ -109,6 +109,42 @@ Relative paths resolve from the working directory. The [standalone protect
 example](../examples/protect.json) also shows how to put the output path in
 the file when you only use it with one command.
 
+## Modular and multi-release JARs
+
+Use the ordinary `protect-jvm` or `protect` workflow for a named module. JNI
+conversion gives each protected module its own internal runtime package and
+adds that package to the descriptor's package list when present. Module names,
+exports, opens, dependencies, and service declarations retain their values.
+Include your runtime dependencies on the module path. With JNI, allow native
+access for each named module that contains converted methods.
+
+```sh
+"$tool" harden --input app.jar --output app-protected.jar \
+  --include 'com/example/App#kernel*'
+java --enable-native-access=com.example.app \
+  --module-path app-protected.jar:lib -m com.example.app/com.example.App
+```
+
+For a multi-release JAR, you can protect classes with no version-specific
+overrides and keep all the overrides in the output. Native protection updates
+both the root and active versioned module descriptors. Use `select-release`
+when you need to protect a method inside a version-specific class. It creates
+a release-specific JAR by selecting the highest applicable override for
+each class or resource, including `module-info.class`. The selected entries
+move to their ordinary paths, and the output has no versioned tree. Start
+from an unsigned input JAR.
+
+```sh
+"$tool" select-release --input app-multi.jar --java-release 21 --output app-java21.jar
+"$tool" protect-jvm --input app-java21.jar --output app-java21-protected.jar --jvm-noise-seed 42
+```
+
+The release argument selects the archive view. It does not recompile
+classes or retarget their bytecode. Rebuild distributions that use recorded
+module hashes so their hashes reflect the protected module artifacts.
+Validate the resulting modules together on the intended Java version.
+[JAR file specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#multi-release-jar-files)
+
 ## Method selection and native build options
 
 - `--include-regex` and `--exclude-regex` match the full `owner#name(descriptor)`
