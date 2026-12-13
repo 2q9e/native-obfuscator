@@ -72,6 +72,13 @@ public final class Fixture {
     assert records(run(tool, "analyze", "--config", config)) == records(run(tool, "analyze", *direct))
     override = records(run(tool, "analyze", "--include", "Fixture#second(I)I", "--config", config))
     assert [item["method"] for item in override if item["result"] == "eligible"] == ["Fixture#second(I)I"], override
+    methods = records(run(tool, "analyze", "--config", config, "--include", "Fixture#first(I)I",
+                          "--include", "Fixture#second(I)I", "--compare-native-vm", "--native-vm-seed", "42",
+                          "--native-vm-backend", "register=Fixture#first(I)I", "--native-vm-dual-ratio", "100"))
+    assert {item["method"]: item["requestedVmMode"] for item in methods[:-1]} == {
+        "Fixture#first(I)I": "register", "Fixture#second(I)I": "dual",
+    }, methods
+    assert methods[-1]["bothEligible"] == 2, methods
 
     overridden = work / "override.json"
     override_settings = json.loads(config.read_text(encoding="utf-8"))

@@ -119,8 +119,9 @@ the file when you only use it with one command.
   key is `selection.annotationMatch`.
 - `--native-jobs 2` builds up to two targets concurrently and packages the
   results in the same order as a serial build. The default is one job.
-  `--native-optimization size` optimizes the generated C for size. The default is
-  `speed`. JSON keys are `nativeJobs` and `nativeOptimization`.
+  `--native-optimization size` optimizes native code for size, including
+  machine-code lowering in LLVM builds. The default is `speed`. JSON keys are
+  `nativeJobs` and `nativeOptimization`.
 - Use `--native-target-optimization aarch64-linux=size` to override optimization
   for one target. Repeat for other targets or use the JSON array
   `native.targetOptimization`. Values are `speed` (`-O2`) and `size` (`-Os`).
@@ -352,7 +353,7 @@ against the same input and method selection. Specify `--native-vm-seed` and
 optionally backend assignments or ratios. The command
 analyzes every selected method in both backends, so VM filters, the VM-to-JNI
 ratio, and VM fallback are unavailable in this mode. The report includes each
-method's eligibility and JVM bridge
+method's requested VM backend, eligibility, and JVM bridge
 footprint, then a summary with counts and rejection reasons. The analysis
 retains unsupported methods in the report and writes no artifacts. Use
 `workflow.compareNativeVm` for the equivalent JSON setting.

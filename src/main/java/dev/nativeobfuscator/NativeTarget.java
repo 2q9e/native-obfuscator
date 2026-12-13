@@ -401,8 +401,8 @@ enum NativeTarget {
         Path object = output.resolveSibling(output.getFileName() + ".o");
         // The frontend already ran the IR optimizer. Optimize machine code
         // without re-running the IR pipeline on the verified transformed module.
-        var backend = new ArrayList<>(List.of(config.clang(), config.targetOptimization().getOrDefault(this, "-O2"),
-            "-Xclang", "-disable-llvm-passes"));
+        String optimization = config.targetOptimization().getOrDefault(this, config.nativeOptimization());
+        var backend = new ArrayList<>(List.of(config.clang(), optimization, "-Xclang", "-disable-llvm-passes"));
         if (config.zig() != null || mac != null) backend.addAll(List.of("-target", clangTriple));
         if (linux) backend.add("-fPIC");
         backend.addAll(List.of("-c", bitcode.toString(), "-o", object.toString()));

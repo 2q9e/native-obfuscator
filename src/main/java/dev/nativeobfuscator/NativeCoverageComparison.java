@@ -1,6 +1,7 @@
 package dev.nativeobfuscator;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
@@ -14,7 +15,7 @@ final class NativeCoverageComparison {
         boolean excluded() { return result.equals("excluded"); }
     }
 
-    record Method(String method, Eligibility jni, Eligibility vm) {}
+    record Method(String method, Eligibility jni, Eligibility vm, String requestedVmMode) {}
 
     record Summary(String status, int methods, int bothEligible, int jniOnly, int vmOnly, int neither,
                    int excluded, Map<String, Integer> jniRejections, Map<String, Integer> vmRejections) {}
@@ -56,7 +57,8 @@ final class NativeCoverageComparison {
             else neither++;
             countRejection(ordinary, jniRejections);
             countRejection(virtual, vmRejections);
-            report.accept(new Method(entry.getKey(), ordinary, virtual));
+            String mode = virtual.excluded() ? null : vmConfig.vmModeFor(entry.getKey()).name().toLowerCase(Locale.ROOT);
+            report.accept(new Method(entry.getKey(), ordinary, virtual, mode));
         }
         return new Summary("native-coverage-compared", jni.size(), both, jniOnly, vmOnly, neither, excluded,
             jniRejections, vmRejections);

@@ -155,6 +155,9 @@ def sample_fixture(runner, java, fixture, directory, artifacts, sampling):
         if variant in modes:
             ratios.extend((variant, baseline) for baseline in ("jvm", "direct-jni", "new-vm", "old-vm")
                           if baseline in modes)
+            matched = f"old-{mode}-vm"
+            if matched in modes:
+                ratios.append((variant, matched))
     if "dual-vm" in modes and "register-vm" in modes:
         ratios.append(("dual-vm", "register-vm"))
     paired = {}
@@ -200,11 +203,13 @@ def run_benchmark(args, output, report):
         directory = output / fixture
         selector = FIXTURES[fixture]
         builds = {"direct-jni": (candidate, None, None)}
-        if fixture == "branch-loop" and baseline is not None:
+        if baseline is not None and (fixture == "branch-loop" or args.match_baseline_modes):
             builds["old-vm"] = baseline, VM_SEED, None
         builds["new-vm"] = candidate, VM_SEED, None
         for mode in args.candidate_mode or ():
             builds[f"{mode}-vm"] = candidate, VM_SEED, mode
+            if args.match_baseline_modes:
+                builds[f"old-{mode}-vm"] = baseline, VM_SEED, mode
         (directory / "jvm").mkdir(parents=True)
         artifacts = {"jvm": source}
         metadata = {}
@@ -222,6 +227,8 @@ def run_benchmark(args, output, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="Optional installed old distribution directory for branch-loop")
+    parser.add_argument("--match-baseline-modes", action="store_true",
+                        help="Measure both distributions on every selected fixture and backend")
     parser.add_argument("--candidate", required=True, type=Path, help="Installed new distribution directory")
     parser.add_argument("--baseline-revision", help="Record the source revision of the old distribution")
     parser.add_argument("--candidate-revision", help="Record the source revision of the new distribution")
@@ -244,6 +251,8 @@ def main():
         parser.error("Each candidate VM mode may be selected once")
     if args.baseline is None and args.baseline_revision is not None:
         parser.error("--baseline-revision requires --baseline")
+    if args.match_baseline_modes and args.baseline is None:
+        parser.error("--match-baseline-modes requires --baseline")
     output = args.output.resolve()
     try:
         output.mkdir(parents=True, exist_ok=False)
@@ -254,6 +263,8 @@ def main():
                 "javaFlags": JAVA_FLAGS, "buildFlags": BUILD_FLAGS, "timeoutSeconds": args.timeout}
     if args.candidate_mode:
         settings["candidateModes"] = args.candidate_mode
+    if args.match_baseline_modes:
+        settings["matchedBaselineModes"] = True
     report = {"schema": 1, "argv": sys.argv, "host": {"platform": platform.platform(), "machine": platform.machine()},
               "settings": settings, "runnerSha256": digest(Path(__file__)), "tools": {}, "fixtures": {}}
     report_file = output / "summary.json"
