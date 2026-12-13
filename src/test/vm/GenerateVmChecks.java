@@ -39,6 +39,9 @@ public final class GenerateVmChecks {
         rawReturn(writer, "vmRawReturnB", "(I)B");
         rawReturn(writer, "vmRawReturnC", "(I)C");
         rawReturn(writer, "vmRawReturnS", "(I)S");
+        returnWithExtraStack(writer, "vmExtraInt", "(II)I", ILOAD, 0, ILOAD, 1, IRETURN);
+        returnWithExtraStack(writer, "vmExtraLong", "(JD)J", DLOAD, 2, LLOAD, 0, LRETURN);
+        returnWithExtraStack(writer, "vmExtraVoid", "(I)V", ILOAD, 0, 0, 0, RETURN);
         writer.visitEnd();
         Files.write(Path.of(args[0], "StackFixture.class"), writer.toByteArray());
 
@@ -71,6 +74,17 @@ public final class GenerateVmChecks {
         method.visitCode();
         method.visitVarInsn(ILOAD, 0);
         method.visitInsn(IRETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+    }
+
+    private static void returnWithExtraStack(ClassWriter writer, String name, String descriptor,
+                                             int extraLoad, int extraSlot, int resultLoad, int resultSlot, int opcode) {
+        var method = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, name, descriptor, null, null);
+        method.visitCode();
+        method.visitVarInsn(extraLoad, extraSlot);
+        if (opcode != RETURN) method.visitVarInsn(resultLoad, resultSlot);
+        method.visitInsn(opcode);
         method.visitMaxs(0, 0);
         method.visitEnd();
     }

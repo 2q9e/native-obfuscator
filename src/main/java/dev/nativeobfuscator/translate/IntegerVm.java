@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.BitSet;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -125,7 +126,16 @@ public final class IntegerVm {
     private record Program(List<Instruction> instructions, List<SwitchTable> switches, List<Long> constants,
                            Map<Integer, Integer> referenceCleanups, VmExceptions exceptions) {}
     private record StackProgram(Program program, List<List<Instruction>> superinstructions) {}
-    private record RegisterInstruction(Op op, int destination, int left, int right, int immediate) {}
+    private record RegisterInstruction(Op op, int destination, int left, int right, int immediate,
+                                       boolean literalRight) {
+        RegisterInstruction(Op op, int destination, int left, int right, int immediate) {
+            this(op, destination, left, right, immediate, false);
+        }
+
+        int tagIndex(Map<Op, Integer> literalTags) {
+            return literalRight ? literalTags.get(op) : op.ordinal();
+        }
+    }
     private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches,
                                    List<Long> constants, VmExceptions exceptions) {}
     private record WordEncoding(int headerSlot, int base, int step, int operandMask, VmProgramCipher cipher) {
@@ -350,7 +360,7 @@ public final class IntegerVm {
                 }
                 char result = op.returnType();
                 if (result != 0) {
-                    if (frame.getStackSize() != op.pops || result != signature.stackResult())
+                    if (result != signature.stackResult())
                         throw new Unsupported("integer VM return does not match its signature");
                     exits = true;
                 }
@@ -416,7 +426,8 @@ public final class IntegerVm {
             Instruction insn = program.get(pc);
             Op op = insn.op();
             char result = op.returnType();
-            if (state.depth() < op.pops || (result != 0 && state.depth() != op.pops))
+            // A return consumes its result (if any) and discards the rest of the frame.
+            if (state.depth() < op.pops)
                 throw new Unsupported("invalid integer VM stack depth at JVM opcode " + source.get(pc).getOpcode());
             int depth = state.depth() - op.pops + op.pushes;
             if (depth > maxStack) throw new Unsupported("integer VM stack exceeds declared maxStack");
@@ -840,6 +851,7 @@ public final class IntegerVm {
         int[] foldedLeft = new int[source.size()], foldedRight = new int[source.size()];
         Arrays.fill(foldedLeft, -1);
         Arrays.fill(foldedRight, -1);
+        int literalConsumer = -1;
         for (int pc = 0; pc < source.size(); pc++) {
             entries[pc] = lowered.size();
             Integer cleanup = program.referenceCleanups().get(pc);
@@ -854,10 +866,19 @@ public final class IntegerVm {
                 }
             }
             Op op = instruction.op();
+            if (op == Op.CONSTANT && instruction.operand() >= Byte.MIN_VALUE && instruction.operand() <= Byte.MAX_VALUE
+                    && pc + 1 < source.size() && !entryTargets.get(pc + 1)
+                    && !program.referenceCleanups().containsKey(pc + 1)
+                    && registerImmediateRight(source.get(pc + 1).op())) {
+                literalConsumer = pc + 1;
+                continue;
+            }
             int top = locals + depths[pc];
             int base = top - op.pops;
             int left = foldedLeft[pc] >= 0 ? foldedLeft[pc] : op.pops > 0 ? base : 0;
-            int right = foldedRight[pc] >= 0 ? foldedRight[pc] : op.pops > 1 ? base + 1 : 0;
+            boolean literalRight = pc == literalConsumer;
+            int right = literalRight ? source.get(pc - 1).operand() & 255
+                : foldedRight[pc] >= 0 ? foldedRight[pc] : op.pops > 1 ? base + 1 : 0;
             int operand = instruction.operand();
             if (program.exceptions().covers(pc)) faultLocations[pc] = lowered.size();
             int destination = op.pushes == 0 ? 0 : base;
@@ -886,7 +907,7 @@ public final class IntegerVm {
                 case DUP2, DUP2_X1, DUP2_X2 -> duplicateRegisters(lowered, base, top, 2);
                 case STATIC_MEMBER -> lowered.add(new RegisterInstruction(op, top - members.site(operand).pops(), 0, 0, operand));
                 case ARRAY_ACCESS -> lowered.add(new RegisterInstruction(op, top - arrays.site(operand).pops(), 0, 0, operand));
-                default -> lowered.add(new RegisterInstruction(op, destination, left, right, operand));
+                default -> lowered.add(new RegisterInstruction(op, destination, left, right, operand, literalRight));
             }
         }
         // Some JVM instructions disappear and some expand to a sequence of register moves.
@@ -928,6 +949,14 @@ public final class IntegerVm {
         return op == Op.STORE || op == Op.LONG_STORE || op == Op.FLOAT_STORE || op == Op.DOUBLE_STORE;
     }
 
+    private static boolean registerImmediateRight(Op op) {
+        return switch (op) {
+            case ADD, SUBTRACT, MULTIPLY, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT, SHIFT_UNSIGNED,
+                 LONG_LEFT, LONG_RIGHT, LONG_UNSIGNED -> true;
+            default -> false;
+        };
+    }
+
     private static void move(List<RegisterInstruction> output, int destination, int source) {
         output.add(new RegisterInstruction(Op.LOAD, destination, source, 0, 0));
     }
@@ -945,22 +974,28 @@ public final class IntegerVm {
         String uncaught = failureReturn(signature.result());
         String onFailure = exceptions.failure(uncaught);
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
-        int[] tags = opcodeTags(opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
-            arrays.tracking()),
-            seed ^ symbol.hashCode());
+        int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
+            arrays.tracking());
+        var literalTags = new EnumMap<Op, Integer>(Op.class);
+        var used = EnumSet.noneOf(Op.class);
+        for (var instruction : program.instructions()) {
+            if (instruction.literalRight())
+                literalTags.putIfAbsent(instruction.op(), ordinaryTags + literalTags.size());
+            else
+                used.add(instruction.op());
+        }
+        int[] tags = opcodeTags(ordinaryTags + literalTags.size(), seed ^ symbol.hashCode());
         var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
-            program.instructions().stream().mapToInt(instruction -> tags[instruction.op().ordinal()])) : VmDispatch.FIXED;
+            program.instructions().stream().mapToInt(instruction -> tags[instruction.tagIndex(literalTags)])) : VmDispatch.FIXED;
         var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         var code = new StringBuilder();
         handlerDispatch.appendIncludes(code);
         appendSignature(code, symbol, signature);
         code.append(" {\n    (void)env; (void)self;\n    static const volatile uint32_t register_program[][2] = {\n");
-        var used = EnumSet.noneOf(Op.class);
         for (int pc = 0; pc < program.instructions().size(); pc++) {
             var instruction = program.instructions().get(pc);
-            used.add(instruction.op());
-            // The verified register bound fits in eight bits, including the scratch register.
-            int packed = tags[instruction.op().ordinal()] | instruction.destination() << 8
+            // Each register index, or a signed byte literal in the right field, fits in eight bits.
+            int packed = tags[instruction.tagIndex(literalTags)] | instruction.destination() << 8
                 | instruction.left() << 16 | instruction.right() << 24;
             encoding.appendRow(code, pc, packed, instruction.immediate());
         }
@@ -1004,12 +1039,18 @@ public final class IntegerVm {
                 case ARRAY_ACCESS -> arrays.registerDispatch(capacity, onFailure);
                 case RECLAIM_REFERENCES -> arrays.reclaim("registers", "registers + " + locals, "immediate",
                     members.present());
-                default -> registerDispatch(op, signature.result(), onFailure);
+                default -> registerDispatch(op, signature.result(), onFailure, "registers[rhs]");
             };
             handlerDispatch.appendHandler(code, tags[op.ordinal()]);
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
+        }
+        for (var literal : literalTags.entrySet()) {
+            handlerDispatch.appendHandler(code, tags[literal.getValue()]);
+            // Sign-extend the byte as uint32_t so arithmetic still wraps at JVM int width.
+            code.append(registerDispatch(literal.getKey(), signature.result(), onFailure, "((rhs ^ 128U) - 128U)"))
+                .append('\n');
         }
         return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
             "registers[" + locals + "]", ""));
@@ -1247,31 +1288,32 @@ public final class IntegerVm {
             || op == Op.LOAD_PAIR || op == Op.LOAD_PAIR_REVERSED;
     }
 
-    private static String registerDispatch(Op op, char result, String onFailure) {
+    private static String registerDispatch(Op op, char result, String onFailure, String right) {
         return switch (op) {
             case LOAD -> "registers[destination] = registers[lhs]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = immediate; break;";
             case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[immediate]; break;";
             case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + immediate; break;";
-            case ADD -> registerBinary("uint32_t", "left + right");
-            case SUBTRACT -> registerBinary("uint32_t", "left - right");
-            case MULTIPLY -> registerBinary("uint32_t", "left * right");
-            case AND -> registerBinary("uint32_t", "left & right");
-            case OR -> registerBinary("uint32_t", "left | right");
-            case XOR -> registerBinary("uint32_t", "left ^ right");
-            case SHIFT_LEFT -> registerBinary("uint32_t", "left << (right & 31U)");
-            case SHIFT_RIGHT -> registerBinary("uint32_t", "sar_i(left, right & 31U)");
-            case SHIFT_UNSIGNED -> registerBinary("uint32_t", "left >> (right & 31U)");
-            case LONG_ADD -> registerBinary("uint64_t", "left + right");
-            case LONG_SUBTRACT -> registerBinary("uint64_t", "left - right");
-            case LONG_MULTIPLY -> registerBinary("uint64_t", "left * right");
-            case LONG_AND -> registerBinary("uint64_t", "left & right");
-            case LONG_OR -> registerBinary("uint64_t", "left | right");
-            case LONG_XOR -> registerBinary("uint64_t", "left ^ right");
-            case LONG_LEFT -> registerBinary("uint64_t", "left << (right & 63U)");
-            case LONG_RIGHT -> registerBinary("uint64_t", "sar_j(left, (unsigned)(right & 63U))");
-            case LONG_UNSIGNED -> registerBinary("uint64_t", "left >> (right & 63U)");
-            case LONG_COMPARE -> registerBinary("uint64_t", "(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
+            case ADD -> registerBinary("uint32_t", right, "left + right");
+            case SUBTRACT -> registerBinary("uint32_t", right, "left - right");
+            case MULTIPLY -> registerBinary("uint32_t", right, "left * right");
+            case AND -> registerBinary("uint32_t", right, "left & right");
+            case OR -> registerBinary("uint32_t", right, "left | right");
+            case XOR -> registerBinary("uint32_t", right, "left ^ right");
+            case SHIFT_LEFT -> registerBinary("uint32_t", right, "left << (right & 31U)");
+            case SHIFT_RIGHT -> registerBinary("uint32_t", right, "sar_i(left, right & 31U)");
+            case SHIFT_UNSIGNED -> registerBinary("uint32_t", right, "left >> (right & 31U)");
+            case LONG_ADD -> registerBinary("uint64_t", right, "left + right");
+            case LONG_SUBTRACT -> registerBinary("uint64_t", right, "left - right");
+            case LONG_MULTIPLY -> registerBinary("uint64_t", right, "left * right");
+            case LONG_AND -> registerBinary("uint64_t", right, "left & right");
+            case LONG_OR -> registerBinary("uint64_t", right, "left | right");
+            case LONG_XOR -> registerBinary("uint64_t", right, "left ^ right");
+            case LONG_LEFT -> registerBinary("uint64_t", right, "left << (right & 63U)");
+            case LONG_RIGHT -> registerBinary("uint64_t", right, "sar_j(left, (unsigned)(right & 63U))");
+            case LONG_UNSIGNED -> registerBinary("uint64_t", right, "left >> (right & 63U)");
+            case LONG_COMPARE -> registerBinary("uint64_t", right,
+                "(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
             case DIVIDE -> registerDivision("/", null, onFailure);
             case REMAINDER -> registerDivision("%", null, onFailure);
             case LONG_DIVIDE -> registerDivision("/", "UINT64_C(9223372036854775808)", onFailure);
@@ -1312,8 +1354,8 @@ public final class IntegerVm {
         };
     }
 
-    private static String registerBinary(String type, String expression) {
-        return "{ " + type + " left = registers[lhs], right = registers[rhs]; registers[destination] = "
+    private static String registerBinary(String type, String right, String expression) {
+        return "{ " + type + " left = registers[lhs], right = " + right + "; registers[destination] = "
             + expression + "; break; }";
     }
 

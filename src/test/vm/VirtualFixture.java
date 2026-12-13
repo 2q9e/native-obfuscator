@@ -53,6 +53,9 @@ public final class VirtualFixture {
     static int vmDeferredLoad(int a, int b, int shift) { return a ^ (b >>> shift); }
     static int vmLoadBeforeIncrement(int a) { return a ^ ++a; }
     static int vmLoadBeforeBranch(int a, int b) { return a ^ (b != 0 ? b >>> 7 : a + 1); }
+    static int vmSubtractLiteral(int a) { return a - -128; }
+    static int vmBranchOperand(int a, int b) { return a - (b == 0 ? a : 33); }
+    static long vmShiftLiteral(long a) { return (a >>> -1) ^ (a << 64); }
     static int vmConstant() { return 0x719afa23; }
 
     static int vmDense(int x) {
@@ -133,12 +136,16 @@ public final class VirtualFixture {
         for (int a : edges) {
             checkNarrowingAndIncrement(a);
             require(vmLoadBeforeIncrement(a) == (a ^ (a + 1)), "load before local overwrite");
+            require(vmSubtractLiteral(a) == a + 128, "signed immediate subtraction");
+            StackFixture.vmExtraVoid(a);
             for (int b : edges) {
                 checkDivision(a, b);
                 require(vmPair(a, b) == a - b, "fused local loads");
                 require(vmStoreResult(a, b) == a - b, "fused local result store");
                 require(vmDeferredLoad(a, b, a) == (a ^ (b >>> a)), "deferred local load");
                 require(vmLoadBeforeBranch(a, b) == (a ^ (b != 0 ? b >>> 7 : a + 1)), "load before branch");
+                require(vmBranchOperand(a, b) == (b == 0 ? 0 : a - 33), "branch target at immediate consumer");
+                require(StackFixture.vmExtraInt(a, b) == b, "int return with extra stack value");
                 checksum = checksum * 31 + vmBranch(a, b);
                 checksum = checksum * 31 + vmLoop(a, b);
             }
@@ -156,6 +163,8 @@ public final class VirtualFixture {
         for (int i = 0; i < 2048; i++) {
             long a = random.nextLong(), b = random.nextLong();
             int distance = random.nextInt();
+            require(vmShiftLiteral(a) == ((a >>> 63) ^ a), "long immediate shift distances");
+            require(StackFixture.vmExtraLong(a, b) == a, "long return with extra stack value");
             checksum = checksum * 31 + vmWide(a, b, distance);
             checkWideDivision(a, b);
         }

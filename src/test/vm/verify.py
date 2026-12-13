@@ -144,6 +144,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
         "VirtualFixture#vmPair(II)I", "VirtualFixture#vmStoreResult(II)I",
         "VirtualFixture#vmDeferredLoad(III)I", "VirtualFixture#vmLoadBeforeIncrement(I)I",
         "VirtualFixture#vmLoadBeforeBranch(II)I",
+        "VirtualFixture#vmSubtractLiteral(I)I", "VirtualFixture#vmBranchOperand(II)I",
+        "VirtualFixture#vmShiftLiteral(J)J",
         "VirtualFixture#vmConstant()I", "VirtualFixture#vmDense(I)I",
         "VirtualFixture#vmSparse(II)I", "VirtualFixture#vmWide(JJI)J",
         "VirtualFixture#vmWideDivide(JJ)J", "VirtualFixture#vmWideRemainder(JJ)J", "VirtualFixture#vmDivide(II)I", "VirtualFixture#vmRemainder(II)I",
@@ -156,6 +158,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
           ("Pop2", "DupX2", "Dup2", "Dup2X1", "Dup2X2Bottom", "Dup2X2Top", "Dup2X2Both")),
         "StackFixture#vmRawReturnZ(I)Z", "StackFixture#vmRawReturnB(I)B",
         "StackFixture#vmRawReturnC(I)C", "StackFixture#vmRawReturnS(I)S",
+        "StackFixture#vmExtraInt(II)I", "StackFixture#vmExtraLong(JD)J", "StackFixture#vmExtraVoid(I)V",
     }
     config = work / "vm.json"
     config.write_text(json.dumps({
@@ -441,6 +444,12 @@ public final class VmRotationFixture {
             "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
         deferred, = instruction_tables(emitted, "register")
         assert len(deferred) == 3 * 2 * 4, "the shift, XOR and return should each use a single register instruction"
+        run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmSubtractLiteral(I)I",
+            "--target", target, "--emit-c", "--output", emitted, "--native-vm-seed", seed, "--native-vm-mode", "register")
+        literal, = instruction_tables(emitted, "register")
+        assert len(literal) == len(pair), "the literal should share the subtraction's register instruction"
+        reads = re.findall(r"\bencoded\[[01]\]", emitted.read_text(encoding="utf-8"))
+        assert len(reads) == 1, "the literal subtraction and return should read only the packed header"
     rejected = work / "rejected.jar"
     failed = run(tool, "harden", *common, "--include", "VirtualFixture#unsupportedCall(I)I", "--output", rejected, expected=1)
     assert not rejected.exists() and '"result":"rejected"' in failed.stdout
