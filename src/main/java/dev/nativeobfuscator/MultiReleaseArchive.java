@@ -85,9 +85,13 @@ final class MultiReleaseArchive {
         manifest.write(bytes);
         projected.put(JarFile.MANIFEST_NAME, bytes.toByteArray());
         var stored = new LinkedHashSet<String>();
+        var unpackComments = new LinkedHashMap<String, String>();
         sources.forEach((path, source) -> {
-            if (archive.storedNestedJars().contains(source)) stored.add(path);
+            if (archive.layout().storedNestedJars().contains(source)) stored.add(path);
+            String comment = archive.layout().unpackComments().get(source);
+            if (comment != null) unpackComments.put(path, comment);
         });
-        return new Projection(release, versions.size(), Archive.write(projected, output, true, stored));
+        return new Projection(release, versions.size(),
+            Archive.write(projected, output, true, new Archive.Layout(stored, unpackComments)));
     }
 }

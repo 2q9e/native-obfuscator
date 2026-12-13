@@ -41,6 +41,8 @@ final class ClassPaths {
     }
 
     static Layout layout(Map<String, byte[]> files) throws IOException {
+        if (ApplicationArchives.hasNestedLayout(files.keySet()))
+            throw new IOException("Use a class map on the application JAR before packaging it with BOOT-INF or WEB-INF classes");
         var module = ModuleArchives.layout(files);
         var classes = new LinkedHashMap<String, String>();
         for (String entry : files.keySet()) {

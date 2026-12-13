@@ -75,7 +75,7 @@ final class TargetArchives {
 
         Path staging = Files.createTempFile(parent, ".native-obfuscator-repack-", ".jar");
         try {
-            Archive.write(outputEntries, staging, false, archive.storedNestedJars());
+            Archive.write(outputEntries, staging, false, archive.layout());
             // Publishing a link fails if the destination appears after the initial availability check.
             Files.createLink(destination, staging);
             return destination;
@@ -201,7 +201,7 @@ final class TargetArchives {
         for (NativeTarget target : payloads.libraries().keySet()) {
             String filename = target.key + ".jar";
             Archive.write(variant(archive.entries(), payloads, target), staging.resolve(filename), false,
-                archive.storedNestedJars());
+                archive.layout());
             outputs.put(target.key, destination.resolve(filename));
         }
         return Collections.unmodifiableMap(outputs);

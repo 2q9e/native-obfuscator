@@ -86,10 +86,12 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         var kept = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
         kept.addAll(keep);
         boolean multiRelease = MultiReleaseArchive.enabled(MultiReleaseArchive.manifest(files));
+        boolean nested = ApplicationArchives.hasNestedLayout(files.keySet());
         var candidates = new HashSet<String>();
         for (String entry : files.keySet()) {
             if (!entry.endsWith(".class")) continue;
-            String path = MultiReleaseArchive.logicalPath(entry, multiRelease);
+            String path = nested ? ApplicationArchives.nestedClassPath(entry)
+                : MultiReleaseArchive.logicalPath(entry, multiRelease);
             if (path == null || path.equals("module-info.class") || path.startsWith("META-INF/")
                     || path.startsWith("BOOT-INF/") || path.startsWith("WEB-INF/"))
                 continue;

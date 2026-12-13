@@ -109,6 +109,30 @@ Relative paths resolve from the working directory. The [standalone protect
 example](../examples/protect.json) also shows how to put the output path in
 the file when you only use it with one command.
 
+## Spring Boot JARs and WARs
+
+Run `protect-jvm` on an unsigned Spring Boot executable JAR or a WAR after
+packaging it. It applies the selected JVM passes to application classes in
+`BOOT-INF/classes/` or `WEB-INF/classes/`. The output keeps its launcher classes,
+manifest, classpath and layer indexes, and nested libraries. Signatures on
+nested dependencies remain valid because their JAR bytes are preserved. The nested library
+order, storage method for uncompressed JARs, and Spring Boot unpack markers
+are preserved and checked by `verify-jvm`.
+
+```sh
+native-obfuscator protect-jvm --input app.jar --output app-protected.jar --jvm-noise-seed 42
+native-obfuscator verify-jvm --input app.jar --staged app-protected.jar --jvm-noise-seed 42
+java -jar app-protected.jar
+```
+
+Use `.war` for a WAR output and deploy it as usual. Use package names such as
+`com/example/App` in `--jvm-keep` for classes called by reflection or framework
+configuration. Keep the application class directory prefix out of the keep
+file. For Spring Boot archives with shell launch scripts, use the `java -jar`
+entry point after protection. Packaged JARs and WARs in these layouts use JVM
+protection. Apply class maps to the application JAR before packaging it.
+[Spring Boot archive layout](https://docs.spring.io/spring-boot/specification/executable-jar/nested-jars.html)
+
 ## Modular and multi-release JARs
 
 Use the ordinary `protect-jvm` or `protect` workflow for a named module. JNI

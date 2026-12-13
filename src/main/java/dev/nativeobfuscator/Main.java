@@ -514,7 +514,7 @@ public final class Main {
             if (!audit.unscannedTextEntries().isEmpty())
                 throw new IOException("Strict path cleanup could not audit " + audit.unscannedTextEntries().getFirst());
         }
-        Archive.write(cleaned, output, false, source.storedNestedJars());
+        Archive.write(cleaned, output, false, source.layout());
         return 0;
     }
 

@@ -38,9 +38,10 @@ final class JarInspection {
             String name = file.getKey();
             byte[] data = file.getValue();
             expandedBytes += data.length;
-            boot |= name.startsWith("BOOT-INF/classes/") || name.startsWith("BOOT-INF/lib/");
-            war |= name.startsWith("WEB-INF/classes/") || name.startsWith("WEB-INF/lib/");
-            signed |= SIGNATURE.matcher(name).matches();
+            boot |= ApplicationArchives.bootEntry(name);
+            war |= ApplicationArchives.webEntry(name);
+            signed |= SIGNATURE.matcher(name).matches()
+                && !ApplicationArchives.emptyBootSignatureMarker(name, data.length, files::containsKey);
             if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) nested++;
             if (!name.endsWith(".class")) continue;
             if (name.startsWith("META-INF/versions/")) versioned++;

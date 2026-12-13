@@ -104,7 +104,9 @@ final class JvmPrivateNames {
             var reader = new ClassReader(input);
             var node = new ClassNode();
             reader.accept(node, 0);
-            if (!(node.name + ".class").equals(MultiReleaseArchive.logicalPath(entry, true)) || !eligible(node)) return input;
+            String path = ApplicationArchives.nestedClassPath(entry);
+            if (path == null) path = MultiReleaseArchive.logicalPath(entry, true);
+            if (!(node.name + ".class").equals(path) || !eligible(node)) return input;
 
             var occupied = new HashSet<String>();
             var random = random(entry, seed, fields ? FIELD_DOMAIN : DOMAIN);

@@ -166,8 +166,8 @@ final class Workflow {
         var errors = new ArrayList<String>();
         Map<String, byte[]> originalEntries;
         Map<String, byte[]> stagedEntries;
-        Set<String> storedOriginalNestedJars;
-        Set<String> storedStagedNestedJars;
+        Archive.Layout originalLayout;
+        Archive.Layout stagedLayout;
         Map<String, String> fabric;
         JvmTransforms.Candidates jvmCandidates;
         byte[] watermark;
@@ -176,7 +176,7 @@ final class Workflow {
         try {
             var archive = Archive.readWithLayout(original);
             originalEntries = ClassPaths.remap(archive.entries(), classPaths);
-            storedOriginalNestedJars = archive.storedNestedJars();
+            originalLayout = archive.layout();
             fabric = FabricExclusions.from(originalEntries);
             jvmCandidates = jvmTransforms.candidates(originalEntries);
             watermark = JarWatermark.plan(originalEntries, jvmTransforms.watermark());
@@ -190,7 +190,7 @@ final class Workflow {
             var archive = analysis.enabled() ? Archive.readWithLayout(staged, AnalysisVerification.archiveLimits(analysis))
                 : Archive.readWithLayout(staged);
             stagedEntries = archive.entries();
-            storedStagedNestedJars = archive.storedNestedJars();
+            stagedLayout = archive.layout();
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
                 List.of(), 0, List.of(), Set.of(), List.of("Staged JAR: " + failure.getMessage()), null, List.of());
@@ -227,12 +227,16 @@ final class Workflow {
             if (!Arrays.equals(decoy.getValue(), stagedEntries.get(decoy.getKey())))
                 errors.add("Missing or unexpected metadata decoy resource: " + decoy.getKey());
         }
+        var storedOriginalNestedJars = originalLayout.storedNestedJars();
+        var storedStagedNestedJars = stagedLayout.storedNestedJars();
         var nestedJars = new TreeSet<>(storedOriginalNestedJars);
         nestedJars.addAll(storedStagedNestedJars);
         for (String name : nestedJars) {
             if (storedOriginalNestedJars.contains(name) != storedStagedNestedJars.contains(name))
                 errors.add("Unexpected compression method for nested JAR " + name);
         }
+        if (!originalLayout.unpackComments().equals(stagedLayout.unpackComments()))
+            errors.add("Nested JAR unpack metadata differs from the input layout");
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy,
             customDynamic, outlineConstructors, nativeStringSeed, expectedVmMethods, pinDefaultSerialUid);

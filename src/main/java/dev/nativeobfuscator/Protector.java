@@ -224,13 +224,15 @@ final class Protector {
     static void analyze(Config config, Archive.ReadJar input, Consumer<Decision> report)
             throws IOException, InterruptedException {
         if (!config.analyze) throw new IllegalArgumentException("Expected analysis configuration");
-        var snapshot = new Archive.ReadJar(new LinkedHashMap<>(input.entries()), input.storedNestedJars());
+        var snapshot = new Archive.ReadJar(new LinkedHashMap<>(input.entries()), input.layout());
         run(config, snapshot, report, analysis -> {}, llvm -> {});
     }
 
     private static int run(Config config, Archive.ReadJar original, Consumer<Decision> report,
                            Consumer<AnalysisReport> analysisReport, Consumer<LlvmBuildReport> llvmReport)
             throws IOException, InterruptedException {
+        if (ApplicationArchives.hasNestedLayout(original.entries().keySet()))
+            throw new IOException("Use protect-jvm on packaged application archives with BOOT-INF or WEB-INF classes");
         var files = ClassPaths.remap(original.entries(), config.classPaths);
         if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
@@ -550,7 +552,7 @@ final class Protector {
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
-            var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.storedNestedJars());
+            var artifact = Archive.write(packaged, config.output, analysisPlan != null, original.layout());
             reportJvmPass(report, "jvm-layout", jvmReport.layoutClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-integers", jvmReport.integerClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-strings", jvmReport.stringClasses(), jvmReport.candidateClasses());

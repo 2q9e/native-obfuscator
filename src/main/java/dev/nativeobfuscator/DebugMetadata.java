@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
 import org.objectweb.asm.ClassReader;
@@ -32,6 +33,11 @@ final class DebugMetadata {
     }
 
     static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths) throws IOException {
+        return strip(files, strictPaths, name -> true);
+    }
+
+    static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths, Predicate<String> classes)
+            throws IOException {
         var fabric = FabricExclusions.from(files);
         var result = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
@@ -50,7 +56,7 @@ final class DebugMetadata {
                     throw new IOException("Run strict path cleanup on the input JAR before adding native libraries or decoys");
                 if (name.equalsIgnoreCase(MANIFEST_PATH)) bytes = stripManifestProvenance(bytes);
             }
-            if (name.endsWith(".class")) bytes = stripClass(name, bytes, fabric, strictPaths);
+            if (name.endsWith(".class") && classes.test(name)) bytes = stripClass(name, bytes, fabric, strictPaths);
             result.put(name, bytes);
         }
         return result;

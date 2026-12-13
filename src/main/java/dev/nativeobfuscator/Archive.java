@@ -44,7 +44,11 @@ final class Archive {
         void accept(String name, long expandedBytes) throws IOException;
     }
 
-    record ReadJar(Map<String, byte[]> entries, Set<String> storedNestedJars) {}
+    record Layout(Set<String> storedNestedJars, Map<String, String> unpackComments) {
+        private static final Layout EMPTY = new Layout(Set.of(), Map.of());
+    }
+
+    record ReadJar(Map<String, byte[]> entries, Layout layout) {}
 
     static Map<String, byte[]> read(Path path) throws IOException {
         return readWithLayout(path).entries();
@@ -71,6 +75,7 @@ final class Archive {
         checkFileSize(Files.size(path));
         var files = new LinkedHashMap<String, byte[]>();
         var storedNestedJars = new LinkedHashSet<String>();
+        var unpackComments = new LinkedHashMap<String, String>();
         var seen = classesOnly ? new HashSet<String>() : null;
         byte[] scratch = classesOnly ? new byte[ZIP_BUFFER_SIZE] : null;
         var crc = new CRC32();
@@ -84,7 +89,8 @@ final class Archive {
                 checkName(name);
                 if (classesOnly ? !seen.add(name) : files.containsKey(name))
                     throw new IOException("Duplicate JAR entry " + name);
-                if (rejectSigned && SIGNED_ENTRY.matcher(name.toUpperCase(Locale.ROOT)).matches())
+                if (rejectSigned && SIGNED_ENTRY.matcher(name.toUpperCase(Locale.ROOT)).matches()
+                        && !ApplicationArchives.emptyBootSignatureMarker(name, entry.getSize(), pathName -> zip.getEntry(pathName) != null))
                     throw new IOException("Signed input JAR must be supplied before signing: " + name);
                 checkExpandedSize(name, entry.getSize(), total);
                 additionalCheck.accept(name, entry.getSize());
@@ -103,13 +109,16 @@ final class Archive {
                     total += size;
                     if (!discard) {
                         files.put(name, data);
-                        if (entry.getMethod() == ZipEntry.STORED && name.regionMatches(true, name.length() - 4, ".jar", 0, 4))
-                            storedNestedJars.add(name);
+                        if (name.regionMatches(true, name.length() - 4, ".jar", 0, 4)) {
+                            if (entry.getMethod() == ZipEntry.STORED) storedNestedJars.add(name);
+                            String comment = entry.getComment();
+                            if (comment != null && comment.startsWith("UNPACK:")) unpackComments.put(name, comment);
+                        }
                     }
                 }
             }
         }
-        return new ReadJar(files, Set.copyOf(storedNestedJars));
+        return new ReadJar(files, new Layout(Set.copyOf(storedNestedJars), Map.copyOf(unpackComments)));
     }
 
     private static void checksumEntry(InputStream input, String name, int size, byte[] scratch, CRC32 crc)
@@ -207,11 +216,11 @@ final class Archive {
     }
 
     static WrittenJar write(Map<String, byte[]> files, Path output, boolean recordDigest) throws IOException {
-        return write(files, output, recordDigest, Set.of());
+        return write(files, output, recordDigest, Layout.EMPTY);
     }
 
     static WrittenJar write(Map<String, byte[]> files, Path output, boolean recordDigest,
-                            Set<String> storedNestedJars) throws IOException {
+                            Layout layout) throws IOException {
         preflight(files, 0, 0);
         Path absolute = output.toAbsolutePath().normalize();
         Path temporary = Files.createTempFile(absolute.getParent(), ".native-obfuscator-", ".jar");
@@ -224,13 +233,15 @@ final class Archive {
                     ZipEntry entry = new ZipEntry(file.getKey());
                     entry.setTimeLocal(LocalDateTime.of(1980, 1, 1, 0, 0));
                     byte[] data = file.getValue();
-                    if (storedNestedJars.contains(file.getKey())) {
+                    if (layout.storedNestedJars().contains(file.getKey())) {
                         var crc = new CRC32();
                         crc.update(data);
                         entry.setMethod(ZipEntry.STORED);
                         entry.setSize(data.length);
                         entry.setCrc(crc.getValue());
                     }
+                    String comment = layout.unpackComments().get(file.getKey());
+                    if (comment != null) entry.setComment(comment);
                     zip.putNextEntry(entry);
                     zip.write(data);
                     zip.closeEntry();
