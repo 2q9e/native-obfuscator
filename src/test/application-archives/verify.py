@@ -73,7 +73,9 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
             output.write(classes / launcher, launcher)
             for cls in ("example/App.class", "example/Kept.class"):
                 output.write(classes / cls, f"{root}/classes/{cls}")
-            output.writestr(first_library, data, compress_type=ZIP_STORED)
+            modern = ZipInfo(first_library)
+            modern.comment = b"UNPACK"
+            output.writestr(modern, data, compress_type=ZIP_STORED)
             info = ZipInfo(second_library)
             info.comment = unpack
             output.writestr(info, data, compress_type=ZIP_STORED)
@@ -92,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
             assert archive.read("META-INF/MANIFEST.MF") == manifest and archive.read(index) == input_jar.read(index)
             for name in (first_library, second_library):
                 assert archive.read(name) == data and archive.getinfo(name).compress_type == ZIP_STORED
+            assert archive.getinfo(first_library).comment == b"UNPACK"
             assert archive.getinfo(second_library).comment == unpack
             assert b"keep-this-literal" in archive.read(f"{root}/classes/example/Kept.class")
             contents = archive.read(f"{root}/classes/example/App.class")

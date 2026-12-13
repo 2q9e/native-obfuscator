@@ -112,7 +112,8 @@ final class Archive {
                         if (name.regionMatches(true, name.length() - 4, ".jar", 0, 4)) {
                             if (entry.getMethod() == ZipEntry.STORED) storedNestedJars.add(name);
                             String comment = entry.getComment();
-                            if (comment != null && comment.startsWith("UNPACK:")) unpackComments.put(name, comment);
+                            if (comment != null && (comment.equals("UNPACK") || comment.startsWith("UNPACK:")))
+                                unpackComments.put(name, comment);
                         }
                     }
                 }
