@@ -127,7 +127,7 @@ java --enable-native-access=com.example.app \
 
 JVM passes apply to the base class and each eligible version-specific class
 in a multi-release JAR. The output retains the multi-release layout, and
-`--jvm-keep` protects every copy of the named class. `verify-jvm` checks each
+`--jvm-keep` keeps every copy of the named class outside those passes. `verify-jvm` checks each
 entry using the original archive and seeds. The same JVM passes are available
 when you also convert methods to JNI.
 
@@ -894,7 +894,9 @@ the distributed artifact.
 
 Select methods by their new names, for example `--include 'q7/A8#mix(II)I'`. Use the same map for `analyze`, `protect`, `harden`, `verify`, and `apply`. Keep the map outside the release JAR.
 
-The tool rewrites JAR entries, bytecode references, descriptors, generic signatures, and class metadata together. Nested classes must map under their new enclosing class name. Member, local, and anonymous class metadata stays intact. To relocate a package, map all its classes into one unused package. Select internal classes whose callers ship in the same JAR, and keep names used by reflection, serialization, other mods, or custom resources. Fabric metadata targets, manifest entrypoints, and service providers keep their names. The class map supports ordinary Java JARs. Use a metadata-aware external remapper for Kotlin, modular, or multi-release JARs.
+The tool rewrites JAR entries, bytecode references, descriptors, generic signatures, and class metadata together. Nested classes must map under their new enclosing class name. Member, local, and anonymous class metadata stays intact. Select internal classes whose callers ship in the same JAR, and keep names used by reflection, serialization, other mods, or custom resources. Fabric metadata targets, manifest entrypoints, and service providers keep their names.
+
+In named modules and multi-release JARs, rename internal classes within their existing packages. A single mapping renames the base entry and each release-specific copy, and references in other variants follow the mapping. Classes in exported or explicitly opened module packages, module main classes, and types named in `uses` or `provides` declarations keep their names. Whole-package relocation is available for ordinary JARs. Map every class in the source package into one unused package. Use a Kotlin-aware external remapper for Kotlin classes.
 
 ## Strip build metadata
 

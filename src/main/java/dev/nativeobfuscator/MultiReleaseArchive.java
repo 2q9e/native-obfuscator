@@ -31,6 +31,12 @@ final class MultiReleaseArchive {
             manifest.getMainAttributes().getValue(Attributes.Name.MULTI_RELEASE));
     }
 
+    static String logicalPath(String entry, boolean multiRelease) {
+        if (!entry.startsWith(PREFIX)) return entry;
+        var version = multiRelease ? versioned(entry) : null;
+        return version == null ? null : version.path();
+    }
+
     static Versioned versioned(String entry) {
         if (!entry.startsWith(PREFIX)) return null;
         int slash = entry.indexOf('/', PREFIX.length());

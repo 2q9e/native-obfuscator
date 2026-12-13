@@ -3,6 +3,7 @@ package dev.nativeobfuscator;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
@@ -42,13 +44,20 @@ final class ClassAliasPlan {
                                     boolean absurd) throws IOException {
         if (includes.isEmpty()) throw new IOException("Select at least one class owner for alias planning");
         var matched = new boolean[includes.size()];
+        var paths = ClassPaths.layout(entries).classes();
+        var owners = new TreeMap<String, List<String>>();
+        paths.forEach((entry, path) -> {
+            String owner = ClassPaths.className(path);
+            owners.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(entry);
+        });
         var taken = occupiedPaths(entries.keySet());
+        taken.addAll(occupiedPaths(paths.values()));
         var aliases = new LinkedHashMap<String, String>();
         int mapBytes = 0;
-        for (String entry : entries.keySet().stream().filter(name -> name.endsWith(CLASS_SUFFIX)).sorted().toList()) {
-            String owner = entry.substring(0, entry.length() - CLASS_SUFFIX.length());
+        for (var group : owners.entrySet()) {
+            String owner = group.getKey();
             if (!matches(owner, includes, matched)) continue;
-            requireTopLevel(entry, owner, entries.get(entry));
+            for (String entry : group.getValue()) requireTopLevel(entry, owner, entries.get(entry));
             String alias = chooseAlias(owner, seed, taken, absurd, packagePrefix(owner), null);
             mapBytes += (owner + "=" + alias + "\n").getBytes(StandardCharsets.UTF_8).length;
             if (mapBytes > MAX_MAP_BYTES) throw new IOException("Generated class map exceeds size limit");
@@ -64,8 +73,9 @@ final class ClassAliasPlan {
     static Map<String, String> planRelocation(Map<String, byte[]> entries, List<Pattern> includes, long seed,
                                               boolean absurd) throws IOException {
         if (includes.isEmpty()) throw new IOException("Select at least one class owner for alias planning");
-        var owners = entries.keySet().stream().filter(name -> name.endsWith(CLASS_SUFFIX))
-            .map(name -> name.substring(0, name.length() - CLASS_SUFFIX.length())).sorted().toList();
+        var layout = ClassPaths.layout(entries);
+        layout.requirePackageRelocation();
+        var owners = layout.classes().values().stream().map(ClassPaths::className).sorted().toList();
         var matched = new boolean[includes.size()];
         var packages = new LinkedHashMap<String, String>();
         for (String owner : owners) {
@@ -169,7 +179,7 @@ final class ClassAliasPlan {
         throw new IOException("Cannot allocate a collision-free package alias for " + source);
     }
 
-    private static Set<String> occupiedPaths(Set<String> paths) {
+    private static Set<String> occupiedPaths(Iterable<String> paths) {
         var taken = new HashSet<String>();
         for (String path : paths) {
             String lower = path.toLowerCase(Locale.ROOT);

@@ -18,7 +18,7 @@ final class ModuleArchives {
 
     private ModuleArchives() {}
 
-    record Layout(Set<String> descriptors, boolean named) {
+    record Layout(Set<String> descriptors, boolean named, boolean multiRelease) {
         String loader(String id) {
             // Distinct protected named modules must be able to share one class loader.
             return RUNTIME_ROOT + (named ? "m" + id.substring("Runtime".length()) + "/" : "") + id;
@@ -48,16 +48,18 @@ final class ModuleArchives {
 
     static Layout layout(Map<String, byte[]> entries) throws IOException {
         var manifest = MultiReleaseArchive.manifest(entries);
+        boolean multiRelease = MultiReleaseArchive.enabled(manifest);
         var descriptors = new LinkedHashSet<String>();
         if (entries.containsKey(DESCRIPTOR)) descriptors.add(DESCRIPTOR);
-        if (MultiReleaseArchive.enabled(manifest)) {
+        if (multiRelease) {
             for (String name : entries.keySet()) {
                 var version = MultiReleaseArchive.versioned(name);
                 if (version != null && version.path().equals(DESCRIPTOR)) descriptors.add(name);
             }
         }
-        return new Layout(Set.copyOf(descriptors), !descriptors.isEmpty()
-            || manifest != null && manifest.getMainAttributes().getValue(new Attributes.Name("Automatic-Module-Name")) != null);
+        boolean named = !descriptors.isEmpty()
+            || manifest != null && manifest.getMainAttributes().getValue(new Attributes.Name("Automatic-Module-Name")) != null;
+        return new Layout(Set.copyOf(descriptors), named, multiRelease);
     }
 
     static Set<String> newPackages(String loader, Set<String> generatedClasses) {

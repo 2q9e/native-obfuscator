@@ -50,8 +50,11 @@ public class Version {{
 with tempfile.TemporaryDirectory(prefix="native-module-archives-") as directory:
     work = Path(directory)
     library_sources = java_sources(work / "library", {
-        "module-info.java": "module demo.library { exports demo.api; provides demo.api.Value with demo.impl.Impl; }",
+        "module-info.java": "module demo.library { exports demo.api; opens demo.reflect; "
+                            "provides demo.api.Value with demo.impl.Impl; }",
         "demo/api/Value.java": "package demo.api; public interface Value { int value(); }",
+        "demo/api/Utility.java": "package demo.api; public class Utility {}",
+        "demo/reflect/Model.java": "package demo.reflect; public class Model {}",
         "demo/impl/Impl.java": "package demo.impl; public class Impl implements demo.api.Value { "
                               "public int value() { return 40; } }",
     })
@@ -171,6 +174,34 @@ public class App {
     result = run(tool, "verify-jvm", *jvm_options, "--staged", tampered_variant, expected=1)
     assert f"Unexpected bytes: {replaced}" in result, result
 
+    class_map = work / "classes.map"
+    plan = ["generate-class-map", "--input", multi, "--include", "demo/app/Version", "--seed", "42"]
+    mapping = run(tool, *plan)
+    assert mapping == run(tool, *plan)
+    owner, alias = mapping.strip().split("=")
+    assert owner == "demo/app/Version" and alias.rsplit("/", 1)[0] == "demo/app", mapping
+    class_map.write_text(mapping, encoding="utf-8")
+    mapped = work / "mapped.jar"
+    mapped_hybrid = work / "mapped-hybrid.jar"
+    run(tool, "protect-jvm", *jvm_options, "--class-map", class_map, "--output", mapped)
+    run(tool, "verify-jvm", *jvm_options, "--class-map", class_map, "--staged", mapped)
+    run(tool, "harden", *multi_options, "--class-map", class_map, "--output", mapped_hybrid)
+    run(tool, "verify", *multi_options, "--class-map", class_map, "--staged", mapped_hybrid)
+    runtime(mapped_hybrid, protected_library, f"java{current}", f"java{current}-resource")
+    with ZipFile(jvm_multi) as baseline, ZipFile(mapped) as output:
+        for prefix in ("", "META-INF/versions/21/", "META-INF/versions/25/"):
+            assert f"{prefix}{alias}.class" in output.namelist()
+            assert f"{prefix}{owner}.class" not in output.namelist()
+        for descriptor in ("module-info.class", "META-INF/versions/21/module-info.class"):
+            assert output.read(descriptor) == baseline.read(descriptor)
+
+    for owner, reason in (("demo/api/Utility", "exported or opened module package"),
+                          ("demo/reflect/Model", "exported or opened module package"),
+                          ("demo/impl/Impl", "externally registered class")):
+        result = subprocess.run([tool, "generate-class-map", "--input", library, "--include", owner, "--seed", "42"],
+                                capture_output=True, text=True, timeout=120)
+        assert result.returncode == 1 and reason in result.stderr, result
+
     for requested, version, resource in ((17, "base", "base-resource"), (21, "java21", "java21-resource"),
                                          (25, "java25", "java25-resource")):
         selected = work / f"release-{requested}.jar"
@@ -179,7 +210,7 @@ public class App {
         assert report["javaRelease"] == requested
         runtime(selected, protected_library, version, resource)
         protected_view = work / f"protected-view-{requested}.jar"
-        run(tool, "select-release", "--input", jvm_multi, "--java-release", str(requested), "--output", protected_view)
+        run(tool, "select-release", "--input", mapped, "--java-release", str(requested), "--output", protected_view)
         runtime(protected_view, protected_library, version, resource)
         with ZipFile(selected) as archive:
             assert not any(name.startswith("META-INF/versions/") for name in archive.namelist())
@@ -198,4 +229,4 @@ public class App {
             run(tool, "verify-jvm", "--input", selected, "--staged", projected_jvm, "--jvm-noise-seed", "42")
             runtime(projected_jvm, protected_library, version, resource)
 
-print("Named modules, service loading, native target splitting, and multi-release projection and JVM protection passed.")
+print("Named modules, service loading, native target splitting, and multi-release JVM protection and class mapping passed.")

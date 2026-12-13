@@ -29,8 +29,29 @@ final class ClassPaths {
     private static final String IDENTIFIER = "\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*";
     private static final Pattern NAME = Pattern.compile(IDENTIFIER + "(?:/" + IDENTIFIER + ")*");
     private static final String SERVICES = "META-INF/services/";
+    private static final String CLASS_SUFFIX = ".class";
 
     private ClassPaths() {}
+
+    record Layout(Map<String, String> classes, ModuleArchives.Layout module) {
+        void requirePackageRelocation() throws IOException {
+            if (!module.descriptors().isEmpty() || module.multiRelease())
+                throw new IOException("Package relocation requires a JAR without module descriptors or multi-release entries");
+        }
+    }
+
+    static Layout layout(Map<String, byte[]> files) throws IOException {
+        var module = ModuleArchives.layout(files);
+        var classes = new LinkedHashMap<String, String>();
+        for (String entry : files.keySet()) {
+            if (!entry.endsWith(CLASS_SUFFIX)) continue;
+            String path = MultiReleaseArchive.logicalPath(entry, module.multiRelease());
+            if (path == null || module.descriptors().contains(entry)) continue;
+            if (path.startsWith("META-INF/")) throw new IOException("Unsupported class map entry: " + entry);
+            classes.put(entry, path);
+        }
+        return new Layout(classes, module);
+    }
 
     static Map<String, String> read(Path path) throws IOException {
         byte[] contents;
@@ -67,14 +88,11 @@ final class ClassPaths {
 
     static Map<String, byte[]> remap(Map<String, byte[]> files, Map<String, String> aliases) throws IOException {
         if (aliases.isEmpty()) return files;
+        var layout = layout(files);
         var names = new HashSet<String>();
-        for (String entry : files.keySet()) {
-            if (!entry.endsWith(".class")) continue;
-            if (entry.equals("module-info.class") || entry.startsWith("META-INF/"))
-                throw new IOException("Class maps require an ordinary, non-modular JAR with one version of each class");
-            names.add(entry.substring(0, entry.length() - ".class".length()));
-        }
+        for (String path : layout.classes().values()) names.add(className(path));
         var keep = externalNames(files);
+        var modulePackages = moduleContracts(files, layout.module().descriptors(), keep);
         for (var entry : aliases.entrySet()) {
             String original = entry.getKey();
             String alias = entry.getValue();
@@ -83,17 +101,26 @@ final class ClassPaths {
             if (!names.contains(original)) throw new IOException("Class map source is absent: " + original);
             if (names.contains(alias)) throw new IOException("Class map collides with an existing class: " + alias);
             if (keep.contains(original)) throw new IOException("Class map changes an externally registered class: " + original);
+            if (modulePackages.contains(packageName(original)))
+                throw new IOException("Class map changes a class in an exported or opened module package: " + original);
         }
         Set<String> relocatedPackages = checkPackages(names, aliases);
+        if (!relocatedPackages.isEmpty()) layout.requirePackageRelocation();
         for (String path : files.keySet()) {
             if (!path.endsWith(".class") && !path.endsWith("/") && !path.startsWith("META-INF/")
                 && hasRelocatedDirectory(path, relocatedPackages))
                 throw new IOException("Class map relocates a package containing a resource: " + path);
         }
         var enclosers = new HashMap<String, String>();
-        for (String original : aliases.keySet()) {
-            ClassNode node = readClass(original + ".class", files.get(original + ".class"), ClassReader.SKIP_CODE);
-            if (node.outerClass != null) enclosers.put(original, node.outerClass);
+        for (var entry : layout.classes().entrySet()) {
+            String owner = className(entry.getValue());
+            if (!aliases.containsKey(owner)) continue;
+            ClassNode node = readClass(entry.getKey(), entry.getValue(), files.get(entry.getKey()), ClassReader.SKIP_CODE);
+            if (node.outerClass != null) {
+                String previous = enclosers.putIfAbsent(owner, node.outerClass);
+                if (previous != null && !previous.equals(node.outerClass))
+                    throw new IOException("Class variants disagree about the enclosing class: " + owner);
+            }
         }
         var dottedNames = new HashSet<String>();
         aliases.keySet().forEach(name -> dottedNames.add(name.replace('/', '.')));
@@ -121,13 +148,14 @@ final class ClassPaths {
         };
         var output = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
-            String path = file.getKey();
-            if (!path.endsWith(".class")) {
-                output.put(path, file.getValue());
+            String entry = file.getKey();
+            String path = layout.classes().get(entry);
+            if (path == null) {
+                output.put(entry, file.getValue());
                 continue;
             }
             try {
-                var node = readClass(path, file.getValue(), 0);
+                var node = readClass(entry, path, file.getValue(), 0);
                 String alias = aliases.getOrDefault(node.name, node.name);
                 checkMetadata(node, aliases, remapper);
                 if (!alias.equals(node.name)) {
@@ -136,24 +164,49 @@ final class ClassPaths {
                 }
                 var writer = new ClassWriter(0);
                 node.accept(new ClassRemapper(writer, remapper));
-                output.put(alias + ".class", writer.toByteArray());
+                String prefix = entry.substring(0, entry.length() - path.length());
+                output.put(prefix + alias + CLASS_SUFFIX, writer.toByteArray());
             } catch (RuntimeException failure) {
-                throw new IOException("Cannot remap " + path + ": " + failure.getMessage(), failure);
+                throw new IOException("Cannot remap " + entry + ": " + failure.getMessage(), failure);
             }
         }
         removeEmptyRelocatedDirectories(output, relocatedPackages);
         return output;
     }
 
-    private static ClassNode readClass(String path, byte[] bytes, int flags) throws IOException {
+    static String className(String path) {
+        return path.substring(0, path.length() - CLASS_SUFFIX.length());
+    }
+
+    private static ClassNode readClass(String entry, String path, byte[] bytes, int flags) throws IOException {
         var node = new ClassNode();
         try {
             new ClassReader(bytes).accept(node, flags);
         } catch (RuntimeException failure) {
-            throw new IOException("Invalid classfile " + path, failure);
+            throw new IOException("Invalid classfile " + entry, failure);
         }
-        if (!path.equals(node.name + ".class")) throw new IOException("Class name disagrees with JAR path: " + path);
+        if (!path.equals(node.name + CLASS_SUFFIX)) throw new IOException("Class name disagrees with JAR path: " + entry);
         return node;
+    }
+
+    private static Set<String> moduleContracts(Map<String, byte[]> files, Set<String> descriptors, Set<String> keep)
+            throws IOException {
+        var packages = new HashSet<String>();
+        for (String entry : descriptors) {
+            var module = readClass(entry, "module-info.class", files.get(entry), ClassReader.SKIP_CODE).module;
+            if (module == null) throw new IOException("Invalid module descriptor " + entry);
+            if (module.mainClass != null) keep.add(module.mainClass);
+            if (module.uses != null) keep.addAll(module.uses);
+            if (module.provides != null) {
+                for (var service : module.provides) {
+                    keep.add(service.service);
+                    keep.addAll(service.providers);
+                }
+            }
+            if (module.exports != null) for (var exports : module.exports) packages.add(exports.packaze + "/");
+            if (module.opens != null) for (var opens : module.opens) packages.add(opens.packaze + "/");
+        }
+        return packages;
     }
 
     private static void removeEmptyRelocatedDirectories(Map<String, byte[]> files, Set<String> relocated) {

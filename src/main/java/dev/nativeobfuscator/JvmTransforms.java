@@ -89,9 +89,8 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         var candidates = new HashSet<String>();
         for (String entry : files.keySet()) {
             if (!entry.endsWith(".class")) continue;
-            var version = multiRelease ? MultiReleaseArchive.versioned(entry) : null;
-            String path = version == null ? entry : version.path();
-            if (path.equals("module-info.class") || path.startsWith("META-INF/")
+            String path = MultiReleaseArchive.logicalPath(entry, multiRelease);
+            if (path == null || path.equals("module-info.class") || path.startsWith("META-INF/")
                     || path.startsWith("BOOT-INF/") || path.startsWith("WEB-INF/"))
                 continue;
             String name = path.substring(0, path.length() - ".class".length());
