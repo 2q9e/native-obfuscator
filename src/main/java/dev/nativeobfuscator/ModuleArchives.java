@@ -12,7 +12,7 @@ import org.objectweb.asm.tree.ClassNode;
 
 final class ModuleArchives {
     private static final String DESCRIPTOR = "module-info.class";
-    private static final String RUNTIME_ROOT = "dev/nativeobfuscator/runtime/";
+    static final String RUNTIME_ROOT = "dev/nativeobfuscator/runtime/";
     static final Pattern RUNTIME_CLASS = Pattern.compile(
         "^" + RUNTIME_ROOT + "(?:m[0-9a-f]{32}/)?(Runtime[0-9a-f]{32})\\.class$");
 

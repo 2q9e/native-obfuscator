@@ -241,12 +241,12 @@ final class TargetArchives {
             LibraryRequirements requirements) {}
     private record AnalysisResources(Set<String> paths, byte[] binding) {}
     private record LibraryRequirements(String loader, boolean stringShare, byte[] analysisBinding, byte[] registrationBinding) {}
+    private record RuntimeEntry(String id, String loader) {}
 
     private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
-        var module = ModuleArchives.layout(entries);
-        String id = requireRuntime(entries, module);
-        String root = RESOURCE_ROOT + id + "/";
-        String loader = module.loader(id);
+        var runtime = requireRuntime(entries, ModuleArchives.layout(entries));
+        String root = RESOURCE_ROOT + runtime.id() + "/";
+        String loader = runtime.loader();
         var analysis = readAnalysis(entries, root, loader);
 
         String bundlePath = root + NativeBundle.NAME;
@@ -326,20 +326,21 @@ final class TargetArchives {
         return new AnalysisResources(paths, AnalysisBinding.payload(digest));
     }
 
-    private static String requireRuntime(Map<String, byte[]> entries, ModuleArchives.Layout module) throws IOException {
-        String id = null;
+    private static RuntimeEntry requireRuntime(Map<String, byte[]> entries, ModuleArchives.Layout module) throws IOException {
+        RuntimeEntry runtime = null;
         for (String name : entries.keySet()) {
             var match = ModuleArchives.RUNTIME_CLASS.matcher(name);
             if (!match.matches()) continue;
-            String candidate = match.group(1);
-            if (id != null) throw new IOException("Input JAR contains multiple generated native runtimes");
-            String loader = module.loader(candidate);
-            if (!name.equals(loader + ".class")) throw new IOException("Generated native runtime has an unexpected module package");
+            String id = match.group(1);
+            if (runtime != null) throw new IOException("Input JAR contains multiple generated native runtimes");
+            String loader = name.substring(0, name.length() - ".class".length());
+            if (!loader.equals(module.loader(id)) && !loader.equals(ModuleArchives.RUNTIME_ROOT + id))
+                throw new IOException("Generated native runtime has an unexpected module package");
             requireClassName(entries.get(name), loader);
-            id = candidate;
+            runtime = new RuntimeEntry(id, loader);
         }
-        if (id == null) throw new IOException("Input JAR has no generated native runtime");
-        return id;
+        if (runtime == null) throw new IOException("Input JAR has no generated native runtime");
+        return runtime;
     }
 
     private static void requireClassName(byte[] contents, String name) throws IOException {
