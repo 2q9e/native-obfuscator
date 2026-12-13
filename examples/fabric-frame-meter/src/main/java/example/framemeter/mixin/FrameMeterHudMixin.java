@@ -41,8 +41,7 @@ abstract class FrameMeterHudMixin {
         }
         if (nativeFrameMeter$display != null) {
             MinecraftClient client = MinecraftClient.getInstance();
-            int left = context.getScaledWindowWidth() - client.textRenderer.getWidth(nativeFrameMeter$display) - 6;
-            context.drawTextWithShadow(client.textRenderer, nativeFrameMeter$display, left, 6, 0xFFFFFFFF);
+            context.drawTextWithShadow(client.textRenderer, nativeFrameMeter$display, 6, 6, 0xFFFFFFFF);
         }
     }
 }

@@ -1,6 +1,6 @@
 # Native Frame Meter for Fabric
 
-Native Frame Meter is a client-side Minecraft 1.21.11 mod that displays average FPS and 1% low FPS in the top-right corner while you play. The HUD collects 120 frame intervals at a time and calls the native statistics method once per complete batch. The 1% low is the reciprocal of the mean of the two slowest intervals in that batch. Gaps longer than a second reset the sample window. The HUD uses a client Mixin and can run alongside the regular Sodium JAR.
+Native Frame Meter is a client-side Minecraft 1.21.11 mod that displays average FPS and 1% low FPS in the top-left corner while you play. The HUD collects 120 frame intervals at a time and calls the native statistics method once per complete batch. The 1% low is the reciprocal of the mean of the two slowest intervals in that batch. Gaps longer than a second reset the sample window. The HUD uses a client Mixin and can run alongside the regular Sodium JAR.
 
 ## Build and protect the mod
 
@@ -19,7 +19,7 @@ build/install/native-obfuscator/bin/native-obfuscator protect \
 
 The selection converts `FrameStats.summarize` after Loom remaps the mod. Fabric metadata and the HUD Mixin remain available to the loader. Change the seed to generate another layout. Add `--target all --zig /path/to/zig` to package the six supported native targets in one JAR. The command shown builds for the local Linux host by default.
 
-The remapped ARM64 Linux test JAR was 3,861 bytes and the single-target protected JAR was 23,321 bytes. The protected JAR includes the native payload, registration data, and the Balanced profile resources.
+The remapped ARM64 Linux test JAR was 3,790 bytes and the single-target protected JAR was 23,256 bytes. The protected JAR includes the native payload, registration data, and the Balanced profile resources. Two protection runs with seed 42 produced identical JARs.
 
 ## Run alongside Sodium
 
