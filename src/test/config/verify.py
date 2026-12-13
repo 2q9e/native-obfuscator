@@ -648,7 +648,7 @@ public class BundleLeaf {
         assert diagnostic in failure.stderr, failure.stderr
     failure = run(tool, "verify", "--config", flat, "--staged", stage, expected=2)
     assert "Unknown option --output for verify" in failure.stderr, failure.stderr
-    failure = run(tool, "harden", "--config", config, "--config", config, expected=2)
-    assert "Repeated option --config" in failure.stderr, failure.stderr
+    failure = run(tool, "harden", "--config", config, "--config", expected=2)
+    assert "Missing value for --config" in failure.stderr, failure.stderr
 
 print("Grouped and flat configuration, CLI overrides, and the staged release workflow passed.")
