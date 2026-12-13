@@ -18,7 +18,7 @@ The verified additions are:
 | Fields | Static and instance fields of primitive or reference type declared by the translated method's class | Null receivers, narrow values, reference identity, final-write rejection, descriptors and staticness |
 | Direct calls | Static calls, virtual dispatch, and private calls within the translated method's class. Reference arguments can use proven hierarchy edges or a proof for every incoming type at a join. | Null receivers, virtual overrides, private dispatch on subclass receivers, primitive ABI categories, reference argument identity and interface joins, exception propagation |
 | Cross-class static calls | JVM linkage bridges for external static class and interface methods | Lazy initialization of the resolved declaring class, nestmate access, missing methods, exception propagation, full JVM int-stack arguments |
-| Built-in numeric calls | After JVM linkage, `Integer` and `Long` unsigned division and remainder, and `Math` and `StrictMath` rounding division, modulus, and full and high products | Zero divisors still use the Java bridge. The native paths preserve `MIN_VALUE / -1`, mixed-width overloads, and unsigned result bits. |
+| Built-in numeric calls | After JVM linkage, `Integer` and `Long` bit compression, expansion, unsigned division and remainder, and `Math` and `StrictMath` rounding division, modulus, and full and high products | Zero divisors still use the Java bridge. The native paths preserve `MIN_VALUE / -1`, mixed-width overloads, and unsigned result bits. |
 | Cross-class instance calls | External virtual and interface dispatch with a proven receiver type | Overrides, interface defaults, null receivers, and resolution errors before null checks |
 | Inherited member references | JVM linkage bridges when the symbolic owner is the translated class and it has no matching declaration | Static and virtual methods, instance and static fields, lazy interface initialization, null receivers, and missing or incompatible member errors |
 | Special calls | `invokespecial` to a proven superclass, direct superinterface, or a non-private method declared by the caller, executed in a caller-class bridge | Superclass lookup through an intermediate override, explicit interface-default dispatch, null receivers, linkage errors, and caught exception identity |
@@ -128,10 +128,14 @@ and cached hash behavior.
 For exact `Integer` and `Long` bit operations at eligible loop sites, the
 first successful call in each native invocation still runs through Java,
 which performs linkage and class initialization. Later iterations at that
-site use native rotations, byte reversal, bit counts, zero counts, or
-`Integer.toUnsignedLong`. The readiness marker is local to the invocation
+site use native rotations, byte reversal, bit counts, zero counts,
+`compress`, `expand`, or `Integer.toUnsignedLong`. The readiness marker is local to the invocation
 and uses the existing bounded lookup budget. These methods still report a
 bridge because the first call needs it.
+
+JNI reference comparisons resolve identical handles and null comparisons
+directly. Distinct non-null handles still use `IsSameObject`, since separate
+handles can refer to the same Java object.
 
 Additional exact intrinsic sites cover selected integral operations and
 floating-point comparisons, classification, bit conversion, adjacent-value

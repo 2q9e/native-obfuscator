@@ -269,7 +269,11 @@ it. Acyclic methods that use operand words keep the eager dispatch layout.
 Set `--native-vm-mode register` for an interpreter with explicit source and
 destination registers. It can fold local loads and stores into adjacent
 instructions when no other branch can enter between them and the merge
-preserves exception handling.
+preserves exception handling. It also folds signed-byte constants into eligible
+integer operations and shift instructions, including long shifts. The folded
+instructions still use the selected encoding and dispatch settings.
+All three modes accept verified returns that discard unused operand-stack
+values in the current frame.
 With `--native-vm-mode dual`, each method has both implementations and alternates
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.
