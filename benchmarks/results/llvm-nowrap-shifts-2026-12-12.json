@@ -1,0 +1,288 @@
+{
+  "fixtureSha256": "b4ae4c1831ed405ee31c6006f1acaf532ec5b18ea3396a541c49e48d2d744385",
+  "checkSha256": "6d7f7d365b094b063f4866de11a8458cd34ca2f066345a5367b28e7fd96abde3",
+  "passes": "native-mix; max=1; prefix=method_; verify",
+  "machineOptimization": "-O2",
+  "baselineRevision": "ffa2add",
+  "candidateRevision": "bcd811d",
+  "toolchains": {
+    "22": {
+      "version": "LLVM (http://llvm.org/):\n  LLVM version 22.1.8\n  Optimized build.\n  Default target: aarch64-redhat-linux-gnu\n  Host CPU: apple-m1",
+      "cases": {
+        "baseline": {
+          "pluginSha256": "2171e01a2f755fa0fc3a5a8d46f90f11e978e13c9c2d74e6cbb6f752559c8f36",
+          "seeds": {
+            "42": {
+              "transformedSites": 0,
+              "bitcodeSha256": "180af3b692592a7ef5d251977e5b560dcfe784b82bc5232e894b64f05a67785c",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 64,
+                  "perFunctionBytes": {
+                    "method_both": 8,
+                    "method_nsw": 8,
+                    "method_nsw64": 8,
+                    "method_nuw": 8,
+                    "method_nuw64": 8,
+                    "method_vector": 24
+                  },
+                  "objectSha256": "b9c4f7259f13356edc631ac4db10e5aa042fc2139182135e029597c76b6f180b",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 53,
+                  "perFunctionBytes": {
+                    "method_both": 6,
+                    "method_nsw": 6,
+                    "method_nsw64": 8,
+                    "method_nuw": 6,
+                    "method_nuw64": 8,
+                    "method_vector": 19
+                  },
+                  "objectSha256": "1c80e34206a6e5612e2897840887c6d0d51b25635a5525672ef187f86da54998"
+                }
+              }
+            },
+            "49": {
+              "transformedSites": 0,
+              "bitcodeSha256": "180af3b692592a7ef5d251977e5b560dcfe784b82bc5232e894b64f05a67785c",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 64,
+                  "perFunctionBytes": {
+                    "method_both": 8,
+                    "method_nsw": 8,
+                    "method_nsw64": 8,
+                    "method_nuw": 8,
+                    "method_nuw64": 8,
+                    "method_vector": 24
+                  },
+                  "objectSha256": "b9c4f7259f13356edc631ac4db10e5aa042fc2139182135e029597c76b6f180b",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 53,
+                  "perFunctionBytes": {
+                    "method_both": 6,
+                    "method_nsw": 6,
+                    "method_nsw64": 8,
+                    "method_nuw": 6,
+                    "method_nuw64": 8,
+                    "method_vector": 19
+                  },
+                  "objectSha256": "1c80e34206a6e5612e2897840887c6d0d51b25635a5525672ef187f86da54998"
+                }
+              }
+            }
+          }
+        },
+        "candidate": {
+          "pluginSha256": "23fa933aa24d4450357df210cd54bb231a13ff9bc44aaaa2661f0b20a7155671",
+          "seeds": {
+            "42": {
+              "transformedSites": 6,
+              "bitcodeSha256": "5dabe1032245c237032f9830ecd965481f5247d1935baa8128f17a30e7019aa2",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 156,
+                  "perFunctionBytes": {
+                    "method_both": 28,
+                    "method_nsw": 28,
+                    "method_nsw64": 16,
+                    "method_nuw": 28,
+                    "method_nuw64": 8,
+                    "method_vector": 48
+                  },
+                  "objectSha256": "bd429e33f5a73003bfaf580ff487e845a3eb4d5f1748695ba1f50875d584b071",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 106,
+                  "perFunctionBytes": {
+                    "method_both": 16,
+                    "method_nsw": 16,
+                    "method_nsw64": 15,
+                    "method_nuw": 16,
+                    "method_nuw64": 8,
+                    "method_vector": 35
+                  },
+                  "objectSha256": "0ad63fdba3d309a4829660e21c5a4df9737a845be337a21aa63a6a6f9a1a6faf"
+                }
+              }
+            },
+            "49": {
+              "transformedSites": 6,
+              "bitcodeSha256": "9d2ea2071b77c333bab47f38466b9f8ef1bfc76ab00869a2344f6b4b34f01bde",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 156,
+                  "perFunctionBytes": {
+                    "method_both": 28,
+                    "method_nsw": 28,
+                    "method_nsw64": 16,
+                    "method_nuw": 28,
+                    "method_nuw64": 8,
+                    "method_vector": 48
+                  },
+                  "objectSha256": "cd11c08f4eb5588e8a891cf713c3953a5807c462972998671c21ecfe01a03b2c",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 106,
+                  "perFunctionBytes": {
+                    "method_both": 16,
+                    "method_nsw": 16,
+                    "method_nsw64": 15,
+                    "method_nuw": 16,
+                    "method_nuw64": 8,
+                    "method_vector": 35
+                  },
+                  "objectSha256": "88062542f55301e0739594b3b3277326b3a56addddd7ca701df1a46d174bd64e"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "23": {
+      "version": "LLVM (http://llvm.org/):\n  LLVM version 23.1.5\n  Optimized build.\n  Default target: aarch64-redhat-linux-gnu\n  Host CPU: apple-m1",
+      "cases": {
+        "baseline": {
+          "pluginSha256": "049d689e4b37d60d9160d41da838e578114c44505cdd638b4de52b9d11ba18c4",
+          "seeds": {
+            "42": {
+              "transformedSites": 0,
+              "bitcodeSha256": "0c21f80ffc9329654cc8aadc4a04e2fd43e851d9fdbde558f789421fb17ca9ad",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 64,
+                  "perFunctionBytes": {
+                    "method_both": 8,
+                    "method_nsw": 8,
+                    "method_nsw64": 8,
+                    "method_nuw": 8,
+                    "method_nuw64": 8,
+                    "method_vector": 24
+                  },
+                  "objectSha256": "b9c4f7259f13356edc631ac4db10e5aa042fc2139182135e029597c76b6f180b",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 53,
+                  "perFunctionBytes": {
+                    "method_both": 6,
+                    "method_nsw": 6,
+                    "method_nsw64": 8,
+                    "method_nuw": 6,
+                    "method_nuw64": 8,
+                    "method_vector": 19
+                  },
+                  "objectSha256": "8929d640a912da6022f8b4f31a75f8cc1172b0afba87304a955d8686e24f9cc3"
+                }
+              }
+            },
+            "49": {
+              "transformedSites": 0,
+              "bitcodeSha256": "0c21f80ffc9329654cc8aadc4a04e2fd43e851d9fdbde558f789421fb17ca9ad",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 64,
+                  "perFunctionBytes": {
+                    "method_both": 8,
+                    "method_nsw": 8,
+                    "method_nsw64": 8,
+                    "method_nuw": 8,
+                    "method_nuw64": 8,
+                    "method_vector": 24
+                  },
+                  "objectSha256": "b9c4f7259f13356edc631ac4db10e5aa042fc2139182135e029597c76b6f180b",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 53,
+                  "perFunctionBytes": {
+                    "method_both": 6,
+                    "method_nsw": 6,
+                    "method_nsw64": 8,
+                    "method_nuw": 6,
+                    "method_nuw64": 8,
+                    "method_vector": 19
+                  },
+                  "objectSha256": "8929d640a912da6022f8b4f31a75f8cc1172b0afba87304a955d8686e24f9cc3"
+                }
+              }
+            }
+          }
+        },
+        "candidate": {
+          "pluginSha256": "71ffeabe4a367fbdd5499db75f567aa58a0f3a56e92f03c8ac3332371a1ff0ce",
+          "seeds": {
+            "42": {
+              "transformedSites": 6,
+              "bitcodeSha256": "fa46279c0e6047094a781efcc3a50d25e44486452b58ce453604a77f718f71bd",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 156,
+                  "perFunctionBytes": {
+                    "method_both": 28,
+                    "method_nsw": 28,
+                    "method_nsw64": 16,
+                    "method_nuw": 28,
+                    "method_nuw64": 8,
+                    "method_vector": 48
+                  },
+                  "objectSha256": "bd429e33f5a73003bfaf580ff487e845a3eb4d5f1748695ba1f50875d584b071",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 106,
+                  "perFunctionBytes": {
+                    "method_both": 16,
+                    "method_nsw": 16,
+                    "method_nsw64": 15,
+                    "method_nuw": 16,
+                    "method_nuw64": 8,
+                    "method_vector": 35
+                  },
+                  "objectSha256": "0ad63fdba3d309a4829660e21c5a4df9737a845be337a21aa63a6a6f9a1a6faf"
+                }
+              }
+            },
+            "49": {
+              "transformedSites": 6,
+              "bitcodeSha256": "ba1e95468cc25388948f8726e416acc856b31caa7e66338063696d7aeccfea53",
+              "targets": {
+                "aarch64": {
+                  "totalFunctionBytes": 156,
+                  "perFunctionBytes": {
+                    "method_both": 28,
+                    "method_nsw": 28,
+                    "method_nsw64": 16,
+                    "method_nuw": 28,
+                    "method_nuw64": 8,
+                    "method_vector": 48
+                  },
+                  "objectSha256": "cd11c08f4eb5588e8a891cf713c3953a5807c462972998671c21ecfe01a03b2c",
+                  "execution": "600000 defined-result checks passed"
+                },
+                "x86_64": {
+                  "totalFunctionBytes": 106,
+                  "perFunctionBytes": {
+                    "method_both": 16,
+                    "method_nsw": 16,
+                    "method_nsw64": 15,
+                    "method_nuw": 16,
+                    "method_nuw64": 8,
+                    "method_vector": 35
+                  },
+                  "objectSha256": "88062542f55301e0739594b3b3277326b3a56addddd7ca701df1a46d174bd64e"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -70,9 +70,9 @@ def limits(tool, common, work, original, java):
     target_optimization(tool, common, work, output, library.filename.split("/")[-2], original, java)
 
 
-def target_optimization(tool, common, work, output, target, original, java):
-    compiler = work / "recording-compiler"
-    log = work / "compiler-flags.jsonl"
+def recording_compiler(work, name, real_compiler):
+    compiler = work / name
+    log = work / f"{name}-flags.jsonl"
     compiler.write_text("""#!/usr/bin/env python3
 import json
 import os
@@ -83,7 +83,12 @@ with open(os.environ["FLAG_LOG"], "a", encoding="utf-8") as log:
 os.execvp(os.environ["REAL_CC"], [os.environ["REAL_CC"], *sys.argv[1:]])
 """, encoding="utf-8")
     compiler.chmod(0o700)
-    env = {**os.environ, "CC": str(compiler), "FLAG_LOG": str(log), "REAL_CC": os.environ.get("CC", "cc")}
+    env = {**os.environ, "CC": str(compiler), "FLAG_LOG": str(log), "REAL_CC": real_compiler}
+    return compiler, log, env
+
+
+def target_optimization(tool, common, work, output, target, original, java):
+    _, log, env = recording_compiler(work, "recording-compiler", os.environ.get("CC", "cc"))
     command = [tool, "protect", *common, "--output", output, "--native-target-optimization"]
     run([*command, f"{target}=size"], env=env)
     flags = [json.loads(line) for line in log.read_text().splitlines()]
@@ -218,6 +223,14 @@ def scoped(tool, original_jar, original, java, work, options):
     first = output.read_bytes()
     run(command)
     assert first == output.read_bytes(), "Identical LLVM builds produced different JAR bytes"
+    compiler, flag_log, env = recording_compiler(work, "recording-clang", options["clang"])
+    sized = work / "scoped-size.jar"
+    run([*command, "--output", sized, "--clang", compiler, "--native-optimization", "size"], env=env)
+    invocations = [json.loads(line) for line in flag_log.read_text().splitlines()]
+    compilation = [invocation for invocation in invocations if "-c" in invocation]
+    assert len(compilation) == 3, invocations  # Frontend and baseline/transformed code generation.
+    assert all("-Os" in invocation and "-O2" not in invocation for invocation in compilation), compilation
+    assert execute(java, sized) == original
     if target["target"].endswith("-linux"):
         measured = run([*command, "--report-native-sizes"])
         measured_target, = json.loads(measured.stdout.splitlines()[-1])["targets"]

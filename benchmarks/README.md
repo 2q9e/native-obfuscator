@@ -366,3 +366,61 @@ The paired median wall-time ratios were 1.004× and 0.920×, respectively.
 The run measures analysis and C emission on generated methods. Native
 compilation and protected application runtime have separate benchmarks.
 [Raw samples and SHA-256 digests](results/compiler-analysis-linux-arm64-2026-12-12.json)
+
+## Matched optimization runs
+
+The December 12 optimization comparison used `ffa2add` as the baseline and
+Linux ARM64 CPUs 4–7. The C emission run isolated the writer and metadata
+changes at `4a466aa`. The VM run compared through `ac40b98` with Java 21 and
+GCC 16.2.1. The JNI API run used Java 25 and GCC 16.2.1.
+
+```sh
+taskset -c 4-7 python3 benchmarks/emit-throughput.py \
+  --baseline /path/to/baseline/installDist --candidate /path/to/candidate/installDist \
+  --output build/emission-comparison
+taskset -c 4-7 python3 benchmarks/vm-benchmark.py \
+  --baseline /path/to/baseline/installDist --candidate /path/to/candidate/installDist \
+  --match-baseline-modes --candidate-mode register --candidate-mode dual \
+  --fixture branch-loop --fixture switch --fixture mixed-long --output build/vm-comparison
+taskset -c 4-7 python3 benchmarks/jni-api-benchmark.py \
+  --baseline /path/to/baseline/installDist --candidate /path/to/candidate/installDist \
+  --output build/jni-api-comparison
+```
+
+The emission runner compiles one fixed 2,304-method input JAR before timing,
+alternates fresh process order, and discards the first pair. It uses GNU time
+for peak RSS on Linux and hashes every emitted source file. The VM runner
+reports paired ratios within each fixture and backend. The JNI API runner
+checks two input seeds under `-Xcheck:jni` and interleaves the JVM control and
+both protected JARs. Bit permutation uses a compress and expand per update.
+The reference cases exercise same handles, null comparisons, and distinct
+handles. The raw reports contain the samples, checksums, and distribution hashes.
+
+The [broader comparison](results/optimization-comparison-linux-arm64-2026-12-12.json)
+used `compare.py --batch-sweep` with five builds, 21 fresh process samples, and
+seven timing forks. The report records the exact adapter commands, including
+the previous distribution, Hikari, and both LLVM plugins. For another machine,
+set the paths in those command arrays to the locally installed tools.
+
+### LLVM no-wrap shifts
+
+[The IR fixture](llvm-nowrap/cases.ll) contains scalar and vector left shifts
+with `nuw`, `nsw`, and both flags. For each plugin build, use the matching
+LLVM 22 or 23 toolchain with both seeds 42 and 49. Count transformations in
+the pass summary and use `llvm-nm -S --defined-only --radix=d` to sum the
+sizes of the six `method_` symbols on each target.
+
+```sh
+opt -load-pass-plugin /path/to/NativeEncode.so -verify-each \
+  -passes='native-mix<seed=42;max=1;prefix=method_>,verify' \
+  benchmarks/llvm-nowrap/cases.ll -o build/nowrap.bc
+llc -mtriple=aarch64-linux-gnu -O=2 -filetype=obj build/nowrap.bc -o build/nowrap-arm64.o
+llc -mtriple=x86_64-linux-gnu -O=2 -filetype=obj build/nowrap.bc -o build/nowrap-x64.o
+llvm-nm -S --defined-only --radix=d build/nowrap-arm64.o build/nowrap-x64.o
+cc -O2 benchmarks/llvm-nowrap/check.c build/nowrap-arm64.o -o build/nowrap-check
+build/nowrap-check
+```
+
+The check executable runs on Linux ARM64 and tests defined inputs. The LLVM
+regression suite also checks the overflow classification of transformed
+small-width shifts. [Measurements](results/llvm-nowrap-shifts-2026-12-12.json)
