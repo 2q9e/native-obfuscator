@@ -20,6 +20,11 @@ def run(*args, expected=0):
     return result.stdout
 
 
+def reject(*args, reason):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=90)
+    assert result.returncode == 1 and reason in result.stderr, result
+
+
 def source(work, path, text):
     target = work / path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -43,8 +48,8 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         source(work, "App.java", """
             package example;
             public class App {
-                private static int number = 29;
-                private static int kernel() { return dep.Library.score() + number; }
+                private static int number = 28;
+                private static int kernel() { return dep.Library.score() + number + Internal.delta(); }
                 public static void main(String[] args) {
                     System.out.println("application-message:" + kernel() + ":" + Kept.message());
                 }
@@ -52,9 +57,21 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         """), source(work, "Kept.java", """
             package example;
             public class Kept { public static String message() { return "keep-this-literal"; } }
+        """), source(work, "Internal.java", """
+            package example;
+            final class Internal { static int delta() { return 1; } }
+        """), source(work, "NamedByConfig.java", """
+            package example;
+            public class NamedByConfig { }
+        """), source(work, "FrameworkBound.java", """
+            package example;
+            @Deprecated public class FrameworkBound { }
+        """), source(work, "BootstrapTarget.java", """
+            package example;
+            public class BootstrapTarget { public static int value() { return 42; } }
         """), source(work, "Launcher.java", """
             package org.springframework.boot.loader.launch;
-            public class Launcher { public static String message() { return "bootstrap-literal"; } }
+            public class Launcher { public static int probe() { return example.BootstrapTarget.value(); } }
         """))
     launcher = "org/springframework/boot/loader/launch/Launcher.class"
     keep = work / "keep.txt"
@@ -64,15 +81,20 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         original = work / f"application.{extension}"
         first_library = f"{root}/lib/dep.jar"
         second_library = f"{provided}/unpack.jar"
-        manifest = (b"Manifest-Version: 1.0\r\nMain-Class: org.springframework.boot.loader.launch.Launcher\r\n"
-                    b"Start-Class: example.App\r\n\r\n")
+        layers = f"{root}/custom-layers.idx"
+        manifest = ("Manifest-Version: 1.0\r\nMain-Class: org.springframework.boot.loader.launch.Launcher\r\n"
+                    f"Start-Class: example.App\r\nSpring-Boot-Layers-Index: {layers}\r\n\r\n").encode("utf-8")
         index = f"{root}/classpath.idx"
+        application_layers = f'"application":\r\n  - "{root}/classes/example/Internal.class"\r\n'.encode("utf-8")
         with ZipFile(original, "w", ZIP_DEFLATED) as output:
             output.writestr("META-INF/MANIFEST.MF", manifest)
             output.writestr("META-INF/BOOT.SF", b"")
             output.write(classes / launcher, launcher)
-            for cls in ("example/App.class", "example/Kept.class"):
-                output.write(classes / cls, f"{root}/classes/{cls}")
+            for cls in (classes / "example").glob("*.class"):
+                output.write(cls, f"{root}/classes/example/{cls.name}")
+            output.writestr(f"{root}/classes/META-INF/services/example.Service", "example.Kept\n")
+            output.writestr(f"{root}/classes/META-INF/spring.factories", "example.Contracts=example.\\\n  NamedByConfig\n")
+            output.writestr(layers, application_layers)
             modern = ZipInfo(first_library)
             modern.comment = b"UNPACK"
             output.writestr(modern, data, compress_type=ZIP_STORED)
@@ -85,13 +107,28 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         assert not inspection["signatureEntries"], inspection
 
         protected = work / f"protected.{extension}"
-        options = ("--input", original, "--jvm-all-seed", "42", "--jvm-keep", keep)
+        mapping_args = ("generate-class-map", "--input", original, "--seed", "42", "--include")
+        mapping = run(tool, *mapping_args, "example/Internal")
+        owner, alias = mapping.strip().split("=")
+        assert owner == "example/Internal" and alias.startswith("example/"), mapping
+        assert run(tool, *mapping_args, "example/Internal") == mapping
+        aliases = work / "classes.map"
+        aliases.write_text(mapping, encoding="utf-8")
+        for name, reason in (("App", "externally registered class"), ("Kept", "externally registered class"),
+                             ("NamedByConfig", "spring.factories"), ("FrameworkBound", "type annotations"),
+                             ("BootstrapTarget", launcher)):
+            reject(tool, *mapping_args, f"example/{name}", reason=reason)
+        reject(tool, *mapping_args, "example/Internal", "--relocate-packages", reason="existing packages")
+        options = ("--input", original, "--jvm-all-seed", "42", "--jvm-keep", keep, "--class-map", aliases)
         run(tool, "protect-jvm", *options, "--output", protected)
         run(tool, "verify-jvm", *options, "--staged", protected)
         with ZipFile(protected) as archive, ZipFile(original) as input_jar:
             assert archive.read(launcher) == (classes / launcher).read_bytes()
             assert archive.read("META-INF/BOOT.SF") == b""
             assert archive.read("META-INF/MANIFEST.MF") == manifest and archive.read(index) == input_jar.read(index)
+            assert archive.read(layers) == application_layers.replace(b"example/Internal", alias.encode("utf-8"))
+            assert f"{root}/classes/{alias}.class" in archive.namelist()
+            assert f"{root}/classes/example/Internal.class" not in archive.namelist()
             for name in (first_library, second_library):
                 assert archive.read(name) == data and archive.getinfo(name).compress_type == ZIP_STORED
             assert archive.getinfo(first_library).comment == b"UNPACK"

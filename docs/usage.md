@@ -130,8 +130,20 @@ Use `.war` for a WAR output and deploy it as usual. Use package names such as
 configuration. Keep the application class directory prefix out of the keep
 file. For Spring Boot archives with shell launch scripts, use the `java -jar`
 entry point after protection. Packaged JARs and WARs in these layouts use JVM
-protection. Apply class maps to the application JAR before packaging it.
+protection.
 [Spring Boot archive layout](https://docs.spring.io/spring-boot/specification/executable-jar/nested-jars.html)
+
+Use `generate-class-map` and `--class-map` to rename selected internal classes
+inside the packaged archive. Select owners such as `com/example/internal/Kernel`.
+Aliases stay in the same package and references in other application classes
+follow the alias. The tool updates explicitly listed class paths in the Spring
+Boot layer index. Launcher classes and nested dependencies retain their bytes.
+
+Choose internal classes with callers inside the application class directory.
+Manifest entry points, service registrations, and classes named in application
+configuration keep their names. Annotated classes also keep their names because
+frameworks can derive component names from their class names.
+[Spring component naming](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html#beans-scanning-name-generator)
 
 ## Modular and multi-release JARs
 

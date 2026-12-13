@@ -33,26 +33,36 @@ final class ClassPaths {
 
     private ClassPaths() {}
 
-    record Layout(Map<String, String> classes, ModuleArchives.Layout module) {
+    record Layout(Map<String, String> classes, Set<String> descriptors, boolean multiRelease, boolean packaged) {
         void requirePackageRelocation() throws IOException {
-            if (!module.descriptors().isEmpty() || module.multiRelease())
+            if (packaged)
+                throw new IOException("Packaged application class maps must keep classes in their existing packages");
+            if (!descriptors.isEmpty() || multiRelease)
                 throw new IOException("Package relocation requires a JAR without module descriptors or multi-release entries");
         }
     }
 
     static Layout layout(Map<String, byte[]> files) throws IOException {
-        if (ApplicationArchives.hasNestedLayout(files.keySet()))
-            throw new IOException("Use a class map on the application JAR before packaging it with BOOT-INF or WEB-INF classes");
+        boolean packaged = ApplicationArchives.hasNestedLayout(files.keySet());
         var module = ModuleArchives.layout(files);
+        var descriptors = new HashSet<>(module.descriptors());
         var classes = new LinkedHashMap<String, String>();
         for (String entry : files.keySet()) {
             if (!entry.endsWith(CLASS_SUFFIX)) continue;
-            String path = MultiReleaseArchive.logicalPath(entry, module.multiRelease());
-            if (path == null || module.descriptors().contains(entry)) continue;
-            if (path.startsWith("META-INF/")) throw new IOException("Unsupported class map entry: " + entry);
+            String path = packaged ? ApplicationArchives.nestedClassPath(entry)
+                : MultiReleaseArchive.logicalPath(entry, module.multiRelease());
+            if (path == null) continue;
+            if (path.equals("module-info.class")) {
+                descriptors.add(entry);
+                continue;
+            }
+            if (path.startsWith("META-INF/")) {
+                if (packaged) continue;
+                throw new IOException("Unsupported class map entry: " + entry);
+            }
             classes.put(entry, path);
         }
-        return new Layout(classes, module);
+        return new Layout(classes, descriptors, module.multiRelease(), packaged);
     }
 
     static Map<String, String> read(Path path) throws IOException {
@@ -93,15 +103,16 @@ final class ClassPaths {
         var layout = layout(files);
         var names = new HashSet<String>();
         for (String path : layout.classes().values()) names.add(className(path));
-        var keep = externalNames(files);
-        var modulePackages = moduleContracts(files, layout.module().descriptors(), keep);
+        var keep = externalNames(files, layout.packaged());
+        var modulePackages = moduleContracts(files, layout.descriptors(), keep);
         for (var entry : aliases.entrySet()) {
             String original = entry.getKey();
             String alias = entry.getValue();
             if (simpleName(original).equals("package-info") != simpleName(alias).equals("package-info"))
                 throw new IOException("Package metadata must retain its package-info class name: " + original);
             if (!names.contains(original)) throw new IOException("Class map source is absent: " + original);
-            if (names.contains(alias)) throw new IOException("Class map collides with an existing class: " + alias);
+            if (names.contains(alias) || layout.packaged() && files.containsKey(alias + CLASS_SUFFIX))
+                throw new IOException("Class map collides with an existing class: " + alias);
             if (keep.contains(original)) throw new IOException("Class map changes an externally registered class: " + original);
             if (modulePackages.contains(packageName(original)))
                 throw new IOException("Class map changes a class in an exported or opened module package: " + original);
@@ -113,11 +124,18 @@ final class ClassPaths {
                 && hasRelocatedDirectory(path, relocatedPackages))
                 throw new IOException("Class map relocates a package containing a resource: " + path);
         }
+        var renamedEntries = new LinkedHashMap<String, String>();
         var enclosers = new HashMap<String, String>();
         for (var entry : layout.classes().entrySet()) {
             String owner = className(entry.getValue());
             if (!aliases.containsKey(owner)) continue;
             ClassNode node = readClass(entry.getKey(), entry.getValue(), files.get(entry.getKey()), ClassReader.SKIP_CODE);
+            if (layout.packaged() && (node.visibleAnnotations != null || node.invisibleAnnotations != null))
+                throw new IOException("Packaged application class has type annotations that may register its name: " + owner);
+            String destination = mappedEntry(entry.getKey(), entry.getValue(), aliases.get(owner));
+            if (layout.packaged() && files.containsKey(destination + "/"))
+                throw new IOException("Class map collides with an existing directory: " + destination);
+            renamedEntries.put(entry.getKey(), destination);
             if (node.outerClass != null) {
                 String previous = enclosers.putIfAbsent(owner, node.outerClass);
                 if (previous != null && !previous.equals(node.outerClass))
@@ -126,6 +144,8 @@ final class ClassPaths {
         }
         var dottedNames = new HashSet<String>();
         aliases.keySet().forEach(name -> dottedNames.add(name.replace('/', '.')));
+        var updatedResources = layout.packaged()
+            ? PackagedClassMapping.resources(files, aliases.keySet(), dottedNames, renamedEntries) : Map.<String, byte[]>of();
         var remapper = new SimpleRemapper(ASM9, aliases) {
             @Override public String mapInnerClassName(String name, String owner, String innerName) {
                 String alias = aliases.get(name);
@@ -153,7 +173,7 @@ final class ClassPaths {
             String entry = file.getKey();
             String path = layout.classes().get(entry);
             if (path == null) {
-                output.put(entry, file.getValue());
+                output.put(entry, updatedResources.getOrDefault(entry, file.getValue()));
                 continue;
             }
             try {
@@ -166,8 +186,7 @@ final class ClassPaths {
                 }
                 var writer = new ClassWriter(0);
                 node.accept(new ClassRemapper(writer, remapper));
-                String prefix = entry.substring(0, entry.length() - path.length());
-                output.put(prefix + alias + CLASS_SUFFIX, writer.toByteArray());
+                output.put(renamedEntries.getOrDefault(entry, entry), writer.toByteArray());
             } catch (RuntimeException failure) {
                 throw new IOException("Cannot remap " + entry + ": " + failure.getMessage(), failure);
             }
@@ -178,6 +197,10 @@ final class ClassPaths {
 
     static String className(String path) {
         return path.substring(0, path.length() - CLASS_SUFFIX.length());
+    }
+
+    private static String mappedEntry(String entry, String classPath, String alias) {
+        return entry.substring(0, entry.length() - classPath.length()) + alias + CLASS_SUFFIX;
     }
 
     private static ClassNode readClass(String entry, String path, byte[] bytes, int flags) throws IOException {
@@ -301,21 +324,23 @@ final class ClassPaths {
         return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.equals(descriptor));
     }
 
-    private static Set<String> externalNames(Map<String, byte[]> files) throws IOException {
+    private static Set<String> externalNames(Map<String, byte[]> files, boolean packaged) throws IOException {
         var keep = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
         byte[] data = files.get("META-INF/MANIFEST.MF");
         if (data != null) {
             var manifest = new Manifest(new ByteArrayInputStream(data));
             if (!manifest.getEntries().isEmpty() || "true".equalsIgnoreCase(manifest.getMainAttributes().getValue("Sealed")))
                 throw new IOException("Class maps require a manifest without sealed packages or entry sections");
-            for (String key : List.of("Main-Class", "Premain-Class", "Agent-Class", "Launcher-Agent-Class")) {
+            for (String key : List.of("Main-Class", "Start-Class", "Premain-Class", "Agent-Class", "Launcher-Agent-Class")) {
                 String name = manifest.getMainAttributes().getValue(key);
                 if (name != null) keep.add(name.strip().replace('.', '/'));
             }
         }
         for (var file : files.entrySet()) {
-            if (!file.getKey().startsWith(SERVICES)) continue;
-            keep.add(file.getKey().substring(SERVICES.length()).replace('.', '/'));
+            var nested = packaged ? ApplicationArchives.nestedClassPath(file.getKey()) : null;
+            String path = nested == null ? file.getKey() : nested;
+            if (!path.startsWith(SERVICES)) continue;
+            keep.add(path.substring(SERVICES.length()).replace('.', '/'));
             new String(file.getValue(), StandardCharsets.UTF_8).lines().forEach(line -> {
                 String provider = line.split("#", 2)[0].strip();
                 if (!provider.isEmpty()) keep.add(provider.replace('.', '/'));
