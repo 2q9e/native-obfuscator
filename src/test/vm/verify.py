@@ -49,8 +49,90 @@ def instruction_tables(path, mode="stack"):
     return tables
 
 
+def check_backend_routing(work):
+    source = work / "RoutingFixture.java"
+    source.write_text("""
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.CLASS) @interface RunInVm {}
+@Retention(RetentionPolicy.RUNTIME) @interface DirectJni {}
+
+public class RoutingFixture {
+    @RunInVm static int scoreStack(int x) { return x + 5; }
+    @RunInVm static int scoreRegister(int x) { return x * 7; }
+    @RunInVm static int scoreDual(int x) { return x ^ 19; }
+    @RunInVm @DirectJni static int scoreDenied(int x) { return x - 17; }
+    @RunInVm static int scoreGlobDenied(int x) { return x & 27; }
+    static int scoreUnmarked(int x) { return x | 9; }
+
+    public static void main(String[] args) {
+        int total = 0;
+        for (int i = 0; i < 129; i++) {
+            total = total * 31 + scoreStack(i) + scoreRegister(i) + scoreDual(i)
+                + scoreDenied(i) + scoreGlobDenied(i) + scoreUnmarked(i) + MarkedGroup.score(i);
+        }
+        System.out.println(total);
+    }
+}
+
+@RunInVm class MarkedGroup {
+    static int score(int x) { return x >>> 2; }
+}
+""", encoding="utf-8")
+    classes = work / "routing-classes"
+    run(jdk / "javac", "--release", "21", "-d", classes, source)
+    original, protected, replica = (work / f"routing-{name}.jar" for name in ("original", "protected", "replica"))
+    run(jdk / "jar", "--create", "--file", original, "--main-class", "RoutingFixture", "-C", classes, ".")
+    config = work / "routing.json"
+    config.write_text(json.dumps({
+        "files": {"input": str(original)},
+        "selection": {"include": ["RoutingFixture#score*", "MarkedGroup#score*"]},
+        "native": {
+            "vmSeed": seed,
+            "vmIncludeAnnotation": "RunInVm",
+            "vmExcludeAnnotation": "DirectJni",
+            "vmAnnotationMatch": "simple",
+            "vmExclude": ["RoutingFixture#scoreGlobDenied*"],
+            "vmDualRatio": 100,
+            "vmBackend": ["register=RoutingFixture#score*", "stack=RoutingFixture#scoreStack(I)I",
+                          "dual=RoutingFixture#scoreDual(I)I"],
+        },
+        "padding": {"count": 1},
+    }), encoding="utf-8")
+    options = ["--config", config]
+
+    def routed(result):
+        return {row["method"]: row["reason"].split("(")[1][:-1]
+                for row in map(json.loads, result.stdout.splitlines())
+                if row.get("result") in ("native-vm-eligible", "native-vm-selected")}
+
+    expected = {
+        "RoutingFixture#scoreStack(I)I": "stack",
+        "RoutingFixture#scoreRegister(I)I": "register",
+        "RoutingFixture#scoreDual(I)I": "dual",
+        "MarkedGroup#score(I)I": "dual",
+    }
+    assert routed(run(tool, "analyze", *options)) == expected
+    assert routed(run(tool, "harden", *options, "--output", protected)) == expected
+    run(tool, "verify", *options, "--staged", protected)
+    run(tool, "protect", *options, "--output", replica)
+    assert protected.read_bytes() == replica.read_bytes()
+    assert run(jdk / "java", "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED",
+               "-jar", protected).stdout == run(jdk / "java", "-jar", original).stdout
+    expect_vm_policy_mismatch(protected, *options, "--native-vm-include-annotation", "DifferentMarker")
+    expect_vm_policy_mismatch(protected, *options, "--native-vm-backend", "stack=RoutingFixture#score*")
+    expected["MarkedGroup#score(I)I"] = "stack"
+    assert routed(run(tool, "analyze", *options, "--native-vm-dual-ratio", "0")) == expected
+    for extra in (["--native-vm-backend", "unknown=RoutingFixture#*"],
+                  ["--native-vm-backend", "register="], ["--native-vm-dual-ratio", "101"],
+                  ["--compare-native-vm"]):
+        run(tool, "analyze", *options, *extra, expected=2)
+
+
 with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as directory:
     work = Path(directory)
+    check_backend_routing(work)
     run(jdk / "javac", "--release", "21", "-cp", classpath, "-d", work, fixtures / "GenerateVmChecks.java")
     run(jdk / "java", "-cp", f"{work}{os.pathsep}{classpath}", "GenerateVmChecks", work)
     run(jdk / "javac", "--release", "21", "-cp", work, "-d", work, fixtures / "VirtualFixture.java")

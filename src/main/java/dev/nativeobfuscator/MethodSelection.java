@@ -20,6 +20,14 @@ record MethodSelection(String includeAnnotation, String excludeAnnotation, boole
         this(includeAnnotation, excludeAnnotation, false);
     }
 
+    static MethodSelection parse(String include, String exclude, String match, String option) {
+        return switch (match) {
+            case "full" -> new MethodSelection(descriptor(include), descriptor(exclude));
+            case "simple" -> new MethodSelection(simpleName(include), simpleName(exclude), true);
+            default -> throw new IllegalArgumentException("Expected " + option + " full or simple");
+        };
+    }
+
     boolean includes(ClassNode owner, MethodNode method) {
         if (includeAnnotation == null) return false;
         if (contains(method.visibleAnnotations, includeAnnotation)

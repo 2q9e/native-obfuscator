@@ -1,12 +1,12 @@
 package dev.nativeobfuscator;
 
-import dev.nativeobfuscator.translate.IntegerVm;
 import dev.nativeobfuscator.translate.CustomIntrinsics;
 import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +34,8 @@ final class ProtectionOptions {
         var llvmExcludes = new ArrayList<Pattern>();
         var vmIncludes = new ArrayList<Pattern>();
         var vmExcludes = new ArrayList<Pattern>();
+        var vmBackends = new ArrayList<VmRouting.BackendRule>();
+        var targetOptimization = new EnumMap<NativeTarget, String>(NativeTarget.class);
         var hierarchyJars = new ArrayList<Path>();
         var targets = new LinkedHashSet<NativeTarget>();
         for (var option : parsed.values()) {
@@ -47,6 +49,16 @@ final class ProtectionOptions {
                 case "--llvm-exclude" -> llvmExcludes.add(ConfigOptions.glob(value));
                 case "--native-vm-include" -> vmIncludes.add(ConfigOptions.glob(value));
                 case "--native-vm-exclude" -> vmExcludes.add(ConfigOptions.glob(value));
+                case "--native-vm-backend" -> vmBackends.add(VmRouting.BackendRule.parse(value));
+                case "--native-target-optimization" -> {
+                    String[] setting = value.split("=", -1);
+                    if (setting.length != 2)
+                        throw new IllegalArgumentException("Expected --native-target-optimization TARGET=MODE");
+                    NativeTarget target = NativeTarget.parse(setting[0]);
+                    String flag = optimizationFlag(setting[1], "--native-target-optimization");
+                    if (targetOptimization.putIfAbsent(target, flag) != null)
+                        throw new IllegalArgumentException("Repeated --native-target-optimization for " + target.key);
+                }
                 case "--hierarchy-jar" -> hierarchyJars.add(Path.of(value));
                 case "--target" -> {
                     if (value.equals("all")) targets.addAll(List.of(NativeTarget.values()));
@@ -55,16 +67,8 @@ final class ProtectionOptions {
                 default -> {}
             }
         }
-        String includeAnnotation = options.get("--include-annotation");
-        String excludeAnnotation = options.get("--exclude-annotation");
-        boolean simpleAnnotation = switch (options.getOrDefault("--annotation-match", "full")) {
-            case "full" -> false;
-            case "simple" -> true;
-            default -> throw new IllegalArgumentException("Expected --annotation-match full or simple");
-        };
-        var selection = simpleAnnotation
-            ? new MethodSelection(MethodSelection.simpleName(includeAnnotation), MethodSelection.simpleName(excludeAnnotation), true)
-            : new MethodSelection(MethodSelection.descriptor(includeAnnotation), MethodSelection.descriptor(excludeAnnotation));
+        var selection = MethodSelection.parse(options.get("--include-annotation"), options.get("--exclude-annotation"),
+            options.getOrDefault("--annotation-match", "full"), "--annotation-match");
         if (includes.isEmpty() && selection.includeAnnotation() == null)
             throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
         Path input = ConfigOptions.path(options, "--input");
@@ -118,11 +122,7 @@ final class ProtectionOptions {
         int jobs = positiveInteger(options.getOrDefault("--native-jobs", "1"), "--native-jobs");
         if (jobs > NativeTarget.values().length)
             throw new IllegalArgumentException("--native-jobs cannot exceed the number of supported targets");
-        String optimization = switch (options.getOrDefault("--native-optimization", "speed")) {
-            case "speed" -> "-O2";
-            case "size" -> "-Os";
-            default -> throw new IllegalArgumentException("Expected --native-optimization speed or size");
-        };
+        String optimization = optimizationFlag(options.getOrDefault("--native-optimization", "speed"), "--native-optimization");
         boolean bundle = switch (options.getOrDefault("--native-layout", "separate")) {
             case "separate" -> false;
             case "bundle" -> true;
@@ -131,7 +131,8 @@ final class ProtectionOptions {
         String zig = options.get("--zig");
         boolean managedZig = options.containsKey("--managed-zig");
         if (zig != null && managedZig) throw new IllegalArgumentException("Choose --zig or --managed-zig");
-        if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")))
+        if (emitC && (bundle || options.containsKey("--native-jobs") || options.containsKey("--native-optimization")
+                || !targetOptimization.isEmpty()))
             throw new IllegalArgumentException("Native build options require JAR output");
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
@@ -142,8 +143,15 @@ final class ProtectionOptions {
         String registerRatioOption = options.get("--native-vm-register-ratio");
         Integer vmRegisterRatio = registerRatioOption == null ? null
             : percentage(registerRatioOption, "--native-vm-register-ratio");
+        int vmDualRatio = percentage(options.getOrDefault("--native-vm-dual-ratio", "0"), "--native-vm-dual-ratio");
+        var vmAnnotations = MethodSelection.parse(options.get("--native-vm-include-annotation"),
+            options.get("--native-vm-exclude-annotation"), options.getOrDefault("--native-vm-annotation-match", "full"),
+            "--native-vm-annotation-match");
+        var vmRouting = new VmRouting(new LlvmScope(vmIncludes, vmExcludes), vmAnnotations, vmBackends, vmDualRatio);
         if (vmSeed == null && (options.containsKey("--native-vm-mode") || options.containsKey("--native-vm-fallback")
-                || options.containsKey("--native-vm-ratio") || vmRegisterRatio != null || !vmIncludes.isEmpty() || !vmExcludes.isEmpty()))
+                || options.containsKey("--native-vm-ratio") || vmRegisterRatio != null
+                || options.containsKey("--native-vm-dual-ratio") || options.containsKey("--native-vm-annotation-match")
+                || vmRouting.filtered() || vmRouting.hasBackendRouting()))
             throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
         if (vmSeed == null && vmLazyDecrypt)
             throw new IllegalArgumentException("--native-vm-lazy-decrypt requires --native-vm-seed");
@@ -151,12 +159,7 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("--native-vm-rotate-dispatch requires --native-vm-seed");
         if (vmRegisterRatio != null && options.containsKey("--native-vm-mode"))
             throw new IllegalArgumentException("--native-vm-register-ratio cannot be combined with --native-vm-mode");
-        var vmMode = switch (options.getOrDefault("--native-vm-mode", "stack")) {
-            case "stack" -> IntegerVm.Mode.STACK;
-            case "register" -> IntegerVm.Mode.REGISTER;
-            case "dual" -> IntegerVm.Mode.DUAL;
-            default -> throw new IllegalArgumentException("Expected --native-vm-mode stack, register, or dual");
-        };
+        var vmMode = VmRouting.parseMode(options.getOrDefault("--native-vm-mode", "stack"), "--native-vm-mode");
         boolean vmFallback = switch (options.getOrDefault("--native-vm-fallback", "policy")) {
             case "policy" -> false;
             case "native" -> true;
@@ -164,7 +167,7 @@ final class ProtectionOptions {
         };
         if (vmSeed != null && analysis.enabled())
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with analysis resistance");
-        if (vmSeed != null && vmRatio == 100 && vmIncludes.isEmpty() && vmExcludes.isEmpty() && flowSeed != null)
+        if (vmSeed != null && vmRatio == 100 && !vmRouting.filtered() && flowSeed != null)
             throw new IllegalArgumentException("--native-vm-seed cannot be combined with native flow without VM filters");
         boolean requireLlvmChange = options.containsKey("--require-llvm-change");
         if (requireLlvmChange && llvm.plugin == null)
@@ -180,14 +183,22 @@ final class ProtectionOptions {
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
-            limits, llvmScope, jvmTransforms, selection, jobs, optimization, bundle,
+            limits, llvmScope, jvmTransforms, selection, jobs, optimization, targetOptimization, bundle,
             flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
             vmLazyDecrypt, vmRotateDispatch,
-            options.containsKey("--allow-custom-invokedynamic"), new LlvmScope(vmIncludes, vmExcludes),
+            options.containsKey("--allow-custom-invokedynamic"), vmRouting,
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
+
+    private static String optimizationFlag(String mode, String option) {
+        return switch (mode) {
+            case "speed" -> "-O2";
+            case "size" -> "-Os";
+            default -> throw new IllegalArgumentException("Expected speed or size for " + option);
+        };
+    }
 
     private static int percentage(String value, String option) {
         final int ratio;

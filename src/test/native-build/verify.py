@@ -67,6 +67,36 @@ def limits(tool, common, work, original, java):
                 assert with_sizes.read(library.filename) == without_sizes.read(library.filename)
 
     timeout_retries(tool, common, work, output, original, java, wait_compiler)
+    target_optimization(tool, common, work, output, library.filename.split("/")[-2], original, java)
+
+
+def target_optimization(tool, common, work, output, target, original, java):
+    compiler = work / "recording-compiler"
+    log = work / "compiler-flags.jsonl"
+    compiler.write_text("""#!/usr/bin/env python3
+import json
+import os
+import sys
+
+with open(os.environ["FLAG_LOG"], "a", encoding="utf-8") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+os.execvp(os.environ["REAL_CC"], [os.environ["REAL_CC"], *sys.argv[1:]])
+""", encoding="utf-8")
+    compiler.chmod(0o700)
+    env = {**os.environ, "CC": str(compiler), "FLAG_LOG": str(log), "REAL_CC": os.environ.get("CC", "cc")}
+    command = [tool, "protect", *common, "--output", output, "--native-target-optimization"]
+    run([*command, f"{target}=size"], env=env)
+    flags = [json.loads(line) for line in log.read_text().splitlines()]
+    assert flags and all("-Os" in args and "-O2" not in args and "-fno-fast-math" in args for args in flags), flags
+    assert execute(java, output) == original
+    sized = output.read_bytes()
+    config = work / "target-optimization.json"
+    config.write_text(json.dumps({"native": {"targetOptimization": [f"{target}=size"]}}), encoding="utf-8")
+    run([tool, "protect", *common, "--output", output, "--config", config], env=env)
+    assert output.read_bytes() == sized
+    for extra in ([f"{target}=invalid"], [f"{target}=size", "--native-target-optimization", f"{target}=speed"]):
+        run([*command, *extra], expected=2, env=env)
+        assert output.read_bytes() == sized
 
 
 def timeout_retries(tool, common, work, output, original, java, wait_compiler):

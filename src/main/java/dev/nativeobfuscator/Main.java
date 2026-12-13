@@ -83,6 +83,7 @@ public final class Main {
                 --output-directory DIR  With protect, write combined.jar and one JAR per target to a new directory.
                 --native-jobs N       Build up to N native targets concurrently (default 1).
                 --native-optimization MODE  speed (default) or size.
+                --native-target-optimization TARGET=MODE  Override optimization for one target. Repeatable.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
@@ -91,8 +92,13 @@ public final class Main {
                 --native-vm-rotate-dispatch Shuffle the VM handler table during each invocation.
                 --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
                 --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
+                --native-vm-include-annotation NAME, --native-vm-exclude-annotation NAME
+                    Filter VM methods by a method or class annotation. Exclusion wins.
+                --native-vm-annotation-match MODE  full (default) or simple annotation names.
                 --native-vm-ratio PERCENT   Deterministically virtualize this percent of filtered methods (default 100).
                 --native-vm-register-ratio PERCENT  Use register mode for this share of VM methods and stack for the rest.
+                --native-vm-dual-ratio PERCENT  Use dual mode for this share of VM methods before the register split.
+                --native-vm-backend MODE=GLOB  Pin matching VM methods to stack, register, or dual. Last match wins.
                 --compare-native-vm        With analyze, compare JNI and VM eligibility for the same method selection.
                 --native-layout MODE  separate (default) or bundle.
                 --target TARGET       Repeatable. x86_64-linux, aarch64-linux,

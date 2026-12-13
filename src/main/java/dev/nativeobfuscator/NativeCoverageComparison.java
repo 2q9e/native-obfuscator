@@ -25,7 +25,8 @@ final class NativeCoverageComparison {
             throw new IllegalArgumentException("--compare-native-vm requires --native-vm-seed");
         for (var option : parsed.values()) {
             switch (option.flag()) {
-                case "--native-vm-include", "--native-vm-exclude", "--native-vm-ratio", "--native-vm-fallback" ->
+                case "--native-vm-include", "--native-vm-exclude", "--native-vm-ratio", "--native-vm-fallback",
+                     "--native-vm-include-annotation", "--native-vm-exclude-annotation" ->
                     throw new IllegalArgumentException("--compare-native-vm cannot use " + option.flag());
                 default -> {}
             }

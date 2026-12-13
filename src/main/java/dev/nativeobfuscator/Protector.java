@@ -48,15 +48,17 @@ final class Protector {
                   int paddingCount, long paddingSeed, int minInstructions, boolean reportNativeSizes,
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
-                  MethodSelection selection, int nativeJobs, String nativeOptimization, boolean nativeBundle, Long nativeFlowSeed,
+                  MethodSelection selection, int nativeJobs, String nativeOptimization,
+                  Map<NativeTarget, String> targetOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
                   IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
                   boolean nativeVmLazyDecrypt, boolean nativeVmRotateDispatch,
-                  boolean customDynamic, LlvmScope nativeVmScope,
+                  boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
+            targetOptimization = Map.copyOf(targetOptimization);
         }
 
         Config(Path input, Path output, List<Pattern> includes, List<Pattern> excludes,
@@ -67,9 +69,9 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", false,
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
-                LlvmScope.ALL, false, false,
+                VmRouting.ALL, false, false,
                 CustomIntrinsics.EMPTY);
         }
 
@@ -77,9 +79,10 @@ final class Protector {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, nativeBundle, nativeFlowSeed, nativeStringSeed,
+                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, targetOptimization,
+                nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
-                nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmScope, outlineConstructors,
+                nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
                 pinDefaultSerialUid, intrinsics);
         }
 
@@ -90,25 +93,46 @@ final class Protector {
 
         byte[] vmPolicy() {
             if (nativeVmSeed == null || nativeVmMode == IntegerVm.Mode.STACK && !nativeVmFallback
-                    && nativeVmRatio == 100 && nativeVmRegisterRatio == null && !nativeVmScope.enabled()
+                    && nativeVmRatio == 100 && nativeVmRegisterRatio == null && !nativeVmRouting.filtered()
+                    && !nativeVmRouting.hasBackendRouting()
                     && !nativeVmLazyDecrypt && !nativeVmRotateDispatch)
                 return null;
             var digest = Archive.sha256();
             digest.update(("numeric VM options v2\n" + nativeVmSeed + "\n" + nativeVmMode + "\n" + nativeVmFallback
                 + "\n" + nativeVmRatio)
                 .getBytes(StandardCharsets.US_ASCII));
-            updatePatterns(digest, nativeVmScope.includes());
-            updatePatterns(digest, nativeVmScope.excludes());
+            updatePatterns(digest, nativeVmRouting.scope().includes());
+            updatePatterns(digest, nativeVmRouting.scope().excludes());
             if (nativeVmRegisterRatio != null)
                 digest.update(("register ratio " + nativeVmRegisterRatio).getBytes(StandardCharsets.US_ASCII));
             if (nativeVmLazyDecrypt)
                 digest.update("\nChaCha20 VM chunks v1".getBytes(StandardCharsets.US_ASCII));
             if (nativeVmRotateDispatch)
                 digest.update("\nRotating VM dispatch v1".getBytes(StandardCharsets.US_ASCII));
+            if (!nativeVmRouting.annotations().equals(MethodSelection.NONE))
+                updateString(digest, "\nVM annotations " + nativeVmRouting.annotations());
+            if (nativeVmRouting.hasBackendRouting()) {
+                updateString(digest, "\nVM backend routing v1");
+                digest.update(ByteBuffer.allocate(8).putInt(nativeVmRouting.dualRatio())
+                    .putInt(nativeVmRouting.rules().size()).array());
+                for (var rule : nativeVmRouting.rules()) {
+                    updateString(digest, rule.mode().name());
+                    updateString(digest, rule.pattern().pattern());
+                }
+            }
             return HexFormat.of().formatHex(digest.digest()).getBytes(StandardCharsets.US_ASCII);
         }
 
+        boolean vmCandidate(ClassNode owner, MethodNode method, String signature) {
+            return nativeVmSeed != null && nativeVmRouting.includes(owner, method, signature);
+        }
+
         IntegerVm.Mode vmModeFor(String signature) {
+            IntegerVm.Mode override = nativeVmRouting.override(signature);
+            if (override != null) return override;
+            if (nativeVmRouting.dualRatio() != 0
+                    && selectedByVmRatio(signature, nativeVmSeed ^ 0x1db128078ef95c35L, nativeVmRouting.dualRatio()))
+                return IntegerVm.Mode.DUAL;
             if (nativeVmRegisterRatio == null) return nativeVmMode;
             // Use a separate sample from the VM-versus-JNI decision.
             return selectedByVmRatio(signature, nativeVmSeed ^ 0x7cb61befd92d488eL, nativeVmRegisterRatio)
@@ -117,11 +141,13 @@ final class Protector {
 
         private static void updatePatterns(java.security.MessageDigest digest, List<Pattern> patterns) {
             digest.update(ByteBuffer.allocate(4).putInt(patterns.size()).array());
-            for (Pattern pattern : patterns) {
-                byte[] text = pattern.pattern().getBytes(StandardCharsets.UTF_8);
-                digest.update(ByteBuffer.allocate(4).putInt(text.length).array());
-                digest.update(text);
-            }
+            for (Pattern pattern : patterns) updateString(digest, pattern.pattern());
+        }
+
+        private static void updateString(java.security.MessageDigest digest, String value) {
+            byte[] text = value.getBytes(StandardCharsets.UTF_8);
+            digest.update(ByteBuffer.allocate(4).putInt(text.length).array());
+            digest.update(text);
         }
     }
     record Decision(String method, String result, String reason, Integer instructions,
@@ -276,7 +302,7 @@ final class Protector {
                         var constructor = constructorPlan(node, method, config.outlineConstructors);
                         MethodNode body = constructor == null ? method : constructor.body();
                         var site = nativePlan != null && !required && constructor == null ? nativePlan.prepare(method, symbol, name) : null;
-                        boolean vmCandidate = !required && config.nativeVmSeed != null && config.nativeVmScope.includesMethod(name);
+                        boolean vmCandidate = !required && config.vmCandidate(node, method, name);
                         boolean virtualized = vmCandidate && selectedByVmRatio(name, config.nativeVmSeed, config.nativeVmRatio);
                         IntegerVm.Mode vmMode = virtualized ? config.vmModeFor(name) : null;
                         String fallback = null;
@@ -335,7 +361,8 @@ final class Protector {
                             report.accept(new Decision(name, "native-vm-fallback", fallback));
                         else if (virtualized)
                             report.accept(new Decision(name, config.analyze ? "native-vm-eligible" : "native-vm-selected",
-                                vmMode == IntegerVm.Mode.STACK && config.nativeVmRegisterRatio == null ? "numeric virtual machine"
+                                vmMode == IntegerVm.Mode.STACK && config.nativeVmRegisterRatio == null
+                                    && !config.nativeVmRouting.hasBackendRouting() ? "numeric virtual machine"
                                     : "numeric virtual machine (" + vmMode.name().toLowerCase(Locale.ROOT) + ")"));
                         else if (vmCandidate)
                             report.accept(new Decision(name, "native-vm-skipped",
@@ -622,6 +649,13 @@ final class Protector {
             digest.update(config.selection.toString().getBytes(StandardCharsets.UTF_8));
         if (!config.nativeOptimization.equals("-O2") || config.nativeBundle)
             digest.update((config.nativeOptimization + ":" + config.nativeBundle).getBytes(StandardCharsets.US_ASCII));
+        if (!config.targetOptimization.isEmpty()) {
+            for (NativeTarget target : NativeTarget.values()) {
+                String flag = config.targetOptimization.get(target);
+                if (flag != null)
+                    Config.updateString(digest, "\nTarget optimization " + target.key + " " + flag);
+            }
+        }
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
@@ -693,7 +727,7 @@ final class Protector {
                     var constructor = constructorPlan(node, method, config.outlineConstructors);
                     MethodNode body = constructor == null ? method : constructor.body();
                     MethodCompiler.Compilation compiled = null;
-                    if (config.nativeVmSeed != null && config.nativeVmScope.includesMethod(signature)
+                    if (config.vmCandidate(node, method, signature)
                         && selectedByVmRatio(signature, config.nativeVmSeed, config.nativeVmRatio)) {
                         try {
                             compiled = IntegerVm.compile(node, body, "reference_plan", config.nativeVmSeed,

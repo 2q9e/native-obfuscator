@@ -193,7 +193,8 @@ enum NativeTarget {
             typedef signed char jbyte;
             #endif
             """);
-        var flags = List.of("-std=c11", config.nativeOptimization(), "-ffp-contract=off", "-fno-fast-math",
+        String optimization = config.targetOptimization().getOrDefault(this, config.nativeOptimization());
+        var flags = List.of("-std=c11", optimization, "-ffp-contract=off", "-fno-fast-math",
             "-fvisibility=hidden");
         var includeFlags = List.of("-I", headers.toString(), "-I", output.getParent().toString());
         String machine = key.substring(0, key.indexOf('-'));
@@ -400,7 +401,8 @@ enum NativeTarget {
         Path object = output.resolveSibling(output.getFileName() + ".o");
         // The frontend already ran the IR optimizer. Optimize machine code
         // without re-running the IR pipeline on the verified transformed module.
-        var backend = new ArrayList<>(List.of(config.clang(), "-O2", "-Xclang", "-disable-llvm-passes"));
+        var backend = new ArrayList<>(List.of(config.clang(), config.targetOptimization().getOrDefault(this, "-O2"),
+            "-Xclang", "-disable-llvm-passes"));
         if (config.zig() != null || mac != null) backend.addAll(List.of("-target", clangTriple));
         if (linux) backend.add("-fPIC");
         backend.addAll(List.of("-c", bitcode.toString(), "-o", object.toString()));

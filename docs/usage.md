@@ -121,6 +121,13 @@ the file when you only use it with one command.
   results in the same order as a serial build. The default is one job.
   `--native-optimization size` optimizes the generated C for size. The default is
   `speed`. JSON keys are `nativeJobs` and `nativeOptimization`.
+- Use `--native-target-optimization aarch64-linux=size` to override optimization
+  for one target. Repeat for other targets or use the JSON array
+  `native.targetOptimization`. Values are `speed` (`-O2`) and `size` (`-Os`).
+  An explicit target setting applies to native compilation and, with LLVM,
+  to the frontend and both the baseline and transformed machine-code lowering.
+  Other targets use the build's normal settings. A shared config can contain
+  overrides for targets absent from an individual build.
 - `--native-layout bundle` stores the native libraries in one resource that the
   enclosing JAR compresses. The loader extracts only the matching library and
   checks its SHA-256 sidecar. The default `separate` layout lets the loader
@@ -281,6 +288,39 @@ stack mode. The ratio accepts integers from 0 through 100 and replaces
 of `--native-vm-ratio`, which decides whether a method uses the VM at all.
 Repeat the register ratio for staged verification.
 
+Use `--native-vm-include-annotation NAME` and `--native-vm-exclude-annotation NAME`
+to gate virtualization independently of the main JNI selection. The gate
+accepts annotations on a method or its class, including class-retained
+annotations. VM exclusions win. Use full names by default or
+`--native-vm-annotation-match simple` to match package-independent names.
+An annotated method still needs to pass the normal method selection and the
+VM signature filters.
+
+Use `--native-vm-backend MODE=GLOB` to assign `stack`, `register`, or `dual`
+to a method already selected for virtualization. The last matching assignment
+wins. `--native-vm-dual-ratio 15` samples the remaining VM methods independently
+and sends approximately 15% to dual mode. The other methods follow the
+register split or the build-wide VM mode. Explicit rules take precedence over
+both backend ratios.
+
+```json
+{
+  "native": {
+    "vmSeed": 42,
+    "vmIncludeAnnotation": "com.example.Virtualize",
+    "vmExcludeAnnotation": "com.example.HotPath",
+    "vmBackend": ["register=com/example/Kernel#*", "dual=com/example/Kernel#verify(I)I"],
+    "vmDualRatio": 15,
+    "vmRegisterRatio": 40
+  }
+}
+```
+
+The policy above leaves methods marked `HotPath` on ordinary JNI, applies the
+ordered rules to virtualized kernel methods, and samples VM backends for
+the remaining methods. `native.vmAnnotationMatch` sets annotation matching
+in JSON. Pass the same config to `analyze`, `harden`, `verify`, and `apply`.
+
 The VM also handles float and double arithmetic, comparisons, negation, and
 numeric conversions. Differential tests cover edge values, NaNs, infinities,
 and seeded inputs. A contiguous object construction sequence can use a JVM
@@ -309,7 +349,7 @@ JSON keys are `native.vmMode`, `native.vmFallback`, `native.vmInclude`, and
 
 Use `analyze --compare-native-vm` to check ordinary JNI and the chosen VM mode
 against the same input and method selection. Specify `--native-vm-seed` and
-optionally `--native-vm-mode` or `--native-vm-register-ratio`. The command
+optionally backend assignments or ratios. The command
 analyzes every selected method in both backends, so VM filters, the VM-to-JNI
 ratio, and VM fallback are unavailable in this mode. The report includes each
 method's eligibility and JVM bridge
