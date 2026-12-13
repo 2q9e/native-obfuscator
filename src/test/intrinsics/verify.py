@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check numeric intrinsic lowering, guarded fallbacks and differential output."""
+"""Check JNI intrinsic lowering, guarded fallbacks, reference identity and differential output."""
 
 import os
 from pathlib import Path
@@ -55,6 +55,32 @@ def assert_integer_arithmetic(source):
     assert product_code.count("intrinsic_high -= intrinsic_x;") == 2
 
 
+def assert_bit_permutations(source):
+    sites = re.findall(
+        r"if \((intrinsic_ready_\d+)\) \{\n"
+        r" +uint(32|64)_t intrinsic_input = (.*?)\n +\} else \{\n(.*?)\1 = JNI_TRUE;", source, re.S)
+    assert len(sites) == 4
+    seen = set()
+    for _, width, fast, bridge in sites:
+        assert "(*env)" not in fast
+        assert "while (intrinsic_mask != 0)" in fast
+        movement = re.search(r"if \(\(intrinsic_input & intrinsic_(mask|packed)_bit\) != 0\) "
+                             r"intrinsic_result \|= intrinsic_(mask|packed)_bit;", fast)
+        assert movement and movement[1] != movement[2]
+        seen.add((width, movement[1]))
+        jni_type = "Int" if width == "32" else "Long"
+        jni_call = f"CallStatic{jni_type}MethodA("
+        assert jni_call in bridge and "ExceptionCheck(env)" in bridge.split(jni_call, 1)[1]
+    assert seen == {(width, source_bit) for width in ("32", "64") for source_bit in ("mask", "packed")}
+
+
+def assert_reference_identity(source):
+    conditions = re.findall(
+        r"if \((!?)\((s\[\d+\]\.r) == (s\[\d+\]\.r) \|\| "
+        r"\(\2 != NULL && \3 != NULL && \(\*env\)->IsSameObject\(env, \2, \3\)\)\)\)", source)
+    assert len(conditions) == 4 and {negated for negated, _, _ in conditions} == {"", "!"}
+
+
 tool = Path(sys.argv[1]).resolve()
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 fixture = Path(__file__).with_name("IntrinsicFixture.java")
@@ -69,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     options = ["--input", original, "--include", "IntrinsicFixture#probe*"]
     run(tool, "protect", *options, "--emit-c", "--output", emitted)
     source = emitted.read_text(encoding="utf-8")
-    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 136
+    assert len(re.findall(r"jboolean intrinsic_ready_\d+ = JNI_FALSE;", source)) == 140
     assert source.count("&& (raw_f_bits(") == 13
     assert source.count("&& (raw_d_bits(") == 13
     assert source.count("&& ((uint32_t)s[") == 2
@@ -78,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     assert source.count("&& !__builtin_sub_overflow(") == 2
     assert source.count("&& !__builtin_mul_overflow(") == 3
     assert_integer_arithmetic(source)
+    assert_bit_permutations(source)
+    assert_reference_identity(source)
     run(tool, "harden", *options, "--padding", "off", "--output", staged)
     run(tool, "verify", *options, "--padding", "off", "--staged", staged)
     jvm_options = ["-Xint", "-Xverify:all"]
@@ -92,5 +120,5 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-intrinsics-") as dire
     assert actual.stdout == expected.stdout, (actual.stdout, actual.stderr, expected.stdout)
     assert "WARNING in native method" not in actual.stderr
 
-print("Numeric intrinsics matched the JVM, including unsigned and rounded division, full and high products, "
-      "arithmetic exceptions, NaNs and signed zeros.")
+print("Numeric intrinsics and reference identity matched the JVM, including bit permutations, arithmetic exceptions, "
+      "NaNs, signed zeros, nulls and aliased references.")

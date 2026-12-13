@@ -1,4 +1,5 @@
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Random;
 
 public final class IntrinsicFixture {
@@ -53,6 +54,27 @@ public final class IntrinsicFixture {
         System.out.println(probeDivideLong(longs));
         System.out.println(probeDivideMixed(longs, ints));
         System.out.println(probeProducts(ints, longs));
+        int[] intMasks = Arrays.copyOf(ints, ints.length + 2 * Integer.SIZE + 2);
+        long[] longMasks = Arrays.copyOf(longs, longs.length + 2 * Long.SIZE + 2);
+        for (int bit = 0; bit < Integer.SIZE; bit++) {
+            intMasks[ints.length + 2 * bit] = 1 << bit;
+            intMasks[ints.length + 2 * bit + 1] = ~(1 << bit);
+        }
+        for (int bit = 0; bit < Long.SIZE; bit++) {
+            longMasks[longs.length + 2 * bit] = 1L << bit;
+            longMasks[longs.length + 2 * bit + 1] = ~(1L << bit);
+        }
+        intMasks[intMasks.length - 2] = 0x55555555;
+        intMasks[intMasks.length - 1] = 0xaaaaaaaa;
+        longMasks[longMasks.length - 2] = 0x5555555555555555L;
+        longMasks[longMasks.length - 1] = 0xaaaaaaaaaaaaaaaaL;
+        System.out.println(probePermuteInt(ints, intMasks));
+        System.out.println(probePermuteLong(longs, longMasks));
+        Object first = new Object();
+        Object second = new Object();
+        Object[] references = {first, second, null, first};
+        System.out.println(probeReferenceIdentity(first, second, references, 2048));
+        System.out.println(probeReferenceIdentity(null, first, references, 2048));
         System.out.println(probeFloat(floatBits));
         System.out.println(probeDouble(doubleBits));
     }
@@ -331,6 +353,41 @@ public final class IntrinsicFixture {
             }
         }
         return hash;
+    }
+
+    static long probePermuteInt(int[] inputs, int[] masks) {
+        long hash = 1;
+        for (int value : inputs) {
+            for (int mask : masks) {
+                hash = hash * MULTIPLIER + Integer.compress(value, mask);
+                hash = hash * MULTIPLIER + Integer.expand(value, mask);
+            }
+        }
+        return hash;
+    }
+
+    static long probePermuteLong(long[] inputs, long[] masks) {
+        long hash = 1;
+        for (long value : inputs) {
+            for (long mask : masks) {
+                hash = hash * MULTIPLIER + Long.compress(value, mask);
+                hash = hash * MULTIPLIER + Long.expand(value, mask);
+            }
+        }
+        return hash;
+    }
+
+    static int probeReferenceIdentity(Object value, Object other, Object[] references, int iterations) {
+        Object nil = null;
+        int count = 0;
+        for (int i = 0; i < iterations; i++) {
+            Object element = references[i & 3];
+            if (value == value) count++;
+            if (value != nil) count += 2;
+            if (value == element) count += 4;
+            if (element != other) count += 8;
+        }
+        return count;
     }
 
     private static long exceptionCode(ArithmeticException failure) {

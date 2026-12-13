@@ -638,9 +638,14 @@ public final class MethodCompiler {
                 jump(code, transfer, insn, b + ".i " + compare(op - IF_ICMPEQ) + " " + a + ".i");
             case IFNULL, IFNONNULL ->
                 jump(code, transfer, insn, a + ".r " + (op == IFNULL ? "==" : "!=") + " NULL");
-            case IF_ACMPEQ, IF_ACMPNE ->
-                jump(code, transfer, insn, (op == IF_ACMPNE ? "!" : "")
-                    + "(*env)->IsSameObject(env, " + b + ".r, " + a + ".r)");
+            case IF_ACMPEQ, IF_ACMPNE -> {
+                String left = b + ".r";
+                String right = a + ".r";
+                // Different non-null handles may still refer to the same Java object.
+                String same = "(" + left + " == " + right + " || (" + left + " != NULL && " + right
+                    + " != NULL && (*env)->IsSameObject(env, " + left + ", " + right + ")))";
+                jump(code, transfer, insn, (op == IF_ACMPNE ? "!" : "") + same);
+            }
             case GOTO -> jump(code, transfer, insn, null);
             case TABLESWITCH -> {
                 TableSwitchInsnNode table = (TableSwitchInsnNode) insn;

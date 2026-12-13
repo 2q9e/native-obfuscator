@@ -213,6 +213,7 @@ final class PrimitiveIntrinsics {
                 case "min" -> assign(a, a + " <= " + b + " ? " + a + " : " + b);
                 case "max" -> assign(a, a + " >= " + b + " ? " + a + " : " + b);
                 case "sum" -> math ? null : assign(a, fromBits + "(" + ua + " + " + ub + ")");
+                case "compress", "expand" -> math ? null : permuteBits(a, b, wide, call.name.equals("expand"));
                 default -> null;
             };
             if (operation != null) return operation;
@@ -242,6 +243,27 @@ final class PrimitiveIntrinsics {
             }
             default -> null;
         };
+    }
+
+    private static String permuteBits(String value, String mask, boolean wide, boolean expand) {
+        String type = wide ? "uint64_t" : "uint32_t";
+        String fromBits = wide ? "bits_j" : "bits_i";
+        String sourceBit = expand ? "intrinsic_packed_bit" : "intrinsic_mask_bit";
+        String resultBit = expand ? "intrinsic_mask_bit" : "intrinsic_packed_bit";
+        // Pair each set mask bit with the next low-order bit. Unsigned shifts also cover the sign bit.
+        return """
+            %1$s intrinsic_input = (%1$s)%2$s;
+            %1$s intrinsic_mask = (%1$s)%3$s;
+            %1$s intrinsic_result = 0;
+            %1$s intrinsic_packed_bit = 1;
+            while (intrinsic_mask != 0) {
+                %1$s intrinsic_mask_bit = intrinsic_mask & (0U - intrinsic_mask);
+                if ((intrinsic_input & %4$s) != 0) intrinsic_result |= %5$s;
+                intrinsic_mask &= intrinsic_mask - 1;
+                intrinsic_packed_bit <<= 1;
+            }
+            %2$s = %6$s(intrinsic_result);
+            """.formatted(type, value, mask, sourceBit, resultBit, fromBits);
     }
 
     private static String compare(String a, String b) {
