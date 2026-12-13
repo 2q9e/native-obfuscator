@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "native_frame_meter",
+  "version": "1.0.0",
+  "name": "Native Frame Meter",
+  "description": "Displays average FPS and 1% low FPS from batches of HUD frames.",
+  "environment": "client",
+  "mixins": ["native-frame-meter.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "1.21.11",
+    "java": ">=21"
+  },
+  "recommends": {
+    "sodium": ">=0.8.0"
+  }
+}

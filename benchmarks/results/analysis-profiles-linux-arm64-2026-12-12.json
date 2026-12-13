@@ -1,0 +1,3680 @@
+{
+  "result": "pass",
+  "llvmProtectionViolations": [],
+  "minLlvmApplicationMethods": null,
+  "overheadBudgetViolations": [],
+  "maxRuntimeOverheadPercent": null,
+  "maxStartupOverheadMs": null,
+  "hostTarget": "aarch64-linux",
+  "crossBuiltTargets": [],
+  "toolVersions": {
+    "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+    "llvmObjdump": "LLVM version 23.1.5",
+    "cc": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)"
+  },
+  "distributionJarSha256": "ddbb02d0206fb8e86adf6a8a18d6388bd07b3f58517a3d7042e4a6cb4bbb098b",
+  "referenceDistributionJarSha256": null,
+  "llvmCompilerOptions": [],
+  "llvmEnabled": false,
+  "benchmarkScriptSha256": "597d3708e2b3c31f05ba82dbd89be36279385932dfabc710a3ffa60c829ec340",
+  "workloadOutputSha256": "9019726180458aa7b85ec84e6f76d2f19da47179043430ad5027cb8c2b651d41",
+  "fixtureSourceSha256": "04e5a94bb37d9883c995b6868f16d2666b2cd0d9ae962af57ba9f21eed4baa70",
+  "analysisSeeds": [
+    0,
+    42
+  ],
+  "probeInputSeeds": [
+    637,
+    2309737967
+  ],
+  "timedInputSeed": 637,
+  "startupRuns": 21,
+  "steadyForks": 7,
+  "steadyWarmupsPerFork": 7,
+  "steadySamplesPerFork": 9,
+  "updatesPerSample": 1048576,
+  "batchUpdatesPerCall": 32,
+  "matchedChecksums": {
+    "probe-637": {
+      "probe_step": "8016755280e9a000",
+      "probe_mix": "45813a60b0cbe000",
+      "probe_batch": "f370304e30d3c000",
+      "probe_conditional": "1021a2449f7d1670",
+      "probe_accumulate": "e245e4dbfca4ec00",
+      "probe_array_update": "ef0ce52d1659b800",
+      "probe_monitor_read": "ef0ce52d1659b800",
+      "probe_monitor_exception": "cec1cc43e925f000",
+      "probe_excluded": "25d829c869d5c000"
+    },
+    "probe-2309737967": {
+      "probe_step": "b32852ec4ca9d000",
+      "probe_mix": "21c2e8d93ac1e000",
+      "probe_batch": "67565a2d2ca56000",
+      "probe_conditional": "2855387a1d7fb230",
+      "probe_accumulate": "7ce9c27982ac8000",
+      "probe_array_update": "48bd4c9913d39800",
+      "probe_monitor_read": "48bd4c9913d39800",
+      "probe_monitor_exception": "cec1cc43e925f000",
+      "probe_excluded": "b2a0d35b1c156000"
+    },
+    "startup-637": {
+      "startup": "13271b2e"
+    },
+    "steady-637": {
+      "step": "f338027d",
+      "per_call": "e7b8027d",
+      "batched_32": "e7b8027d"
+    }
+  },
+  "scope": {
+    "probe": "Untimed runs verify bytecode and JNI, compare 64-bit digests per operation, and check the batch recurrence for counts 1 through 32.",
+    "startup": "Fresh JVMs. Process time runs from spawn through exit. First invocation includes kernel class initialization and, in protected cases, native registration. Filesystem caches may be warm.",
+    "steadyState": "Median of per-fork medians after warmup. The per_call and batched_32 kernels run the same recurrence with one protected call per update or per 32 updates. JIT and native optimization can also affect the difference.",
+    "nativeCode": "Linear disassembly of executable sections includes registration, toolchain code, and padding. Block-leader estimates count section entries, visible labels, local branch targets, and decoded successors after branches and returns. Decoded helper transfers match section entries directly, with reachability checked by the protection CLI.",
+    "utilityDetection": "Checks the utility code sections named in the local build report against the linked image.",
+    "llvmApplicationEvidence": "Per-method counts come from LLVM IR diagnostics. The matched linked comparison fingerprints whole executable sections and cannot attribute a byte change to a specific method.",
+    "literalRecall": "Counts exact 32-bit fixture literals in javap ldc entries or native disassembly immediate operands. On ARM64, moveWideLiteralRecall also counts MOVZ or MOVN followed by MOVK to the same 32-bit register. It allows recognized writes to other registers in between and stops at unknown instructions or known entries. These metrics report presence anywhere in the scanned code."
+  },
+  "cases": {
+    "original": {
+      "jarBytes": 4448,
+      "jarSha256": "28644480dcb58fea6f49684e1e63b78c7a14ab141d29727483a5cc8bb68b24eb",
+      "javaKernel": {
+        "kernelClassInstructions": 95,
+        "kernelClassBranchInstructions": 4,
+        "kernelClassInvokeInstructions": 1,
+        "nativeMethodNames": [],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 6,
+          "distinctFixtureLiteralsSeen": 6,
+          "matchedLiteralOccurrences": {
+            "0x13271953": 1,
+            "0x29abf15d": 1,
+            "0x72a57b21": 2,
+            "0x72b3f89d": 2,
+            "0x97c364b1": 1,
+            "0xa37d39b1": 2
+          },
+          "missingFixtureLiterals": []
+        }
+      },
+      "analysisResourceEntries": 0,
+      "analysisResourceBytes": 0,
+      "nativeTargets": {},
+      "startup": {
+        "processMs": {
+          "median": 24.392957,
+          "samples": [
+            22.48962,
+            23.539646,
+            23.625606,
+            24.512085,
+            24.906678,
+            24.006781,
+            24.392957,
+            25.06414,
+            24.407457,
+            26.325587,
+            23.073301,
+            23.891112,
+            23.677315,
+            24.801425,
+            23.507186,
+            25.577819,
+            22.321283,
+            26.014955,
+            25.960244,
+            23.30964,
+            24.411083
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 0.143003,
+          "samples": [
+            0.141795,
+            0.145504,
+            0.142962,
+            0.141837,
+            0.140628,
+            0.14442,
+            0.142171,
+            0.144712,
+            0.150004,
+            0.140212,
+            0.14067,
+            0.143045,
+            0.144128,
+            0.171629,
+            0.143003,
+            0.147045,
+            0.141462,
+            0.14517,
+            0.14142,
+            0.141045,
+            0.143087
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 0.9236555099487305,
+          "updatesPerSecond": 1082654722.706637,
+          "forkMedianNsPerUpdate": [
+            0.9229402542114258,
+            0.9433259963989258,
+            0.923457145690918,
+            0.9243316650390625,
+            0.9236555099487305,
+            0.923457145690918,
+            0.9240932464599609
+          ],
+          "protectedCallsPerUpdate": 0
+        },
+        "per_call": {
+          "medianNsPerUpdate": 1.342646598815918,
+          "updatesPerSecond": 744797626.4803423,
+          "forkMedianNsPerUpdate": [
+            1.3424873352050781,
+            1.3767013549804688,
+            1.3421297073364258,
+            1.342646598815918,
+            1.3429641723632812,
+            1.3418521881103516,
+            1.3429651260375977
+          ],
+          "protectedCallsPerUpdate": 0
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.3432426452636719,
+          "updatesPerSecond": 744467132.2236832,
+          "forkMedianNsPerUpdate": [
+            1.3433609008789062,
+            1.3745956420898438,
+            1.3425273895263672,
+            1.3448724746704102,
+            1.3432426452636719,
+            1.3429241180419922,
+            1.3425664901733398
+          ],
+          "protectedCallsPerUpdate": 0
+        },
+        "perCallToBatchedTimeRatio": 0.9995562630103685
+      }
+    },
+    "off": {
+      "analysisProfile": "off",
+      "analysisSeed": null,
+      "protectMs": 295.057668,
+      "jarBytes": 16158,
+      "jarSha256": "db27bd09f2b0d5152b7347a6c347bcf7761b8bbd09159d210966c3bf22023dc2",
+      "javaKernel": {
+        "kernelClassInstructions": 36,
+        "kernelClassBranchInstructions": 0,
+        "kernelClassInvokeInstructions": 2,
+        "nativeMethodNames": [
+          "accumulate",
+          "arrayUpdate",
+          "batch",
+          "conditional",
+          "mix",
+          "retainedWithMonitor",
+          "step"
+        ],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 2,
+          "distinctFixtureLiteralsSeen": 0,
+          "matchedLiteralOccurrences": {},
+          "missingFixtureLiterals": [
+            "0x13271953",
+            "0x29abf15d",
+            "0x72a57b21",
+            "0x72b3f89d",
+            "0x97c364b1",
+            "0xa37d39b1"
+          ]
+        }
+      },
+      "analysisResourceEntries": 0,
+      "analysisResourceBytes": 0,
+      "nativeTargets": {
+        "aarch64-linux": {
+          "libraryBytes": 67952,
+          "wholeLibraryExecutableTotals": {
+            "bytes": 5040,
+            "instructions": 1260,
+            "directConditionalBranches": 102,
+            "directUnconditionalBranches": 36,
+            "indirectBranches": 9,
+            "directCalls": 11,
+            "indirectCalls": 121,
+            "blockLeaderEstimate": 199
+          },
+          "executableSections": {
+            ".init": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".plt": {
+              "bytes": 128,
+              "instructions": 32,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 7,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 8
+            },
+            ".text": {
+              "bytes": 4860,
+              "instructions": 1215,
+              "directConditionalBranches": 102,
+              "directUnconditionalBranches": 36,
+              "indirectBranches": 2,
+              "directCalls": 10,
+              "indirectCalls": 121,
+              "blockLeaderEstimate": 189
+            },
+            ".fini": {
+              "bytes": 24,
+              "instructions": 6,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            }
+          },
+          "decodedSectionTransfers": [
+            {
+              "sourceSection": ".init",
+              "targetSection": ".text",
+              "edgeOffset": 12,
+              "kind": "call"
+            }
+          ],
+          "symbols": {
+            "definedExportNames": [
+              "Java_dev_nativeobfuscator_runtime_Runtimef0eb55449d73c7a0d448e36e93534801_register0"
+            ],
+            "namedStaticCodeSymbols": []
+          },
+          "integerLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 94,
+            "distinctFixtureLiteralsSeen": 0,
+            "matchedLiteralOccurrences": {},
+            "missingFixtureLiterals": [
+              "0x13271953",
+              "0x29abf15d",
+              "0x72a57b21",
+              "0x72b3f89d",
+              "0x97c364b1",
+              "0xa37d39b1"
+            ]
+          },
+          "moveWideLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 6,
+            "distinctFixtureLiteralsSeen": 6,
+            "matchedLiteralOccurrences": {
+              "0x13271953": 1,
+              "0x29abf15d": 1,
+              "0x72a57b21": 2,
+              "0x72b3f89d": 2,
+              "0x97c364b1": 1,
+              "0xa37d39b1": 2
+            },
+            "missingFixtureLiterals": []
+          }
+        }
+      },
+      "methodSelection": {
+        "applicationCounts": {
+          "selected": 7,
+          "excluded": 1
+        },
+        "generatedUtilityCount": 0,
+        "eligibleApplicationCoveragePercent": 100.0,
+        "requestedApplicationCoveragePercent": 100.0,
+        "decisions": [
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 9,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 12,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 20,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 4,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 23,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#excluded(I)I",
+            "result": "excluded",
+            "reason": "matched --exclude"
+          }
+        ]
+      },
+      "startup": {
+        "processMs": {
+          "median": 44.064427,
+          "samples": [
+            40.968269,
+            44.071677,
+            45.329207,
+            44.13772,
+            46.691864,
+            43.108987,
+            42.908358,
+            43.208573,
+            44.12497,
+            43.210406,
+            43.845089,
+            42.468097,
+            45.850969,
+            46.668364,
+            44.77386,
+            44.064427,
+            41.758164,
+            41.575742,
+            42.598725,
+            44.408477,
+            44.744484
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 21.900898,
+          "samples": [
+            21.226965,
+            23.629772,
+            22.522662,
+            21.900898,
+            21.039628,
+            21.215173,
+            21.368677,
+            21.457304,
+            23.103968,
+            21.627016,
+            21.818271,
+            22.073693,
+            23.177678,
+            22.58583,
+            22.502579,
+            23.405809,
+            21.774353,
+            21.196965,
+            22.088777,
+            23.526854,
+            21.788645
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 3.020716667175293,
+          "updatesPerSecond": 331047267.976679,
+          "forkMedianNsPerUpdate": [
+            3.020557403564453,
+            3.0203189849853516,
+            3.021113395690918,
+            3.021749496459961,
+            3.0257225036621094,
+            3.020199775695801,
+            3.020716667175293
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "per_call": {
+          "medianNsPerUpdate": 3.315131187438965,
+          "updatesPerSecond": 301647187.8364877,
+          "forkMedianNsPerUpdate": [
+            3.316997528076172,
+            3.3159255981445312,
+            3.313739776611328,
+            3.315131187438965,
+            3.3157663345336914,
+            3.313382148742676,
+            3.3136606216430664
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.3858013153076172,
+          "updatesPerSecond": 721604164.2867268,
+          "forkMedianNsPerUpdate": [
+            1.3881855010986328,
+            1.3873510360717773,
+            1.3857221603393555,
+            1.3853635787963867,
+            1.3865957260131836,
+            1.3858013153076172,
+            1.3857622146606445
+          ],
+          "protectedCallsPerUpdate": 0.03125
+        },
+        "perCallToBatchedTimeRatio": 2.3922124700127587
+      }
+    },
+    "balanced-0": {
+      "analysisProfile": "balanced",
+      "analysisSeed": 0,
+      "protectMs": 510.076384,
+      "jarBytes": 25764,
+      "jarSha256": "c5ba929b542901b30a4448af58487fc8b74e4e50b9952f3a2975059537a5b76b",
+      "javaKernel": {
+        "kernelClassInstructions": 36,
+        "kernelClassBranchInstructions": 0,
+        "kernelClassInvokeInstructions": 2,
+        "nativeMethodNames": [
+          "accumulate",
+          "arrayUpdate",
+          "batch",
+          "conditional",
+          "mix",
+          "retainedWithMonitor",
+          "step"
+        ],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 2,
+          "distinctFixtureLiteralsSeen": 0,
+          "matchedLiteralOccurrences": {},
+          "missingFixtureLiterals": [
+            "0x13271953",
+            "0x29abf15d",
+            "0x72a57b21",
+            "0x72b3f89d",
+            "0x97c364b1",
+            "0xa37d39b1"
+          ]
+        }
+      },
+      "analysisResourceEntries": 5,
+      "analysisResourceBytes": 2290,
+      "nativeTargets": {
+        "aarch64-linux": {
+          "libraryBytes": 199600,
+          "wholeLibraryExecutableTotals": {
+            "bytes": 7480,
+            "instructions": 1870,
+            "directConditionalBranches": 162,
+            "directUnconditionalBranches": 49,
+            "indirectBranches": 9,
+            "directCalls": 13,
+            "indirectCalls": 170,
+            "blockLeaderEstimate": 296
+          },
+          "executableSections": {
+            ".init": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".plt": {
+              "bytes": 128,
+              "instructions": 32,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 7,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 8
+            },
+            ".text": {
+              "bytes": 5196,
+              "instructions": 1299,
+              "directConditionalBranches": 114,
+              "directUnconditionalBranches": 35,
+              "indirectBranches": 2,
+              "directCalls": 10,
+              "indirectCalls": 125,
+              "blockLeaderEstimate": 210
+            },
+            ".30c11a0": {
+              "bytes": 656,
+              "instructions": 164,
+              "directConditionalBranches": 15,
+              "directUnconditionalBranches": 4,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 15,
+              "blockLeaderEstimate": 25
+            },
+            ".bf6d8ca": {
+              "bytes": 1376,
+              "instructions": 344,
+              "directConditionalBranches": 33,
+              "directUnconditionalBranches": 8,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 30,
+              "blockLeaderEstimate": 47
+            },
+            ".2cff109": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".a2328c8": {
+              "bytes": 40,
+              "instructions": 10,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".898036d": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".c942784": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".fini": {
+              "bytes": 24,
+              "instructions": 6,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            }
+          },
+          "decodedSectionTransfers": [
+            {
+              "sourceSection": ".init",
+              "targetSection": ".text",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".a2328c8",
+              "targetSection": ".2cff109",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".c942784",
+              "targetSection": ".898036d",
+              "edgeOffset": 12,
+              "kind": "branch"
+            }
+          ],
+          "symbols": {
+            "definedExportNames": [
+              "Java_dev_nativeobfuscator_runtime_Runtimed945b6a051a0204976700c851f0ff0a7_registerBoundV1"
+            ],
+            "namedStaticCodeSymbols": []
+          },
+          "integerLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 101,
+            "distinctFixtureLiteralsSeen": 0,
+            "matchedLiteralOccurrences": {},
+            "missingFixtureLiterals": [
+              "0x13271953",
+              "0x29abf15d",
+              "0x72a57b21",
+              "0x72b3f89d",
+              "0x97c364b1",
+              "0xa37d39b1"
+            ]
+          },
+          "moveWideLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 6,
+            "distinctFixtureLiteralsSeen": 6,
+            "matchedLiteralOccurrences": {
+              "0x13271953": 1,
+              "0x29abf15d": 1,
+              "0x72a57b21": 1,
+              "0x72b3f89d": 2,
+              "0x97c364b1": 1,
+              "0xa37d39b1": 2
+            },
+            "missingFixtureLiterals": []
+          },
+          "detectableUtilitySections": {
+            ".bf6d8ca": 1376,
+            ".30c11a0": 656
+          },
+          "decodedHelperTransfers": [
+            {
+              "sourceSection": ".a2328c8",
+              "targetSection": ".2cff109",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".c942784",
+              "targetSection": ".898036d",
+              "edgeOffset": 12,
+              "kind": "branch"
+            }
+          ],
+          "verifiedHelperEvidence": [
+            {
+              "root": "method_b07f09055f487f9bf81c3543d4a6c49bd2d7281bee8d3f85862bb3631df9ec3e3c6690b46e0a8ab0bd3de7cb42e3ec16c843742d92d360301ded3fc58eba2b9c4ec2e03e3cde6c68c288ae32a5f40b3a4b354ef471d7670571b4b26660568f61a5cbfcd2183e03d29ea2373d2b99a38bd01576fe4d4d426de66b5176642c1ff8a7adbf9c67fa7ad892fe8fbbbf473e5d9521e",
+              "status": "verified",
+              "reason": "direct tail branch to the helper is statically reachable from the root entry",
+              "rootBytes": 16,
+              "helperBytes": 8,
+              "edgeOffset": 12,
+              "edges": [
+                {
+                  "sourceSection": ".c942784",
+                  "targetSection": ".898036d",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 8,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_02c4f1ef2af971f62fb7109b11744d115525a885388bc4217934434e79bad6a8e03199a5f5e728d17accadf0616297a94cf4826f42dc806e01adeb5c759afc048209650e65b8fb0ec2a09e529f307689947adc0f3588e1b977ed9cc62a75192d09a05a9e8fe1213dea63aa311b42daf74725ddb10ea1d84338e5831ca2e7aa5860862e6ac69b6b5f066091e16b75fc3ca3490",
+              "status": "verified",
+              "reason": "direct tail branch to the helper is statically reachable from the root entry",
+              "rootBytes": 40,
+              "helperBytes": 8,
+              "edgeOffset": 36,
+              "edges": [
+                {
+                  "sourceSection": ".a2328c8",
+                  "targetSection": ".2cff109",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 40,
+                  "targetBytes": 8,
+                  "edgeOffset": 36
+                }
+              ]
+            }
+          ],
+          "verifiedHelperEdges": 2
+        }
+      },
+      "analysisPlan": {
+        "analysisResistance": "balanced",
+        "analysisSeed": "0",
+        "resourceBudget": 262144,
+        "entryBudget": 32,
+        "status": "packaged",
+        "binding": "native-registration",
+        "resourceBytes": 2290,
+        "resourceEntries": 5,
+        "selectedApplicationMethods": 7,
+        "nativeHelperMethods": 2,
+        "nativeHelperFunctions": 2,
+        "nativeMethodLimit": 4,
+        "nativeHelpersPerMethod": 1,
+        "generatedUtilityMethods": 2,
+        "utilityCatalogIncluded": false,
+        "utilitySections": {
+          "C4dca72f1f6#m24b46ec147([BI[BII)I": ".bf6d8ca",
+          "C76688dd1a3#m14b8299f8d([SI)D": ".30c11a0"
+        },
+        "plannedLlvmSites": 2,
+        "llvmStatus": "no-llvm-build-configured"
+      },
+      "methodSelection": {
+        "applicationCounts": {
+          "native-helper-skipped": 5,
+          "selected": 7,
+          "native-helper-planned": 2,
+          "excluded": 1
+        },
+        "generatedUtilityCount": 2,
+        "eligibleApplicationCoveragePercent": 100.0,
+        "requestedApplicationCoveragePercent": 100.0,
+        "decisions": [
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 9,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 9,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 12,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 12,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a terminal integer return",
+            "instructions": 20,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 20,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "native-helper-planned",
+            "reason": "1 helpers for a wrapping operation in the return value",
+            "instructions": 4,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 4,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "native-helper-planned",
+            "reason": "1 helpers for a wrapping operation in the return value",
+            "instructions": 10,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 23,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 23,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a straight-line integer expression over arguments and constants",
+            "instructions": 10,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#excluded(I)I",
+            "result": "excluded",
+            "reason": "matched --exclude"
+          },
+          {
+            "method": "C4dca72f1f6#m24b46ec147([BI[BII)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 94,
+            "branches": 14,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C4dca72f1f6#m24b46ec147([BI[BII)I",
+            "result": "analysis-utility",
+            "reason": "window-copy",
+            "instructions": 94,
+            "branches": 14
+          },
+          {
+            "method": "C76688dd1a3#m14b8299f8d([SI)D",
+            "result": "selected",
+            "reason": "",
+            "instructions": 58,
+            "branches": 5,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C76688dd1a3#m14b8299f8d([SI)D",
+            "result": "analysis-utility",
+            "reason": "sample-variance",
+            "instructions": 58,
+            "branches": 5
+          }
+        ]
+      },
+      "startup": {
+        "processMs": {
+          "median": 48.822582,
+          "samples": [
+            48.665453,
+            47.828433,
+            47.078665,
+            48.840916,
+            48.240985,
+            47.752057,
+            48.822582,
+            61.207461,
+            50.155864,
+            48.222943,
+            51.608274,
+            49.946359,
+            48.44474,
+            48.204734,
+            51.521272,
+            48.431115,
+            51.817779,
+            47.596511,
+            49.952525,
+            50.350077,
+            56.964068
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 28.766061,
+          "samples": [
+            29.291533,
+            28.583515,
+            28.165006,
+            28.499514,
+            29.158405,
+            28.507347,
+            28.181381,
+            34.123065,
+            29.135695,
+            28.892773,
+            30.22518,
+            28.554765,
+            28.766061,
+            28.211132,
+            30.642273,
+            28.232966,
+            30.980573,
+            28.331218,
+            28.213007,
+            29.185989,
+            36.613624
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 3.3562984466552734,
+          "updatesPerSecond": 297947282.07098275,
+          "forkMedianNsPerUpdate": [
+            3.3547887802124023,
+            3.3562984466552734,
+            3.3584442138671875,
+            3.357172966003418,
+            3.3572120666503906,
+            3.3546695709228516,
+            3.3555431365966797
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "per_call": {
+          "medianNsPerUpdate": 3.397505760192871,
+          "updatesPerSecond": 294333570.1491884,
+          "forkMedianNsPerUpdate": [
+            3.397505760192871,
+            3.39865779876709,
+            3.3964338302612305,
+            3.397268295288086,
+            3.399770736694336,
+            3.3973464965820312,
+            3.3984603881835938
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.3858013153076172,
+          "updatesPerSecond": 721604164.2867268,
+          "forkMedianNsPerUpdate": [
+            1.3857221603393555,
+            1.3859996795654297,
+            1.3852052688598633,
+            1.3858013153076172,
+            1.3885040283203125,
+            1.3849267959594727,
+            1.3868741989135742
+          ],
+          "protectedCallsPerUpdate": 0.03125
+        },
+        "perCallToBatchedTimeRatio": 2.4516543047433177
+      },
+      "overheadAgainstNativeOff": {
+        "firstInvocationIncreaseMs": 6.865162999999999,
+        "steadyStateIncreasePercent": {
+          "step": 11.109343127959992,
+          "per_call": 2.4848058220448,
+          "batched_32": 0.0
+        }
+      }
+    },
+    "maximum-0": {
+      "analysisProfile": "maximum",
+      "analysisSeed": 0,
+      "protectMs": 467.305613,
+      "jarBytes": 40841,
+      "jarSha256": "d89401103467b5cc32ef26042d7a5b52f35132f471f7251181ee87ee954df706",
+      "javaKernel": {
+        "kernelClassInstructions": 36,
+        "kernelClassBranchInstructions": 0,
+        "kernelClassInvokeInstructions": 2,
+        "nativeMethodNames": [
+          "accumulate",
+          "arrayUpdate",
+          "batch",
+          "conditional",
+          "mix",
+          "retainedWithMonitor",
+          "step"
+        ],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 2,
+          "distinctFixtureLiteralsSeen": 0,
+          "matchedLiteralOccurrences": {},
+          "missingFixtureLiterals": [
+            "0x13271953",
+            "0x29abf15d",
+            "0x72a57b21",
+            "0x72b3f89d",
+            "0x97c364b1",
+            "0xa37d39b1"
+          ]
+        }
+      },
+      "analysisResourceEntries": 13,
+      "analysisResourceBytes": 26922,
+      "nativeTargets": {
+        "aarch64-linux": {
+          "libraryBytes": 200480,
+          "wholeLibraryExecutableTotals": {
+            "bytes": 12068,
+            "instructions": 3017,
+            "directConditionalBranches": 269,
+            "directUnconditionalBranches": 85,
+            "indirectBranches": 9,
+            "directCalls": 21,
+            "indirectCalls": 277,
+            "blockLeaderEstimate": 468
+          },
+          "executableSections": {
+            ".init": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".plt": {
+              "bytes": 128,
+              "instructions": 32,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 7,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 8
+            },
+            ".text": {
+              "bytes": 4980,
+              "instructions": 1245,
+              "directConditionalBranches": 117,
+              "directUnconditionalBranches": 36,
+              "indirectBranches": 2,
+              "directCalls": 9,
+              "indirectCalls": 110,
+              "blockLeaderEstimate": 214
+            },
+            ".bf6d8ca": {
+              "bytes": 1996,
+              "instructions": 499,
+              "directConditionalBranches": 49,
+              "directUnconditionalBranches": 17,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 59,
+              "blockLeaderEstimate": 73
+            },
+            ".30c11a0": {
+              "bytes": 472,
+              "instructions": 118,
+              "directConditionalBranches": 10,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 10,
+              "blockLeaderEstimate": 17
+            },
+            ".777d39e": {
+              "bytes": 656,
+              "instructions": 164,
+              "directConditionalBranches": 15,
+              "directUnconditionalBranches": 4,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 15,
+              "blockLeaderEstimate": 25
+            },
+            ".1dfe03c": {
+              "bytes": 832,
+              "instructions": 208,
+              "directConditionalBranches": 19,
+              "directUnconditionalBranches": 6,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 21,
+              "blockLeaderEstimate": 29
+            },
+            ".dd0bb24": {
+              "bytes": 804,
+              "instructions": 201,
+              "directConditionalBranches": 16,
+              "directUnconditionalBranches": 4,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 17,
+              "blockLeaderEstimate": 25
+            },
+            ".6c6c893": {
+              "bytes": 1376,
+              "instructions": 344,
+              "directConditionalBranches": 33,
+              "directUnconditionalBranches": 8,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 30,
+              "blockLeaderEstimate": 47
+            },
+            ".2cff109": {
+              "bytes": 12,
+              "instructions": 3,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".9defccc": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".68ea23b": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".a2328c8": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".898036d": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".c942784": {
+              "bytes": 540,
+              "instructions": 135,
+              "directConditionalBranches": 10,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 2,
+              "indirectCalls": 15,
+              "blockLeaderEstimate": 17
+            },
+            ".b6deedc": {
+              "bytes": 12,
+              "instructions": 3,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".077a03b": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".572eba5": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".0252df2": {
+              "bytes": 40,
+              "instructions": 10,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".bc88df6": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".da4bad7": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".fini": {
+              "bytes": 24,
+              "instructions": 6,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            }
+          },
+          "decodedSectionTransfers": [
+            {
+              "sourceSection": ".init",
+              "targetSection": ".text",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".68ea23b",
+              "targetSection": ".9defccc",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".a2328c8",
+              "targetSection": ".2cff109",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".898036d",
+              "targetSection": ".a2328c8",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".c942784",
+              "targetSection": ".898036d",
+              "edgeOffset": 248,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".077a03b",
+              "targetSection": ".b6deedc",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".572eba5",
+              "targetSection": ".077a03b",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".0252df2",
+              "targetSection": ".572eba5",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".bc88df6",
+              "targetSection": ".68ea23b",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".da4bad7",
+              "targetSection": ".bc88df6",
+              "edgeOffset": 4,
+              "kind": "branch"
+            }
+          ],
+          "symbols": {
+            "definedExportNames": [
+              "Java_dev_nativeobfuscator_runtime_Runtimedca4ad09330b3d3a4ab16c07335fc849_registerBoundV1"
+            ],
+            "namedStaticCodeSymbols": []
+          },
+          "integerLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 128,
+            "distinctFixtureLiteralsSeen": 0,
+            "matchedLiteralOccurrences": {},
+            "missingFixtureLiterals": [
+              "0x13271953",
+              "0x29abf15d",
+              "0x72a57b21",
+              "0x72b3f89d",
+              "0x97c364b1",
+              "0xa37d39b1"
+            ]
+          },
+          "moveWideLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 8,
+            "distinctFixtureLiteralsSeen": 5,
+            "matchedLiteralOccurrences": {
+              "0x29abf15d": 1,
+              "0x72a57b21": 1,
+              "0x72b3f89d": 2,
+              "0x97c364b1": 1,
+              "0xa37d39b1": 2
+            },
+            "missingFixtureLiterals": [
+              "0x13271953"
+            ]
+          },
+          "detectableUtilitySections": {
+            ".bf6d8ca": 1996,
+            ".30c11a0": 472,
+            ".1dfe03c": 832,
+            ".6c6c893": 1376,
+            ".777d39e": 656,
+            ".dd0bb24": 804
+          },
+          "decodedHelperTransfers": [
+            {
+              "sourceSection": ".68ea23b",
+              "targetSection": ".9defccc",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".a2328c8",
+              "targetSection": ".2cff109",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".898036d",
+              "targetSection": ".a2328c8",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".c942784",
+              "targetSection": ".898036d",
+              "edgeOffset": 248,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".077a03b",
+              "targetSection": ".b6deedc",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".572eba5",
+              "targetSection": ".077a03b",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".0252df2",
+              "targetSection": ".572eba5",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".bc88df6",
+              "targetSection": ".68ea23b",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".da4bad7",
+              "targetSection": ".bc88df6",
+              "edgeOffset": 4,
+              "kind": "branch"
+            }
+          ],
+          "verifiedHelperEvidence": [
+            {
+              "root": "method_4d058d0f9ba58e86245348225f21a849cd77faf0c24ee5049d1a675ff2e3b6224ab4daa7b5a665ef0d8ed4956c90d7acc6d33901e0eb00e6e7cbfa91edb7e8df756356d41c7c028a9ea0bb2500af42ddbc61b6844ae69ab90b63e3686a7c04223f395d1a1bad189d1c00b68c0027a735a2f757769de9545bc254c34a1b0ffe8e14115902d4e37f48e5aa3f9cc62a485b23a11",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 540,
+              "helperBytes": 28,
+              "edgeOffset": 248,
+              "edges": [
+                {
+                  "sourceSection": ".c942784",
+                  "targetSection": ".898036d",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the root entry",
+                  "sourceBytes": 540,
+                  "targetBytes": 28,
+                  "edgeOffset": 248
+                },
+                {
+                  "sourceSection": ".898036d",
+                  "targetSection": ".a2328c8",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 28,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".a2328c8",
+                  "targetSection": ".2cff109",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 12,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_3ea4657aa491bf7a838e409ac7bd64fb318b9e4af67440249b4ee969ca912bd8c4542bf527b33f91ad1fcf2a17020e998f9665f85036c97ff66530733e343ae973f32f8a778b357beb035bcdccddcc16730d00da27792c0d4b51dbb728bb7d80fb4cf10c3f9282a8126d8b4a6401d4741baf026cb12a123f455eb8fc3aa978c2a6d2e5e01b8b385035b4195cfc0ca83f56f0f",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 8,
+              "helperBytes": 16,
+              "edgeOffset": 4,
+              "edges": [
+                {
+                  "sourceSection": ".da4bad7",
+                  "targetSection": ".bc88df6",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 8,
+                  "targetBytes": 16,
+                  "edgeOffset": 4
+                },
+                {
+                  "sourceSection": ".bc88df6",
+                  "targetSection": ".68ea23b",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 16,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".68ea23b",
+                  "targetSection": ".9defccc",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 16,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_2a9e3cf23449b650b899a5152c2293424f0239416843ce59f8d5970bc2402fc92f1da0618ffd453099168ea51ba468692fdaaff1345a6fab26de687bf970a456fc014f7b40602b3ddb53602e295ffa0fce0795c67b1b846cf7077e67d94162f5d1b5267f74d138cb5b5cb58fe9f9fba0ec1acac6c0b70c06852e5e86dfd000e7cfa84c2af49e3063b5199637fbec49d29fa03",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 40,
+              "helperBytes": 28,
+              "edgeOffset": 36,
+              "edges": [
+                {
+                  "sourceSection": ".0252df2",
+                  "targetSection": ".572eba5",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 40,
+                  "targetBytes": 28,
+                  "edgeOffset": 36
+                },
+                {
+                  "sourceSection": ".572eba5",
+                  "targetSection": ".077a03b",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 28,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".077a03b",
+                  "targetSection": ".b6deedc",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 12,
+                  "edgeOffset": 12
+                }
+              ]
+            }
+          ],
+          "verifiedHelperEdges": 9
+        }
+      },
+      "analysisPlan": {
+        "analysisResistance": "maximum",
+        "analysisSeed": "0",
+        "resourceBudget": 1048576,
+        "entryBudget": 128,
+        "status": "packaged",
+        "binding": "native-registration",
+        "resourceBytes": 26922,
+        "resourceEntries": 13,
+        "selectedApplicationMethods": 7,
+        "nativeHelperMethods": 3,
+        "nativeHelperFunctions": 9,
+        "nativeMethodLimit": 8,
+        "nativeHelpersPerMethod": 3,
+        "generatedUtilityMethods": 6,
+        "utilityCatalogIncluded": false,
+        "utilitySections": {
+          "C0d0d8b3d8b#m58b9d150a2(II)I": ".bf6d8ca",
+          "C3749adafee#ma52c42897f([BB)I": ".30c11a0",
+          "C4705ecbe57#m55adaa8948([B[S)I": ".1dfe03c",
+          "C4dca72f1f6#m24b46ec147([BI[BII)I": ".6c6c893",
+          "C76688dd1a3#m14b8299f8d([SI)D": ".777d39e",
+          "C7a7db11c50#m437ad70cf4([III)J": ".dd0bb24"
+        },
+        "plannedLlvmSites": 8,
+        "llvmStatus": "no-llvm-build-configured"
+      },
+      "methodSelection": {
+        "applicationCounts": {
+          "native-helper-skipped": 4,
+          "selected": 7,
+          "native-helper-planned": 3,
+          "excluded": 1
+        },
+        "generatedUtilityCount": 6,
+        "eligibleApplicationCoveragePercent": 100.0,
+        "requestedApplicationCoveragePercent": 100.0,
+        "decisions": [
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 9,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 9,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 12,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 12,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a terminal integer return",
+            "instructions": 20,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 20,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 4,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 4,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 10,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 23,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 23,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a straight-line integer expression over arguments and constants",
+            "instructions": 10,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#excluded(I)I",
+            "result": "excluded",
+            "reason": "matched --exclude"
+          },
+          {
+            "method": "C4dca72f1f6#m24b46ec147([BI[BII)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 94,
+            "branches": 14,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C4dca72f1f6#m24b46ec147([BI[BII)I",
+            "result": "analysis-utility",
+            "reason": "window-copy",
+            "instructions": 94,
+            "branches": 14
+          },
+          {
+            "method": "C76688dd1a3#m14b8299f8d([SI)D",
+            "result": "selected",
+            "reason": "",
+            "instructions": 58,
+            "branches": 5,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C76688dd1a3#m14b8299f8d([SI)D",
+            "result": "analysis-utility",
+            "reason": "sample-variance",
+            "instructions": 58,
+            "branches": 5
+          },
+          {
+            "method": "C7a7db11c50#m437ad70cf4([III)J",
+            "result": "selected",
+            "reason": "",
+            "instructions": 79,
+            "branches": 10,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C7a7db11c50#m437ad70cf4([III)J",
+            "result": "analysis-utility",
+            "reason": "trimmed-sum",
+            "instructions": 79,
+            "branches": 10
+          },
+          {
+            "method": "C4705ecbe57#m55adaa8948([B[S)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 50,
+            "branches": 7,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C4705ecbe57#m55adaa8948([B[S)I",
+            "result": "analysis-utility",
+            "reason": "bucket-counts",
+            "instructions": 50,
+            "branches": 7
+          },
+          {
+            "method": "C3749adafee#ma52c42897f([BB)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 35,
+            "branches": 5,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C3749adafee#ma52c42897f([BB)I",
+            "result": "analysis-utility",
+            "reason": "longest-run",
+            "instructions": 35,
+            "branches": 5
+          },
+          {
+            "method": "C0d0d8b3d8b#m58b9d150a2(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 66,
+            "branches": 4,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C0d0d8b3d8b#m58b9d150a2(II)I",
+            "result": "analysis-utility",
+            "reason": "cursor-transition",
+            "instructions": 66,
+            "branches": 4
+          }
+        ]
+      },
+      "startup": {
+        "processMs": {
+          "median": 52.835261,
+          "samples": [
+            53.329023,
+            53.014224,
+            49.377929,
+            54.921895,
+            52.872221,
+            51.577607,
+            52.582047,
+            57.673085,
+            55.960336,
+            50.893339,
+            51.44902,
+            54.140542,
+            50.095738,
+            50.511164,
+            52.258497,
+            52.043075,
+            53.885744,
+            52.835261,
+            55.69008,
+            51.696067,
+            53.423275
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 31.49471,
+          "samples": [
+            31.49471,
+            31.247329,
+            30.311599,
+            32.431983,
+            32.66878,
+            31.817634,
+            32.300729,
+            30.921613,
+            33.757306,
+            31.54117,
+            30.714233,
+            33.069456,
+            30.779527,
+            30.393434,
+            31.248746,
+            30.939072,
+            33.316379,
+            31.457126,
+            33.067789,
+            31.099117,
+            31.887845
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 4.026707649230957,
+          "updatesPerSecond": 248341843.29001027,
+          "forkMedianNsPerUpdate": [
+            4.029171943664551,
+            4.026707649230957,
+            4.026628494262695,
+            4.026350021362305,
+            4.028059005737305,
+            4.029807090759277,
+            4.026111602783203
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "per_call": {
+          "medianNsPerUpdate": 4.697434425354004,
+          "updatesPerSecond": 212882162.78285542,
+          "forkMedianNsPerUpdate": [
+            4.697434425354004,
+            4.694851875305176,
+            4.696799278259277,
+            4.6966400146484375,
+            4.702242851257324,
+            4.6983489990234375,
+            4.697872161865234
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.386357307434082,
+          "updatesPerSecond": 721314768.3051742,
+          "forkMedianNsPerUpdate": [
+            1.386556625366211,
+            1.386357307434082,
+            1.3856430053710938,
+            1.385284423828125,
+            1.387430191040039,
+            1.3868741989135742,
+            1.385880470275879
+          ],
+          "protectedCallsPerUpdate": 0.03125
+        },
+        "perCallToBatchedTimeRatio": 3.388328824152972
+      },
+      "overheadAgainstNativeOff": {
+        "firstInvocationIncreaseMs": 9.593812,
+        "steadyStateIncreasePercent": {
+          "step": 33.30305662187038,
+          "per_call": 41.696788445434294,
+          "batched_32": 0.04012062337677147
+        }
+      }
+    },
+    "balanced-42": {
+      "analysisProfile": "balanced",
+      "analysisSeed": 42,
+      "protectMs": 357.967503,
+      "jarBytes": 25511,
+      "jarSha256": "63044f9df8e69212b175988d495a9cfe96d074105519e675a74e4fa781334bef",
+      "javaKernel": {
+        "kernelClassInstructions": 36,
+        "kernelClassBranchInstructions": 0,
+        "kernelClassInvokeInstructions": 2,
+        "nativeMethodNames": [
+          "accumulate",
+          "arrayUpdate",
+          "batch",
+          "conditional",
+          "mix",
+          "retainedWithMonitor",
+          "step"
+        ],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 2,
+          "distinctFixtureLiteralsSeen": 0,
+          "matchedLiteralOccurrences": {},
+          "missingFixtureLiterals": [
+            "0x13271953",
+            "0x29abf15d",
+            "0x72a57b21",
+            "0x72b3f89d",
+            "0x97c364b1",
+            "0xa37d39b1"
+          ]
+        }
+      },
+      "analysisResourceEntries": 5,
+      "analysisResourceBytes": 2290,
+      "nativeTargets": {
+        "aarch64-linux": {
+          "libraryBytes": 199600,
+          "wholeLibraryExecutableTotals": {
+            "bytes": 7064,
+            "instructions": 1766,
+            "directConditionalBranches": 150,
+            "directUnconditionalBranches": 46,
+            "indirectBranches": 9,
+            "directCalls": 13,
+            "indirectCalls": 166,
+            "blockLeaderEstimate": 277
+          },
+          "executableSections": {
+            ".init": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".plt": {
+              "bytes": 128,
+              "instructions": 32,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 7,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 8
+            },
+            ".text": {
+              "bytes": 5196,
+              "instructions": 1299,
+              "directConditionalBranches": 114,
+              "directUnconditionalBranches": 35,
+              "indirectBranches": 2,
+              "directCalls": 10,
+              "indirectCalls": 125,
+              "blockLeaderEstimate": 210
+            },
+            ".97dc1a6": {
+              "bytes": 784,
+              "instructions": 196,
+              "directConditionalBranches": 17,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 20,
+              "blockLeaderEstimate": 24
+            },
+            ".09a4a2e": {
+              "bytes": 832,
+              "instructions": 208,
+              "directConditionalBranches": 19,
+              "directUnconditionalBranches": 6,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 21,
+              "blockLeaderEstimate": 29
+            },
+            ".799f8ed": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".1fa9c63": {
+              "bytes": 40,
+              "instructions": 10,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".bc30968": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".504295b": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".fini": {
+              "bytes": 24,
+              "instructions": 6,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            }
+          },
+          "decodedSectionTransfers": [
+            {
+              "sourceSection": ".init",
+              "targetSection": ".text",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".1fa9c63",
+              "targetSection": ".799f8ed",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".504295b",
+              "targetSection": ".bc30968",
+              "edgeOffset": 12,
+              "kind": "branch"
+            }
+          ],
+          "symbols": {
+            "definedExportNames": [
+              "Java_dev_nativeobfuscator_runtime_Runtimeedde8cff87c8c44c609bb843ebccff5e_registerBoundV1"
+            ],
+            "namedStaticCodeSymbols": []
+          },
+          "integerLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 102,
+            "distinctFixtureLiteralsSeen": 0,
+            "matchedLiteralOccurrences": {},
+            "missingFixtureLiterals": [
+              "0x13271953",
+              "0x29abf15d",
+              "0x72a57b21",
+              "0x72b3f89d",
+              "0x97c364b1",
+              "0xa37d39b1"
+            ]
+          },
+          "moveWideLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 6,
+            "distinctFixtureLiteralsSeen": 6,
+            "matchedLiteralOccurrences": {
+              "0x13271953": 1,
+              "0x29abf15d": 1,
+              "0x72a57b21": 2,
+              "0x72b3f89d": 1,
+              "0x97c364b1": 1,
+              "0xa37d39b1": 2
+            },
+            "missingFixtureLiterals": []
+          },
+          "detectableUtilitySections": {
+            ".97dc1a6": 784,
+            ".09a4a2e": 832
+          },
+          "decodedHelperTransfers": [
+            {
+              "sourceSection": ".1fa9c63",
+              "targetSection": ".799f8ed",
+              "edgeOffset": 36,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".504295b",
+              "targetSection": ".bc30968",
+              "edgeOffset": 12,
+              "kind": "branch"
+            }
+          ],
+          "verifiedHelperEvidence": [
+            {
+              "root": "method_5c0c2960c523b582d53683c69e69fcf68a582b5d360ef346e27836ed7b54e2ffd78f673c731a77367c1ace010589d73370d12f327fc28dcb9e6af36f32277cb57eeac1ae5fc46da42d592979880f4a68818e4dd8ada1f53b5f1c0b408a46394fccc39deabde1ba95cc86915533f56c531f78e3c95dc131e62af2c572dc0797b35546323f10c0879145c055f4b996ea75da7bc",
+              "status": "verified",
+              "reason": "direct tail branch to the helper is statically reachable from the root entry",
+              "rootBytes": 16,
+              "helperBytes": 8,
+              "edgeOffset": 12,
+              "edges": [
+                {
+                  "sourceSection": ".504295b",
+                  "targetSection": ".bc30968",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 8,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_772b122f2beb652f364ebe375797793afe486992347e96ebc71708c00dd9ce038b27a9f9d56bca517c8727751b743182309c8df5f717cdd765991c6d4bdeace4195cd011fb0e70345017febfd8666f6d44e15bf895228d4a078994ea1e41a0d1f449dbcef1d4f55a3d3db821114b8619cd203511c84c3a225213ae582322916eea38493a2f53e4a9fd424a2d51764c69ea261",
+              "status": "verified",
+              "reason": "direct tail branch to the helper is statically reachable from the root entry",
+              "rootBytes": 40,
+              "helperBytes": 8,
+              "edgeOffset": 36,
+              "edges": [
+                {
+                  "sourceSection": ".1fa9c63",
+                  "targetSection": ".799f8ed",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 40,
+                  "targetBytes": 8,
+                  "edgeOffset": 36
+                }
+              ]
+            }
+          ],
+          "verifiedHelperEdges": 2
+        }
+      },
+      "analysisPlan": {
+        "analysisResistance": "balanced",
+        "analysisSeed": "42",
+        "resourceBudget": 262144,
+        "entryBudget": 32,
+        "status": "packaged",
+        "binding": "native-registration",
+        "resourceBytes": 2290,
+        "resourceEntries": 5,
+        "selectedApplicationMethods": 7,
+        "nativeHelperMethods": 2,
+        "nativeHelperFunctions": 2,
+        "nativeMethodLimit": 4,
+        "nativeHelpersPerMethod": 1,
+        "generatedUtilityMethods": 2,
+        "utilityCatalogIncluded": false,
+        "utilitySections": {
+          "Cecb4331fc8#m722c325102([S[II)I": ".97dc1a6",
+          "Cfc040d8835#m1b2cc44db0([B[S)I": ".09a4a2e"
+        },
+        "plannedLlvmSites": 2,
+        "llvmStatus": "no-llvm-build-configured"
+      },
+      "methodSelection": {
+        "applicationCounts": {
+          "native-helper-skipped": 5,
+          "selected": 7,
+          "native-helper-planned": 2,
+          "excluded": 1
+        },
+        "generatedUtilityCount": 2,
+        "eligibleApplicationCoveragePercent": 100.0,
+        "requestedApplicationCoveragePercent": 100.0,
+        "decisions": [
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 9,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 9,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 12,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 12,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a terminal integer return",
+            "instructions": 20,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 20,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "native-helper-planned",
+            "reason": "1 helpers for a wrapping operation in the return value",
+            "instructions": 4,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 4,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "native-helper-planned",
+            "reason": "1 helpers for a wrapping operation in the return value",
+            "instructions": 10,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 23,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 23,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a straight-line integer expression over arguments and constants",
+            "instructions": 10,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#excluded(I)I",
+            "result": "excluded",
+            "reason": "matched --exclude"
+          },
+          {
+            "method": "Cfc040d8835#m1b2cc44db0([B[S)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 50,
+            "branches": 7,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cfc040d8835#m1b2cc44db0([B[S)I",
+            "result": "analysis-utility",
+            "reason": "bucket-counts",
+            "instructions": 50,
+            "branches": 7
+          },
+          {
+            "method": "Cecb4331fc8#m722c325102([S[II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 36,
+            "branches": 5,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cecb4331fc8#m722c325102([S[II)I",
+            "result": "analysis-utility",
+            "reason": "prefix-totals",
+            "instructions": 36,
+            "branches": 5
+          }
+        ]
+      },
+      "startup": {
+        "processMs": {
+          "median": 49.975026,
+          "samples": [
+            52.131578,
+            48.477407,
+            48.251319,
+            47.786808,
+            54.163501,
+            51.96199,
+            54.567594,
+            51.056677,
+            51.052677,
+            48.477449,
+            47.251128,
+            49.560767,
+            55.017605,
+            48.565493,
+            51.373059,
+            51.432352,
+            49.975026,
+            48.619286,
+            49.917775,
+            47.597886,
+            50.852255
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 29.044902,
+          "samples": [
+            31.225246,
+            29.044902,
+            28.276009,
+            28.423846,
+            27.978334,
+            28.574015,
+            31.14316,
+            28.488763,
+            30.799318,
+            28.495055,
+            28.189173,
+            29.414994,
+            34.605743,
+            29.252907,
+            29.603499,
+            31.128201,
+            30.016884,
+            28.492055,
+            28.943191,
+            28.139838,
+            30.165554
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 3.3579282760620117,
+          "updatesPerSecond": 297802668.12986946,
+          "forkMedianNsPerUpdate": [
+            3.355463981628418,
+            3.3579673767089844,
+            3.356417655944824,
+            3.3581666946411133,
+            3.3585634231567383,
+            3.356417655944824,
+            3.3579282760620117
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "per_call": {
+          "medianNsPerUpdate": 3.397585868835449,
+          "updatesPerSecond": 294326630.32082784,
+          "forkMedianNsPerUpdate": [
+            3.3974666595458984,
+            3.3973474502563477,
+            3.398897171020508,
+            3.3977842330932617,
+            3.3983802795410156,
+            3.397585868835449,
+            3.3972272872924805
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.386317253112793,
+          "updatesPerSecond": 721335608.9701917,
+          "forkMedianNsPerUpdate": [
+            1.386317253112793,
+            1.3858013153076172,
+            1.387192726135254,
+            1.387589454650879,
+            1.3871126174926758,
+            1.3862781524658203,
+            1.385960578918457
+          ],
+          "protectedCallsPerUpdate": 0.03125
+        },
+        "perCallToBatchedTimeRatio": 2.450799671724937
+      },
+      "overheadAgainstNativeOff": {
+        "firstInvocationIncreaseMs": 7.144003999999999,
+        "steadyStateIncreasePercent": {
+          "step": 11.163298185196858,
+          "per_call": 2.4872222767203134,
+          "batched_32": 0.03723028687276919
+        }
+      }
+    },
+    "maximum-42": {
+      "analysisProfile": "maximum",
+      "analysisSeed": 42,
+      "protectMs": 452.254754,
+      "jarBytes": 40400,
+      "jarSha256": "6f53a988a3481404309663757bc38879511c6c0bb622fef137c6645e8f74ad75",
+      "javaKernel": {
+        "kernelClassInstructions": 36,
+        "kernelClassBranchInstructions": 0,
+        "kernelClassInvokeInstructions": 2,
+        "nativeMethodNames": [
+          "accumulate",
+          "arrayUpdate",
+          "batch",
+          "conditional",
+          "mix",
+          "retainedWithMonitor",
+          "step"
+        ],
+        "integerLiteralRecall": {
+          "fixtureLiteralCount": 6,
+          "distinctImmediateCandidates": 2,
+          "distinctFixtureLiteralsSeen": 0,
+          "matchedLiteralOccurrences": {},
+          "missingFixtureLiterals": [
+            "0x13271953",
+            "0x29abf15d",
+            "0x72a57b21",
+            "0x72b3f89d",
+            "0x97c364b1",
+            "0xa37d39b1"
+          ]
+        }
+      },
+      "analysisResourceEntries": 13,
+      "analysisResourceBytes": 26922,
+      "nativeTargets": {
+        "aarch64-linux": {
+          "libraryBytes": 200480,
+          "wholeLibraryExecutableTotals": {
+            "bytes": 11112,
+            "instructions": 2778,
+            "directConditionalBranches": 251,
+            "directUnconditionalBranches": 73,
+            "indirectBranches": 9,
+            "directCalls": 22,
+            "indirectCalls": 245,
+            "blockLeaderEstimate": 439
+          },
+          "executableSections": {
+            ".init": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".plt": {
+              "bytes": 128,
+              "instructions": 32,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 7,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 8
+            },
+            ".text": {
+              "bytes": 4980,
+              "instructions": 1245,
+              "directConditionalBranches": 117,
+              "directUnconditionalBranches": 36,
+              "indirectBranches": 2,
+              "directCalls": 9,
+              "indirectCalls": 110,
+              "blockLeaderEstimate": 214
+            },
+            ".09a4a2e": {
+              "bytes": 520,
+              "instructions": 130,
+              "directConditionalBranches": 13,
+              "directUnconditionalBranches": 4,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 12,
+              "blockLeaderEstimate": 22
+            },
+            ".73585a3": {
+              "bytes": 784,
+              "instructions": 196,
+              "directConditionalBranches": 17,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 20,
+              "blockLeaderEstimate": 24
+            },
+            ".994a783": {
+              "bytes": 776,
+              "instructions": 194,
+              "directConditionalBranches": 21,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 17,
+              "blockLeaderEstimate": 32
+            },
+            ".97dc1a6": {
+              "bytes": 892,
+              "instructions": 223,
+              "directConditionalBranches": 21,
+              "directUnconditionalBranches": 6,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 20,
+              "blockLeaderEstimate": 33
+            },
+            ".e04bab0": {
+              "bytes": 832,
+              "instructions": 208,
+              "directConditionalBranches": 19,
+              "directUnconditionalBranches": 6,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 21,
+              "blockLeaderEstimate": 29
+            },
+            ".49b611e": {
+              "bytes": 1376,
+              "instructions": 344,
+              "directConditionalBranches": 33,
+              "directUnconditionalBranches": 8,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 30,
+              "blockLeaderEstimate": 47
+            },
+            ".2831287": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".20a1f07": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".799f8ed": {
+              "bytes": 12,
+              "instructions": 3,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".1fa9c63": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".b1e7cf2": {
+              "bytes": 16,
+              "instructions": 4,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".8d16a6a": {
+              "bytes": 8,
+              "instructions": 2,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".bc30968": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".504295b": {
+              "bytes": 540,
+              "instructions": 135,
+              "directConditionalBranches": 10,
+              "directUnconditionalBranches": 3,
+              "indirectBranches": 0,
+              "directCalls": 2,
+              "indirectCalls": 15,
+              "blockLeaderEstimate": 17
+            },
+            ".e6cb70e": {
+              "bytes": 12,
+              "instructions": 3,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".0b62dc0": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".a10ac52": {
+              "bytes": 28,
+              "instructions": 7,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 1,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".29eef0c": {
+              "bytes": 40,
+              "instructions": 10,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 1,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            },
+            ".fini": {
+              "bytes": 24,
+              "instructions": 6,
+              "directConditionalBranches": 0,
+              "directUnconditionalBranches": 0,
+              "indirectBranches": 0,
+              "directCalls": 0,
+              "indirectCalls": 0,
+              "blockLeaderEstimate": 1
+            }
+          },
+          "decodedSectionTransfers": [
+            {
+              "sourceSection": ".init",
+              "targetSection": ".text",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".20a1f07",
+              "targetSection": ".2831287",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".1fa9c63",
+              "targetSection": ".799f8ed",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".b1e7cf2",
+              "targetSection": ".20a1f07",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".8d16a6a",
+              "targetSection": ".b1e7cf2",
+              "edgeOffset": 4,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".bc30968",
+              "targetSection": ".1fa9c63",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".504295b",
+              "targetSection": ".bc30968",
+              "edgeOffset": 248,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".0b62dc0",
+              "targetSection": ".e6cb70e",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".a10ac52",
+              "targetSection": ".0b62dc0",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".29eef0c",
+              "targetSection": ".a10ac52",
+              "edgeOffset": 36,
+              "kind": "branch"
+            }
+          ],
+          "symbols": {
+            "definedExportNames": [
+              "Java_dev_nativeobfuscator_runtime_Runtime3b3374d052ddfd200a8e8f610b2b2c15_registerBoundV1"
+            ],
+            "namedStaticCodeSymbols": []
+          },
+          "integerLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 127,
+            "distinctFixtureLiteralsSeen": 0,
+            "matchedLiteralOccurrences": {},
+            "missingFixtureLiterals": [
+              "0x13271953",
+              "0x29abf15d",
+              "0x72a57b21",
+              "0x72b3f89d",
+              "0x97c364b1",
+              "0xa37d39b1"
+            ]
+          },
+          "moveWideLiteralRecall": {
+            "fixtureLiteralCount": 6,
+            "distinctImmediateCandidates": 8,
+            "distinctFixtureLiteralsSeen": 5,
+            "matchedLiteralOccurrences": {
+              "0x29abf15d": 1,
+              "0x72a57b21": 2,
+              "0x72b3f89d": 1,
+              "0x97c364b1": 1,
+              "0xa37d39b1": 2
+            },
+            "missingFixtureLiterals": [
+              "0x13271953"
+            ]
+          },
+          "detectableUtilitySections": {
+            ".97dc1a6": 892,
+            ".09a4a2e": 520,
+            ".994a783": 776,
+            ".73585a3": 784,
+            ".49b611e": 1376,
+            ".e04bab0": 832
+          },
+          "decodedHelperTransfers": [
+            {
+              "sourceSection": ".20a1f07",
+              "targetSection": ".2831287",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".1fa9c63",
+              "targetSection": ".799f8ed",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".b1e7cf2",
+              "targetSection": ".20a1f07",
+              "edgeOffset": 12,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".8d16a6a",
+              "targetSection": ".b1e7cf2",
+              "edgeOffset": 4,
+              "kind": "branch"
+            },
+            {
+              "sourceSection": ".bc30968",
+              "targetSection": ".1fa9c63",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".504295b",
+              "targetSection": ".bc30968",
+              "edgeOffset": 248,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".0b62dc0",
+              "targetSection": ".e6cb70e",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".a10ac52",
+              "targetSection": ".0b62dc0",
+              "edgeOffset": 12,
+              "kind": "call"
+            },
+            {
+              "sourceSection": ".29eef0c",
+              "targetSection": ".a10ac52",
+              "edgeOffset": 36,
+              "kind": "branch"
+            }
+          ],
+          "verifiedHelperEvidence": [
+            {
+              "root": "method_4ca4fc6f34105177d8189a1d8008cbf039d3863cc0dd977cb082bdb57505b396a7c258d93ed967bf7d79d923cd4df004a0f4505013529891d6aa6719e18aebcfc2fc0e89863538fff6b9f5e6abc625751c3183c8738690048ad982c5a715fc24fd5d57667a6389c7785edf2d50c9110f36f33f7b5cce8bba728daffb01552ba2e9b6aa6769b43c76506360fd2c549c7b8d3f4",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 540,
+              "helperBytes": 28,
+              "edgeOffset": 248,
+              "edges": [
+                {
+                  "sourceSection": ".504295b",
+                  "targetSection": ".bc30968",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the root entry",
+                  "sourceBytes": 540,
+                  "targetBytes": 28,
+                  "edgeOffset": 248
+                },
+                {
+                  "sourceSection": ".bc30968",
+                  "targetSection": ".1fa9c63",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 28,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".1fa9c63",
+                  "targetSection": ".799f8ed",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 12,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_9c2c3767e81f1a06f96dc41142fbec320913728dcddf6b3fd58b1e417f87c06f6003228aead0dcac88028692801fa412616ccf8d65f8140a74f81cf73319a92fdd8a1a37b625b358d2567e512267e4149610d9fb6e42f36093d74902fc0563e87235e982822e9434fb0f329fc76ee0a1b965b82409e8f20425332e64a50332fdfc5ce687ce1ea196a3237e4782bdf2a82bfa8",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 8,
+              "helperBytes": 16,
+              "edgeOffset": 4,
+              "edges": [
+                {
+                  "sourceSection": ".8d16a6a",
+                  "targetSection": ".b1e7cf2",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 8,
+                  "targetBytes": 16,
+                  "edgeOffset": 4
+                },
+                {
+                  "sourceSection": ".b1e7cf2",
+                  "targetSection": ".20a1f07",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 16,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".20a1f07",
+                  "targetSection": ".2831287",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 16,
+                  "targetBytes": 16,
+                  "edgeOffset": 12
+                }
+              ]
+            },
+            {
+              "root": "method_81944adfb8c17ea856b2c8425861e8b3c7b22c97746c1ff51e1b3928653cccbe6f03fc7e21333baf9dc0b86889a5c4fc5db9803255fc9113ea2bbc95e297b8db5d6d919c9ed042b95153db85026d3333f547c193f3aa2e39c3073951cda502758317e8eb7d2ac68ed8e50986a5e4a3a6f1c0724317c89274b77e8e6bfac444c303618055724e8dd9d81c9f0f0659d7e688ff0",
+              "status": "verified",
+              "reason": "All 3 direct helper edges are statically reachable from their section entries",
+              "rootBytes": 40,
+              "helperBytes": 28,
+              "edgeOffset": 36,
+              "edges": [
+                {
+                  "sourceSection": ".29eef0c",
+                  "targetSection": ".a10ac52",
+                  "status": "verified",
+                  "reason": "direct tail branch to the helper is statically reachable from the root entry",
+                  "sourceBytes": 40,
+                  "targetBytes": 28,
+                  "edgeOffset": 36
+                },
+                {
+                  "sourceSection": ".a10ac52",
+                  "targetSection": ".0b62dc0",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 28,
+                  "edgeOffset": 12
+                },
+                {
+                  "sourceSection": ".0b62dc0",
+                  "targetSection": ".e6cb70e",
+                  "status": "verified",
+                  "reason": "direct call to the helper is statically reachable from the source helper entry",
+                  "sourceBytes": 28,
+                  "targetBytes": 12,
+                  "edgeOffset": 12
+                }
+              ]
+            }
+          ],
+          "verifiedHelperEdges": 9
+        }
+      },
+      "analysisPlan": {
+        "analysisResistance": "maximum",
+        "analysisSeed": "42",
+        "resourceBudget": 1048576,
+        "entryBudget": 128,
+        "status": "packaged",
+        "binding": "native-registration",
+        "resourceBytes": 26922,
+        "resourceEntries": 13,
+        "selectedApplicationMethods": 7,
+        "nativeHelperMethods": 3,
+        "nativeHelperFunctions": 9,
+        "nativeMethodLimit": 8,
+        "nativeHelpersPerMethod": 3,
+        "generatedUtilityMethods": 6,
+        "utilityCatalogIncluded": false,
+        "utilitySections": {
+          "C83d9230a84#m88987929c4([I[I)J": ".97dc1a6",
+          "C9fecee4a45#m346ab5543b([JJ)I": ".09a4a2e",
+          "Cc18bc01589#m80b32ee1bf([I[I)J": ".994a783",
+          "Cecb4331fc8#m722c325102([S[II)I": ".73585a3",
+          "Cf856e03277#m4268e50cf7([BI[BII)I": ".49b611e",
+          "Cfc040d8835#m1b2cc44db0([B[S)I": ".e04bab0"
+        },
+        "plannedLlvmSites": 8,
+        "llvmStatus": "no-llvm-build-configured"
+      },
+      "methodSelection": {
+        "applicationCounts": {
+          "native-helper-skipped": 4,
+          "selected": 7,
+          "native-helper-planned": 3,
+          "excluded": 1
+        },
+        "generatedUtilityCount": 6,
+        "eligibleApplicationCoveragePercent": 100.0,
+        "requestedApplicationCoveragePercent": 100.0,
+        "decisions": [
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 9,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#accumulate(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 9,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 12,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 12,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a terminal integer return",
+            "instructions": 20,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#retainedWithMonitor([II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 20,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 4,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#step(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 4,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "native-helper-planned",
+            "reason": "3 helpers for a wrapping operation in the return value",
+            "instructions": 10,
+            "branches": 0
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#mix(II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 0,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "native-helper-skipped",
+            "reason": "return value is not produced directly by a wrapping binary operation",
+            "instructions": 23,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#batch(III)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 23,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "native-helper-skipped",
+            "reason": "requires a straight-line integer expression over arguments and constants",
+            "instructions": 10,
+            "branches": 1
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#conditional(I)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 10,
+            "branches": 1,
+            "origin": "input",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "AnalysisWorkload$Kernel#excluded(I)I",
+            "result": "excluded",
+            "reason": "matched --exclude"
+          },
+          {
+            "method": "Cfc040d8835#m1b2cc44db0([B[S)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 50,
+            "branches": 7,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cfc040d8835#m1b2cc44db0([B[S)I",
+            "result": "analysis-utility",
+            "reason": "bucket-counts",
+            "instructions": 50,
+            "branches": 7
+          },
+          {
+            "method": "Cecb4331fc8#m722c325102([S[II)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 36,
+            "branches": 5,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cecb4331fc8#m722c325102([S[II)I",
+            "result": "analysis-utility",
+            "reason": "prefix-totals",
+            "instructions": 36,
+            "branches": 5
+          },
+          {
+            "method": "Cc18bc01589#m80b32ee1bf([I[I)J",
+            "result": "selected",
+            "reason": "",
+            "instructions": 71,
+            "branches": 10,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cc18bc01589#m80b32ee1bf([I[I)J",
+            "result": "analysis-utility",
+            "reason": "interval-coverage",
+            "instructions": 71,
+            "branches": 10
+          },
+          {
+            "method": "C9fecee4a45#m346ab5543b([JJ)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 42,
+            "branches": 4,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C9fecee4a45#m346ab5543b([JJ)I",
+            "result": "analysis-utility",
+            "reason": "lower-bound",
+            "instructions": 42,
+            "branches": 4
+          },
+          {
+            "method": "Cf856e03277#m4268e50cf7([BI[BII)I",
+            "result": "selected",
+            "reason": "",
+            "instructions": 94,
+            "branches": 14,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "Cf856e03277#m4268e50cf7([BI[BII)I",
+            "result": "analysis-utility",
+            "reason": "window-copy",
+            "instructions": 94,
+            "branches": 14
+          },
+          {
+            "method": "C83d9230a84#m88987929c4([I[I)J",
+            "result": "selected",
+            "reason": "",
+            "instructions": 60,
+            "branches": 8,
+            "origin": "generated",
+            "jvmBridges": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          },
+          {
+            "method": "C83d9230a84#m88987929c4([I[I)J",
+            "result": "analysis-utility",
+            "reason": "weighted-mean",
+            "instructions": 60,
+            "branches": 8
+          }
+        ]
+      },
+      "startup": {
+        "processMs": {
+          "median": 52.053868,
+          "samples": [
+            51.931573,
+            55.452074,
+            49.900525,
+            50.383411,
+            54.704472,
+            50.90534,
+            49.828606,
+            53.202645,
+            49.873399,
+            49.740854,
+            51.44727,
+            52.916305,
+            52.040576,
+            52.181829,
+            55.524242,
+            51.247807,
+            52.699675,
+            52.901638,
+            52.706133,
+            52.236997,
+            52.053868
+          ]
+        },
+        "firstInvocationMs": {
+          "median": 31.041908,
+          "samples": [
+            31.033241,
+            33.598594,
+            30.344808,
+            30.736234,
+            31.858052,
+            30.831944,
+            30.279348,
+            32.837284,
+            30.856778,
+            30.461144,
+            30.881696,
+            32.61632,
+            30.72265,
+            31.497543,
+            33.017872,
+            31.041908,
+            33.432298,
+            32.965661,
+            32.597904,
+            32.027807,
+            30.574397
+          ]
+        }
+      },
+      "steadyState": {
+        "step": {
+          "medianNsPerUpdate": 4.02718448638916,
+          "updatesPerSecond": 248312438.47401103,
+          "forkMedianNsPerUpdate": [
+            4.1168718338012695,
+            4.0265092849731445,
+            4.026548385620117,
+            4.029211044311523,
+            4.031277656555176,
+            4.025238037109375,
+            4.02718448638916
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "per_call": {
+          "medianNsPerUpdate": 4.69743537902832,
+          "updatesPerSecond": 212882119.56347406,
+          "forkMedianNsPerUpdate": [
+            4.69886589050293,
+            4.69743537902832,
+            4.69699764251709,
+            4.697434425354004,
+            4.698031425476074,
+            4.697793006896973,
+            4.697116851806641
+          ],
+          "protectedCallsPerUpdate": 1
+        },
+        "batched_32": {
+          "medianNsPerUpdate": 1.386794090270996,
+          "updatesPerSecond": 721087583.9574627,
+          "forkMedianNsPerUpdate": [
+            1.3883848190307617,
+            1.386794090270996,
+            1.3868350982666016,
+            1.3870725631713867,
+            1.3866758346557617,
+            1.386397361755371,
+            1.386397361755371
+          ],
+          "protectedCallsPerUpdate": 0.03125
+        },
+        "perCallToBatchedTimeRatio": 3.3872623282598395
+      },
+      "overheadAgainstNativeOff": {
+        "firstInvocationIncreaseMs": 9.141009999999998,
+        "steadyStateIncreasePercent": {
+          "step": 33.318842185719674,
+          "per_call": 41.69681721275187,
+          "batched_32": 0.07163905477738375
+        }
+      }
+    }
+  }
+}

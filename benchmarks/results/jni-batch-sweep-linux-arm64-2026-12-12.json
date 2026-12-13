@@ -1,0 +1,3299 @@
+{
+  "schema": 1,
+  "status": "passed",
+  "host": {
+    "platform": "Linux-7.2.12-402.asahi.fc45.aarch64+16k-aarch64-with-glibc2.44",
+    "architecture": "aarch64",
+    "pythonVersion": "3.15.0",
+    "javaVersion": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+    "nativeCompiler": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+  },
+  "sourcesSha256": {
+    "analysis-workload.java": "04e5a94bb37d9883c995b6868f16d2666b2cd0d9ae962af57ba9f21eed4baa70",
+    "comparison-workload.c": "a64f097649ae187ad9acdc81a8a0516d7289c0e866ceaf8c6c1423cd779c5fce",
+    "compare.py": "4fb0280a4fcd0a0061e36eb83a989711841b929700f0f44082989298925d74e6",
+    "workload_output.py": "9019726180458aa7b85ec84e6f76d2f19da47179043430ad5027cb8c2b651d41"
+  },
+  "distributionJarSha256": "ddbb02d0206fb8e86adf6a8a18d6388bd07b3f58517a3d7042e4a6cb4bbb098b",
+  "settings": {
+    "seeds": [
+      637,
+      2309737967
+    ],
+    "buildRuns": 5,
+    "startupRuns": 21,
+    "steadyForks": 7,
+    "warmups": 7,
+    "trials": 9,
+    "javaBatchSizes": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64,
+      128
+    ],
+    "updatesPerTrial": 1048576,
+    "gnuTime": "/usr/bin/time",
+    "llvmObjdump": null
+  },
+  "errors": [],
+  "budgetViolations": [],
+  "commonLaneChecksums": {},
+  "cases": {
+    "java-original": {
+      "name": "java-original",
+      "lane": "java",
+      "fixtureBuildMs": 1708.637082,
+      "artifact": {
+        "bytes": 4448,
+        "sha256": "28644480dcb58fea6f49684e1e63b78c7a14ab141d29727483a5cc8bb68b24eb",
+        "nativePayload": [],
+        "nativePayloadBytes": 0,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "retained"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "retained"
+            },
+            "batched_1": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_2": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_4": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_8": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_16": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_64": {
+              "method": "batch(III)I",
+              "status": "retained"
+            },
+            "batched_128": {
+              "method": "batch(III)I",
+              "status": "retained"
+            }
+          },
+          "timedPercent": 0.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [],
+          "percent": 0.0
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-2": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-3": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-4": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-5": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-6": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-7": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 75.723887,
+        "madProcessMs": 9.750026000000005,
+        "medianFirstCallMs": 0.47533,
+        "samples": [
+          {
+            "processMs": 65.428114,
+            "peakRssKiB": 42208,
+            "samplesNs": {
+              "startup": [
+                413623
+              ]
+            }
+          },
+          {
+            "processMs": 111.397718,
+            "peakRssKiB": 40688,
+            "samplesNs": {
+              "startup": [
+                178582
+              ]
+            }
+          },
+          {
+            "processMs": 71.037289,
+            "peakRssKiB": 41968,
+            "samplesNs": {
+              "startup": [
+                404248
+              ]
+            }
+          },
+          {
+            "processMs": 118.771716,
+            "peakRssKiB": 41680,
+            "samplesNs": {
+              "startup": [
+                1880114
+              ]
+            }
+          },
+          {
+            "processMs": 120.187082,
+            "peakRssKiB": 39248,
+            "samplesNs": {
+              "startup": [
+                177332
+              ]
+            }
+          },
+          {
+            "processMs": 80.95398,
+            "peakRssKiB": 40992,
+            "samplesNs": {
+              "startup": [
+                500206
+              ]
+            }
+          },
+          {
+            "processMs": 137.487564,
+            "peakRssKiB": 40288,
+            "samplesNs": {
+              "startup": [
+                783495
+              ]
+            }
+          },
+          {
+            "processMs": 81.32827,
+            "peakRssKiB": 41792,
+            "samplesNs": {
+              "startup": [
+                688496
+              ]
+            }
+          },
+          {
+            "processMs": 79.595364,
+            "peakRssKiB": 41344,
+            "samplesNs": {
+              "startup": [
+                397123
+              ]
+            }
+          },
+          {
+            "processMs": 55.057341,
+            "peakRssKiB": 41344,
+            "samplesNs": {
+              "startup": [
+                518455
+              ]
+            }
+          },
+          {
+            "processMs": 117.387849,
+            "peakRssKiB": 40544,
+            "samplesNs": {
+              "startup": [
+                378914
+              ]
+            }
+          },
+          {
+            "processMs": 69.645089,
+            "peakRssKiB": 41360,
+            "samplesNs": {
+              "startup": [
+                720954
+              ]
+            }
+          },
+          {
+            "processMs": 60.686642,
+            "peakRssKiB": 41392,
+            "samplesNs": {
+              "startup": [
+                445247
+              ]
+            }
+          },
+          {
+            "processMs": 72.856487,
+            "peakRssKiB": 40784,
+            "samplesNs": {
+              "startup": [
+                156916
+              ]
+            }
+          },
+          {
+            "processMs": 75.723887,
+            "peakRssKiB": 40624,
+            "samplesNs": {
+              "startup": [
+                475330
+              ]
+            }
+          },
+          {
+            "processMs": 59.450899,
+            "peakRssKiB": 41328,
+            "samplesNs": {
+              "startup": [
+                510831
+              ]
+            }
+          },
+          {
+            "processMs": 68.623095,
+            "peakRssKiB": 40880,
+            "samplesNs": {
+              "startup": [
+                643038
+              ]
+            }
+          },
+          {
+            "processMs": 65.973861,
+            "peakRssKiB": 40640,
+            "samplesNs": {
+              "startup": [
+                519621
+              ]
+            }
+          },
+          {
+            "processMs": 84.239253,
+            "peakRssKiB": 41744,
+            "samplesNs": {
+              "startup": [
+                764079
+              ]
+            }
+          },
+          {
+            "processMs": 80.874356,
+            "peakRssKiB": 40784,
+            "samplesNs": {
+              "startup": [
+                240540
+              ]
+            }
+          },
+          {
+            "processMs": 61.401804,
+            "peakRssKiB": 41344,
+            "samplesNs": {
+              "startup": [
+                421039
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 0.9356288909912109,
+          "per_call": 1.5077104568481445,
+          "batched_1": 1.4118671417236328,
+          "batched_2": 1.4032039642333984,
+          "batched_4": 1.4018135070800781,
+          "batched_8": 1.383296012878418,
+          "batched_16": 1.3932304382324219,
+          "batched_32": 1.3631105422973633,
+          "batched_64": 1.368077278137207,
+          "batched_128": 1.3888988494873047
+        },
+        "madNsPerUpdate": {
+          "step": 0.010172843933105469,
+          "per_call": 0.15064048767089844,
+          "batched_1": 0.05880928039550781,
+          "batched_2": 0.04514026641845703,
+          "batched_4": 0.035643577575683594,
+          "batched_8": 0.02423858642578125,
+          "batched_16": 0.012636184692382812,
+          "batched_32": 0.017960548400878906,
+          "batched_64": 0.021019935607910156,
+          "batched_128": 0.038822174072265625
+        },
+        "medianPeakRssKiB": 42768,
+        "forks": [
+          {
+            "processMs": 469.795227,
+            "peakRssKiB": 42192,
+            "samplesNs": {
+              "step": [
+                1500367,
+                1186910,
+                971203,
+                973744,
+                993786,
+                2260237,
+                975369,
+                969535,
+                2306778
+              ],
+              "per_call": [
+                5037137,
+                1852156,
+                1622865,
+                1448741,
+                2455986,
+                1937863,
+                1413617,
+                3473813,
+                1536575
+              ],
+              "batched_1": [
+                1416492,
+                1421117,
+                1471242,
+                1714490,
+                1419366,
+                1416783,
+                1430158,
+                1416200,
+                1776406
+              ],
+              "batched_2": [
+                2306153,
+                1865280,
+                1626032,
+                1439575,
+                1449116,
+                1439991,
+                1677240,
+                1434825,
+                1444866
+              ],
+              "batched_4": [
+                1470408,
+                1644699,
+                1438950,
+                1417741,
+                1469908,
+                2692193,
+                1413700,
+                1414908,
+                1513408
+              ],
+              "batched_8": [
+                1548782,
+                1412075,
+                1729407,
+                1423659,
+                1670240,
+                1503366,
+                1424075,
+                1437408,
+                1450491
+              ],
+              "batched_16": [
+                2260987,
+                2342820,
+                2040030,
+                3760311,
+                1624573,
+                3362438,
+                2627068,
+                3481854,
+                2802900
+              ],
+              "batched_32": [
+                3662270,
+                3004607,
+                2601068,
+                3163648,
+                1410575,
+                1433741,
+                1452033,
+                1678281,
+                1449450
+              ],
+              "batched_64": [
+                1512366,
+                1688865,
+                1421283,
+                1423242,
+                1437366,
+                2454569,
+                1503199,
+                1412784,
+                1684365
+              ],
+              "batched_128": [
+                1451199,
+                1483491,
+                1411700,
+                1423533,
+                1756907,
+                1472408,
+                2534693,
+                2226278,
+                2780567
+              ]
+            }
+          },
+          {
+            "processMs": 482.549652,
+            "peakRssKiB": 42176,
+            "samplesNs": {
+              "step": [
+                1005161,
+                984536,
+                976703,
+                1212867,
+                983244,
+                981078,
+                975703,
+                973452,
+                969994
+              ],
+              "per_call": [
+                1470866,
+                3263439,
+                4580181,
+                2556318,
+                1551741,
+                3498271,
+                3006857,
+                2392653,
+                2680651
+              ],
+              "batched_1": [
+                2867483,
+                1690282,
+                2245361,
+                1503450,
+                2327611,
+                1522658,
+                3376439,
+                2183071,
+                1473033
+              ],
+              "batched_2": [
+                2578484,
+                2095946,
+                1481324,
+                1506908,
+                1533366,
+                1624990,
+                1528283,
+                1484866,
+                1501616
+              ],
+              "batched_4": [
+                1561991,
+                1412992,
+                1410283,
+                1416742,
+                1412784,
+                4424933,
+                1414950,
+                1411909,
+                1411450
+              ],
+              "batched_8": [
+                2418694,
+                1414784,
+                1421908,
+                2418735,
+                1413117,
+                2425486,
+                1428158,
+                1425075,
+                1414575
+              ],
+              "batched_16": [
+                1409700,
+                2424444,
+                1410534,
+                1423575,
+                1408575,
+                2931024,
+                1462700,
+                1421950,
+                1959072
+              ],
+              "batched_32": [
+                1408491,
+                1426117,
+                1413575,
+                1413200,
+                1417700,
+                1413408,
+                1409825,
+                1413533,
+                1412825
+              ],
+              "batched_64": [
+                1412075,
+                1412492,
+                1411533,
+                1416241,
+                1419450,
+                1418950,
+                1422575,
+                1408491,
+                1409658
+              ],
+              "batched_128": [
+                1409200,
+                2961983,
+                1414533,
+                1415700,
+                1408742,
+                1429491,
+                1412325,
+                1447491,
+                1416408
+              ]
+            }
+          },
+          {
+            "processMs": 460.404741,
+            "peakRssKiB": 42224,
+            "samplesNs": {
+              "step": [
+                1025536,
+                973536,
+                2439861,
+                976786,
+                972911,
+                1532950,
+                973286,
+                969745,
+                974078
+              ],
+              "per_call": [
+                2520527,
+                1422950,
+                2389611,
+                1460200,
+                1506991,
+                1408825,
+                2806692,
+                1580949,
+                2359611
+              ],
+              "batched_1": [
+                3069815,
+                1414575,
+                2910650,
+                1886697,
+                1459158,
+                4379307,
+                1437492,
+                1559824,
+                1740282
+              ],
+              "batched_2": [
+                1574115,
+                1871906,
+                1471783,
+                1424992,
+                1939405,
+                1429450,
+                1492408,
+                1479366,
+                1440492
+              ],
+              "batched_4": [
+                2221196,
+                1423034,
+                1419283,
+                1813197,
+                1451408,
+                1422699,
+                3275064,
+                1410200,
+                2093696
+              ],
+              "batched_8": [
+                2682400,
+                1760240,
+                1414783,
+                1407158,
+                1418533,
+                1411075,
+                1452408,
+                1411617,
+                1417492
+              ],
+              "batched_16": [
+                1417117,
+                1509533,
+                2144571,
+                1450658,
+                1413533,
+                1558615,
+                1421117,
+                1670282,
+                1408533
+              ],
+              "batched_32": [
+                1770114,
+                1412325,
+                1429325,
+                1583616,
+                1412116,
+                1407866,
+                1445783,
+                1442241,
+                1424117
+              ],
+              "batched_64": [
+                1429659,
+                1436659,
+                2098363,
+                3379397,
+                1424866,
+                1431658,
+                1503824,
+                1417742,
+                1434533
+              ],
+              "batched_128": [
+                1599407,
+                1622282,
+                1662657,
+                1425950,
+                1529449,
+                1456658,
+                3743311,
+                1649198,
+                1412950
+              ]
+            }
+          },
+          {
+            "processMs": 489.62686,
+            "peakRssKiB": 42816,
+            "samplesNs": {
+              "step": [
+                1663824,
+                978744,
+                975035,
+                970411,
+                981036,
+                1991364,
+                3504146,
+                3192689,
+                971702
+              ],
+              "per_call": [
+                1408659,
+                1432116,
+                1846281,
+                1733448,
+                1508366,
+                1414575,
+                1419367,
+                1422991,
+                1413950
+              ],
+              "batched_1": [
+                1419034,
+                1425367,
+                1420075,
+                1420867,
+                1421117,
+                1467949,
+                2224070,
+                2444694,
+                1417867
+              ],
+              "batched_2": [
+                2373486,
+                1432616,
+                1423700,
+                1419158,
+                1419866,
+                1420200,
+                1444950,
+                1444867,
+                1420200
+              ],
+              "batched_4": [
+                1848531,
+                1413450,
+                1421825,
+                1596157,
+                1507283,
+                1576449,
+                1443700,
+                1411992,
+                1760782
+              ],
+              "batched_8": [
+                1660781,
+                1475075,
+                1693740,
+                1423908,
+                1409658,
+                1465116,
+                1423950,
+                1425117,
+                1503575
+              ],
+              "batched_16": [
+                1418117,
+                1420158,
+                1455533,
+                1454783,
+                1413325,
+                1425116,
+                1444534,
+                1413741,
+                1413033
+              ],
+              "batched_32": [
+                1408409,
+                1410533,
+                1413700,
+                1409076,
+                1407492,
+                1410200,
+                1410783,
+                1410492,
+                1410575
+              ],
+              "batched_64": [
+                1409575,
+                1413825,
+                1421159,
+                1422409,
+                1408450,
+                1414366,
+                1411658,
+                1410075,
+                1486824
+              ],
+              "batched_128": [
+                2436902,
+                1408617,
+                2532235,
+                1408908,
+                1411325,
+                1616074,
+                1453783,
+                1410992,
+                1415658
+              ]
+            }
+          },
+          {
+            "processMs": 406.423977,
+            "peakRssKiB": 43008,
+            "samplesNs": {
+              "step": [
+                1048952,
+                1014869,
+                1363325,
+                1009411,
+                999911,
+                1022285,
+                1024536,
+                1038536,
+                1323742
+              ],
+              "per_call": [
+                2320987,
+                1488158,
+                1475867,
+                1456283,
+                1750323,
+                1465491,
+                1447242,
+                1465116,
+                1468116
+              ],
+              "batched_1": [
+                1438075,
+                1508158,
+                1462199,
+                1462366,
+                1808364,
+                1480450,
+                1542616,
+                1476366,
+                1858947
+              ],
+              "batched_2": [
+                1488700,
+                1530991,
+                2633359,
+                1565657,
+                2257237,
+                1510574,
+                1466741,
+                1471533,
+                2372694
+              ],
+              "batched_4": [
+                1554283,
+                1521866,
+                1451617,
+                1617615,
+                2853025,
+                1569449,
+                2649318,
+                2345153,
+                1528699
+              ],
+              "batched_8": [
+                1455117,
+                1500450,
+                1482533,
+                2575235,
+                1448700,
+                2191403,
+                1473991,
+                1495074,
+                1562449
+              ],
+              "batched_16": [
+                1558074,
+                1668491,
+                1435533,
+                1436825,
+                1461991,
+                1447866,
+                1489491,
+                2354569,
+                1474158
+              ],
+              "batched_32": [
+                1463741,
+                4317808,
+                2990983,
+                1445200,
+                1475075,
+                1593116,
+                1504908,
+                1516116,
+                1464075
+              ],
+              "batched_64": [
+                1585616,
+                1441450,
+                1441575,
+                1460367,
+                1409825,
+                1427575,
+                1667240,
+                1414950,
+                1415658
+              ],
+              "batched_128": [
+                1446075,
+                1516450,
+                1492324,
+                1415367,
+                1422742,
+                1415534,
+                2550485,
+                1543574,
+                1456366
+              ]
+            }
+          },
+          {
+            "processMs": 433.436025,
+            "peakRssKiB": 43200,
+            "samplesNs": {
+              "step": [
+                975244,
+                969078,
+                1020702,
+                1084660,
+                1784365,
+                970202,
+                969786,
+                970411,
+                968994
+              ],
+              "per_call": [
+                1410450,
+                1423158,
+                1410033,
+                1410533,
+                1411742,
+                1412200,
+                1413284,
+                1407950,
+                1412367
+              ],
+              "batched_1": [
+                1644115,
+                1414950,
+                1423783,
+                1557824,
+                1552949,
+                1415533,
+                1412075,
+                1418784,
+                1413158
+              ],
+              "batched_2": [
+                1418617,
+                1426575,
+                1424033,
+                1418159,
+                1430575,
+                1424033,
+                1417658,
+                1424659,
+                1424991
+              ],
+              "batched_4": [
+                1706865,
+                3328605,
+                1957072,
+                1411617,
+                1411784,
+                1412283,
+                1414700,
+                1701365,
+                1428284
+              ],
+              "batched_8": [
+                1410492,
+                1410534,
+                2294361,
+                1411450,
+                1407825,
+                1410866,
+                1423408,
+                2294153,
+                2295570
+              ],
+              "batched_16": [
+                1460908,
+                2293861,
+                1407492,
+                2293319,
+                1410825,
+                1407866,
+                2331111,
+                1491449,
+                1411366
+              ],
+              "batched_32": [
+                1408950,
+                1411158,
+                3082232,
+                1443283,
+                2295403,
+                1408242,
+                1409492,
+                2292653,
+                1409409
+              ],
+              "batched_64": [
+                1406908,
+                1416158,
+                1407492,
+                1422908,
+                1408200,
+                1413367,
+                1412408,
+                1409034,
+                1409992
+              ],
+              "batched_128": [
+                1538450,
+                1414200,
+                1679865,
+                1413408,
+                1412950,
+                2420194,
+                1412783,
+                1409241,
+                1491408
+              ]
+            }
+          },
+          {
+            "processMs": 544.780035,
+            "peakRssKiB": 42768,
+            "samplesNs": {
+              "step": [
+                1876823,
+                2111487,
+                994702,
+                1894405,
+                1899947,
+                2789609,
+                4060018,
+                1115743,
+                4404932
+              ],
+              "per_call": [
+                2968441,
+                2373445,
+                2831817,
+                2572360,
+                1510116,
+                1468908,
+                1586615,
+                1595490,
+                1545116
+              ],
+              "batched_1": [
+                1611032,
+                1788073,
+                1690074,
+                2603443,
+                1599990,
+                3015524,
+                6777835,
+                3179064,
+                2495736
+              ],
+              "batched_2": [
+                2093737,
+                1469616,
+                1471366,
+                1503075,
+                1469699,
+                1468533,
+                1494783,
+                1527408,
+                1463908
+              ],
+              "batched_4": [
+                1679031,
+                1492408,
+                1482324,
+                2349111,
+                1487367,
+                1495325,
+                1568782,
+                1484866,
+                1452700
+              ],
+              "batched_8": [
+                1440992,
+                2307070,
+                1750990,
+                2851399,
+                1449533,
+                1448783,
+                1529199,
+                1453824,
+                1444908
+              ],
+              "batched_16": [
+                1453866,
+                1465617,
+                1504866,
+                1462366,
+                1467616,
+                1497492,
+                1511783,
+                2558443,
+                1460491
+              ],
+              "batched_32": [
+                1470491,
+                3033732,
+                1460825,
+                1556158,
+                1613449,
+                2488444,
+                1477616,
+                1449116,
+                1474324
+              ],
+              "batched_64": [
+                1441450,
+                1467950,
+                2750651,
+                1481408,
+                1465325,
+                1439450,
+                2075071,
+                2361028,
+                1433575
+              ],
+              "batched_128": [
+                3435604,
+                1543366,
+                2338486,
+                1878822,
+                1441450,
+                1957322,
+                1636698,
+                1477283,
+                1416908
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "native-obfuscator": {
+      "name": "native-obfuscator",
+      "lane": "java",
+      "build": [
+        "/home/2q9e/.cache/dawn-identity-jdk25/bin/java",
+        "-cp",
+        "/home/2q9e/projects/native-obfuscator/build/install/native-obfuscator/lib/*",
+        "dev.nativeobfuscator.Main",
+        "protect",
+        "--input",
+        "{input}",
+        "--output",
+        "{output}",
+        "--unsupported",
+        "retain",
+        "--padding",
+        "off",
+        "--include",
+        "AnalysisWorkload$Kernel#step(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#mix(II)I",
+        "--include",
+        "AnalysisWorkload$Kernel#batch(III)I",
+        "--include",
+        "AnalysisWorkload$Kernel#conditional(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#accumulate(I)I",
+        "--include",
+        "AnalysisWorkload$Kernel#arrayUpdate([III)I",
+        "--include",
+        "AnalysisWorkload$Kernel#retainedWithMonitor([II)I"
+      ],
+      "version": [
+        "/home/2q9e/.cache/dawn-identity-jdk25/bin/java",
+        "-cp",
+        "/home/2q9e/projects/native-obfuscator/build/install/native-obfuscator/lib/*",
+        "dev.nativeobfuscator.Main",
+        "--version"
+      ],
+      "limits": {
+        "minNativeCoveragePercent": 100.0,
+        "minTimedNativeCoveragePercent": 100.0
+      },
+      "toolVersion": {
+        "completed": true,
+        "output": "native-obfuscator 0.0.0-dev",
+        "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/version"
+      },
+      "buildMetrics": {
+        "attempts": [
+          {
+            "returnCode": 0,
+            "elapsedMs": 586.783745,
+            "peakRssKiB": 70400,
+            "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/build-1",
+            "number": 1,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_1": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_2": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_4": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_8": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_16": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_64": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_128": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 668.073765,
+            "peakRssKiB": 71520,
+            "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/build-2",
+            "number": 2,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_1": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_2": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_4": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_8": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_16": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_64": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_128": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 886.514726,
+            "peakRssKiB": 70592,
+            "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/build-3",
+            "number": 3,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_1": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_2": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_4": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_8": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_16": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_64": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_128": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 668.585596,
+            "peakRssKiB": 69696,
+            "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/build-4",
+            "number": 4,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_1": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_2": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_4": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_8": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_16": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_64": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_128": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          },
+          {
+            "returnCode": 0,
+            "elapsedMs": 974.369333,
+            "peakRssKiB": 69424,
+            "log": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/build-5",
+            "number": 5,
+            "success": true,
+            "jvmBridgeFootprint": {
+              "reportedMethods": 7,
+              "requestedMethods": 7,
+              "methodsWithBridges": 1,
+              "methods": {
+                "AnalysisWorkload$Kernel#accumulate(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+                  "methods": 5,
+                  "instructions": 25,
+                  "operations": {
+                    "catchEntries": 5,
+                    "constantLoads": 5,
+                    "throws": 5
+                  }
+                },
+                "AnalysisWorkload$Kernel#step(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#mix(II)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#batch(III)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                },
+                "AnalysisWorkload$Kernel#conditional(I)I": {
+                  "methods": 0,
+                  "instructions": 0,
+                  "operations": {}
+                }
+              }
+            },
+            "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+            "artifact": "/home/2q9e/projects/native-obfuscator/build/readme-extra.iKMs7C/batch/native-obfuscator/artifact.jar",
+            "coverage": {
+              "workloads": {
+                "step": {
+                  "method": "step(I)I",
+                  "status": "native"
+                },
+                "per_call": {
+                  "method": "mix(II)I",
+                  "status": "native"
+                },
+                "batched_1": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_2": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_4": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_8": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_16": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_32": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_64": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                },
+                "batched_128": {
+                  "method": "batch(III)I",
+                  "status": "native"
+                }
+              },
+              "timedPercent": 100.0,
+              "status": "measured",
+              "requestedMethods": 7,
+              "nativeMethods": [
+                "step(I)I",
+                "mix(II)I",
+                "batch(III)I",
+                "conditional(I)I",
+                "accumulate(I)I",
+                "arrayUpdate([III)I",
+                "retainedWithMonitor([II)I"
+              ],
+              "percent": 100.0
+            },
+            "semanticMatch": true
+          }
+        ],
+        "successPercent": 100.0,
+        "medianMs": 668.585596,
+        "reproducibleBytes": true,
+        "artifactAttempt": 5,
+        "minimumNativeCoveragePercent": 100.0,
+        "minimumTimedNativeCoveragePercent": 100.0
+      },
+      "artifact": {
+        "bytes": 16159,
+        "sha256": "34bfaa7afea0ea18d9406849e93993af44b7f931bca6e5b516a98b10a5255b16",
+        "nativePayload": [
+          {
+            "entry": "META-INF/native-obfuscator/Runtime0a5e92154592f7ab63751c3dd34a0a7c/aarch64-linux/libprotected.so",
+            "bytes": 67952,
+            "compressedBytes": 4792
+          }
+        ],
+        "nativePayloadBytes": 67952,
+        "coverage": {
+          "workloads": {
+            "step": {
+              "method": "step(I)I",
+              "status": "native"
+            },
+            "per_call": {
+              "method": "mix(II)I",
+              "status": "native"
+            },
+            "batched_1": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_2": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_4": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_8": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_16": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_32": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_64": {
+              "method": "batch(III)I",
+              "status": "native"
+            },
+            "batched_128": {
+              "method": "batch(III)I",
+              "status": "native"
+            }
+          },
+          "timedPercent": 100.0,
+          "status": "measured",
+          "requestedMethods": 7,
+          "nativeMethods": [
+            "step(I)I",
+            "mix(II)I",
+            "batch(III)I",
+            "conditional(I)I",
+            "accumulate(I)I",
+            "arrayUpdate([III)I",
+            "retainedWithMonitor([II)I"
+          ],
+          "percent": 100.0
+        },
+        "jvmBridgeFootprint": {
+          "reportedMethods": 7,
+          "requestedMethods": 7,
+          "methodsWithBridges": 1,
+          "methods": {
+            "AnalysisWorkload$Kernel#accumulate(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#arrayUpdate([III)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#retainedWithMonitor([II)I": {
+              "methods": 5,
+              "instructions": 25,
+              "operations": {
+                "catchEntries": 5,
+                "constantLoads": 5,
+                "throws": 5
+              }
+            },
+            "AnalysisWorkload$Kernel#step(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#mix(II)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#batch(III)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            },
+            "AnalysisWorkload$Kernel#conditional(I)I": {
+              "methods": 0,
+              "instructions": 0,
+              "operations": {}
+            }
+          }
+        }
+      },
+      "semanticMatch": true,
+      "checksums": {
+        "probe-637-1": {
+          "probe_step": "8016755280e9a000",
+          "probe_mix": "45813a60b0cbe000",
+          "probe_batch": "f370304e30d3c000",
+          "probe_conditional": "1021a2449f7d1670",
+          "probe_accumulate": "e245e4dbfca4ec00",
+          "probe_array_update": "ef0ce52d1659b800",
+          "probe_monitor_read": "ef0ce52d1659b800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "25d829c869d5c000"
+        },
+        "probe-2309737967-1": {
+          "probe_step": "b32852ec4ca9d000",
+          "probe_mix": "21c2e8d93ac1e000",
+          "probe_batch": "67565a2d2ca56000",
+          "probe_conditional": "2855387a1d7fb230",
+          "probe_accumulate": "7ce9c27982ac8000",
+          "probe_array_update": "48bd4c9913d39800",
+          "probe_monitor_read": "48bd4c9913d39800",
+          "probe_monitor_exception": "cec1cc43e925f000",
+          "probe_excluded": "b2a0d35b1c156000"
+        },
+        "startup-637-1": {
+          "startup": "13271b2e"
+        },
+        "startup-637-2": {
+          "startup": "13271b2e"
+        },
+        "startup-637-3": {
+          "startup": "13271b2e"
+        },
+        "startup-637-4": {
+          "startup": "13271b2e"
+        },
+        "startup-637-5": {
+          "startup": "13271b2e"
+        },
+        "startup-637-6": {
+          "startup": "13271b2e"
+        },
+        "startup-637-7": {
+          "startup": "13271b2e"
+        },
+        "startup-637-8": {
+          "startup": "13271b2e"
+        },
+        "startup-637-9": {
+          "startup": "13271b2e"
+        },
+        "startup-637-10": {
+          "startup": "13271b2e"
+        },
+        "startup-637-11": {
+          "startup": "13271b2e"
+        },
+        "startup-637-12": {
+          "startup": "13271b2e"
+        },
+        "startup-637-13": {
+          "startup": "13271b2e"
+        },
+        "startup-637-14": {
+          "startup": "13271b2e"
+        },
+        "startup-637-15": {
+          "startup": "13271b2e"
+        },
+        "startup-637-16": {
+          "startup": "13271b2e"
+        },
+        "startup-637-17": {
+          "startup": "13271b2e"
+        },
+        "startup-637-18": {
+          "startup": "13271b2e"
+        },
+        "startup-637-19": {
+          "startup": "13271b2e"
+        },
+        "startup-637-20": {
+          "startup": "13271b2e"
+        },
+        "startup-637-21": {
+          "startup": "13271b2e"
+        },
+        "steady-637-1": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-2": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-3": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-4": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-5": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-6": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        },
+        "steady-637-7": {
+          "step": "f338027d",
+          "per_call": "e7b8027d",
+          "batched_1": "e7b8027d",
+          "batched_2": "e7b8027d",
+          "batched_4": "e7b8027d",
+          "batched_8": "e7b8027d",
+          "batched_16": "e7b8027d",
+          "batched_32": "e7b8027d",
+          "batched_64": "e7b8027d",
+          "batched_128": "e7b8027d"
+        }
+      },
+      "startup": {
+        "medianProcessMs": 132.114262,
+        "madProcessMs": 20.777502,
+        "medianFirstCallMs": 64.691535,
+        "samples": [
+          {
+            "processMs": 190.149503,
+            "peakRssKiB": 46368,
+            "samplesNs": {
+              "startup": [
+                76041385
+              ]
+            }
+          },
+          {
+            "processMs": 130.51623,
+            "peakRssKiB": 46480,
+            "samplesNs": {
+              "startup": [
+                70749208
+              ]
+            }
+          },
+          {
+            "processMs": 122.193112,
+            "peakRssKiB": 46016,
+            "samplesNs": {
+              "startup": [
+                64691535
+              ]
+            }
+          },
+          {
+            "processMs": 215.146314,
+            "peakRssKiB": 45680,
+            "samplesNs": {
+              "startup": [
+                108124529
+              ]
+            }
+          },
+          {
+            "processMs": 119.497295,
+            "peakRssKiB": 45824,
+            "samplesNs": {
+              "startup": [
+                53679891
+              ]
+            }
+          },
+          {
+            "processMs": 146.583885,
+            "peakRssKiB": 46368,
+            "samplesNs": {
+              "startup": [
+                65234865
+              ]
+            }
+          },
+          {
+            "processMs": 180.896849,
+            "peakRssKiB": 44944,
+            "samplesNs": {
+              "startup": [
+                96469305
+              ]
+            }
+          },
+          {
+            "processMs": 135.547075,
+            "peakRssKiB": 45776,
+            "samplesNs": {
+              "startup": [
+                60161811
+              ]
+            }
+          },
+          {
+            "processMs": 146.79505,
+            "peakRssKiB": 44224,
+            "samplesNs": {
+              "startup": [
+                65008867
+              ]
+            }
+          },
+          {
+            "processMs": 132.114262,
+            "peakRssKiB": 45344,
+            "samplesNs": {
+              "startup": [
+                58704695
+              ]
+            }
+          },
+          {
+            "processMs": 124.079726,
+            "peakRssKiB": 44816,
+            "samplesNs": {
+              "startup": [
+                58122657
+              ]
+            }
+          },
+          {
+            "processMs": 111.33676,
+            "peakRssKiB": 45952,
+            "samplesNs": {
+              "startup": [
+                57700326
+              ]
+            }
+          },
+          {
+            "processMs": 104.79984,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "startup": [
+                47930717
+              ]
+            }
+          },
+          {
+            "processMs": 140.105673,
+            "peakRssKiB": 45904,
+            "samplesNs": {
+              "startup": [
+                65162324
+              ]
+            }
+          },
+          {
+            "processMs": 106.21804,
+            "peakRssKiB": 45824,
+            "samplesNs": {
+              "startup": [
+                49846831
+              ]
+            }
+          },
+          {
+            "processMs": 92.11479,
+            "peakRssKiB": 46400,
+            "samplesNs": {
+              "startup": [
+                45644981
+              ]
+            }
+          },
+          {
+            "processMs": 107.148284,
+            "peakRssKiB": 46544,
+            "samplesNs": {
+              "startup": [
+                61263638
+              ]
+            }
+          },
+          {
+            "processMs": 116.924893,
+            "peakRssKiB": 45408,
+            "samplesNs": {
+              "startup": [
+                60653475
+              ]
+            }
+          },
+          {
+            "processMs": 164.265906,
+            "peakRssKiB": 45344,
+            "samplesNs": {
+              "startup": [
+                77009879
+              ]
+            }
+          },
+          {
+            "processMs": 167.535803,
+            "peakRssKiB": 45792,
+            "samplesNs": {
+              "startup": [
+                88891267
+              ]
+            }
+          },
+          {
+            "processMs": 172.318067,
+            "peakRssKiB": 47424,
+            "samplesNs": {
+              "startup": [
+                103835762
+              ]
+            }
+          }
+        ]
+      },
+      "steady": {
+        "medianNsPerUpdate": {
+          "step": 4.205758094787598,
+          "per_call": 4.826756477355957,
+          "batched_1": 5.820041656494141,
+          "batched_2": 2.9612607955932617,
+          "batched_4": 1.8249635696411133,
+          "batched_8": 1.5833683013916016,
+          "batched_16": 1.438450813293457,
+          "batched_32": 1.3973636627197266,
+          "batched_64": 1.3815879821777344,
+          "batched_128": 1.4764385223388672
+        },
+        "madNsPerUpdate": {
+          "step": 0.33302879333496094,
+          "per_call": 0.25300025939941406,
+          "batched_1": 0.8355731964111328,
+          "batched_2": 0.5403327941894531,
+          "batched_4": 0.09413433074951172,
+          "batched_8": 0.055352210998535156,
+          "batched_16": 0.0021848678588867188,
+          "batched_32": 0.0071926116943359375,
+          "batched_64": 0.014822006225585938,
+          "batched_128": 0.05817413330078125
+        },
+        "medianPeakRssKiB": 46336,
+        "forks": [
+          {
+            "processMs": 1534.937066,
+            "peakRssKiB": 45728,
+            "samplesNs": {
+              "step": [
+                15040244,
+                20520462,
+                30522862,
+                12981382,
+                16601569,
+                14736747,
+                21818621,
+                12430177,
+                10353772
+              ],
+              "per_call": [
+                3786519,
+                3666603,
+                17507063,
+                20161506,
+                19483885,
+                11035351,
+                12501260,
+                15301493,
+                15660449
+              ],
+              "batched_1": [
+                6073547,
+                14383457,
+                6997792,
+                6102756,
+                5529801,
+                5222677,
+                6085755,
+                6917793,
+                6354670
+              ],
+              "batched_2": [
+                3140356,
+                4255475,
+                4407515,
+                2817150,
+                4445266,
+                2606735,
+                5443176,
+                4254433,
+                10940269
+              ],
+              "batched_4": [
+                1872489,
+                4325100,
+                1784698,
+                2697776,
+                3611187,
+                2525860,
+                1915572,
+                2653943,
+                2211153
+              ],
+              "batched_8": [
+                1823906,
+                1653532,
+                1614990,
+                1597490,
+                3659104,
+                1598032,
+                1602532,
+                1592616,
+                2876316
+              ],
+              "batched_16": [
+                1500408,
+                1516200,
+                1510616,
+                1506116,
+                3514188,
+                1554658,
+                1506908,
+                1521449,
+                1500533
+              ],
+              "batched_32": [
+                1457950,
+                1727032,
+                1456991,
+                1463449,
+                1463366,
+                1457367,
+                4827013,
+                3370147,
+                1517950
+              ],
+              "batched_64": [
+                2112238,
+                1733407,
+                1965155,
+                3244981,
+                1492908,
+                1445075,
+                1441742,
+                1433283,
+                2013196
+              ],
+              "batched_128": [
+                1418284,
+                1461575,
+                1438200,
+                1533325,
+                1487158,
+                2553444,
+                1464741,
+                2515110,
+                3437605
+              ]
+            }
+          },
+          {
+            "processMs": 712.126547,
+            "peakRssKiB": 46512,
+            "samplesNs": {
+              "step": [
+                4080851,
+                5621133,
+                4305099,
+                4410057,
+                3182731,
+                6464045,
+                6185047,
+                6079589,
+                4326183
+              ],
+              "per_call": [
+                7677330,
+                3766020,
+                5432302,
+                4898012,
+                5026012,
+                4607139,
+                5252511,
+                3492063,
+                3492938
+              ],
+              "batched_1": [
+                8083244,
+                7479831,
+                7030750,
+                6214588,
+                7293957,
+                4486807,
+                4347933,
+                5154886,
+                4437224
+              ],
+              "batched_2": [
+                2260695,
+                2605943,
+                3312688,
+                2231112,
+                2954232,
+                2331111,
+                2538527,
+                2274278,
+                4467599
+              ],
+              "batched_4": [
+                4056684,
+                1782156,
+                1792364,
+                1886489,
+                1913613,
+                1777448,
+                2937025,
+                2256486,
+                4953220
+              ],
+              "batched_8": [
+                4658015,
+                1783573,
+                3393979,
+                2126237,
+                1679031,
+                1714989,
+                1865447,
+                1593408,
+                1589074
+              ],
+              "batched_16": [
+                1747823,
+                1502949,
+                1502616,
+                1499199,
+                1500283,
+                1863280,
+                1502907,
+                1500741,
+                1505616
+              ],
+              "batched_32": [
+                1475617,
+                1717115,
+                1462741,
+                1760740,
+                1460200,
+                1459199,
+                1941280,
+                1463658,
+                1474992
+              ],
+              "batched_64": [
+                1658324,
+                1438700,
+                1434199,
+                1437158,
+                1430867,
+                1661532,
+                1435825,
+                1441075,
+                1435075
+              ],
+              "batched_128": [
+                1656073,
+                1565032,
+                1426533,
+                1748698,
+                2391319,
+                1434033,
+                1909155,
+                1452533,
+                1432408
+              ]
+            }
+          },
+          {
+            "processMs": 762.79579,
+            "peakRssKiB": 45552,
+            "samplesNs": {
+              "step": [
+                4292516,
+                4061392,
+                4485849,
+                4655639,
+                5116678,
+                4572640,
+                4944095,
+                4072017,
+                4065059
+              ],
+              "per_call": [
+                4370641,
+                5558217,
+                5252552,
+                5789382,
+                4616056,
+                6706127,
+                4456974,
+                5248094,
+                4580306
+              ],
+              "batched_1": [
+                4966679,
+                6030256,
+                4448015,
+                4655556,
+                5226594,
+                5358219,
+                5651967,
+                4461224,
+                5289511
+              ],
+              "batched_2": [
+                2519069,
+                2752359,
+                2528943,
+                2354486,
+                2336820,
+                2290445,
+                2310694,
+                2327903,
+                2754234
+              ],
+              "batched_4": [
+                1854364,
+                2435819,
+                2103321,
+                1979697,
+                1882947,
+                1859364,
+                1869031,
+                1930280,
+                2345111
+              ],
+              "batched_8": [
+                1667365,
+                1640699,
+                2236611,
+                1704073,
+                1739990,
+                1629323,
+                1626366,
+                2310112,
+                1713282
+              ],
+              "batched_16": [
+                1528574,
+                1609990,
+                1565825,
+                2027822,
+                1864364,
+                1698782,
+                1571658,
+                1597949,
+                1651116
+              ],
+              "batched_32": [
+                1519783,
+                1520658,
+                1510158,
+                1529199,
+                1739239,
+                1503282,
+                1508866,
+                1977072,
+                1504825
+              ],
+              "batched_64": [
+                1468699,
+                1526032,
+                1966614,
+                1483367,
+                1500741,
+                1531407,
+                1486325,
+                1555366,
+                1515907
+              ],
+              "batched_128": [
+                1782906,
+                1548158,
+                1473241,
+                1590449,
+                1500449,
+                2040363,
+                1511491,
+                1634282,
+                1450075
+              ]
+            }
+          },
+          {
+            "processMs": 716.694811,
+            "peakRssKiB": 46960,
+            "samplesNs": {
+              "step": [
+                7375498,
+                4481932,
+                4966346,
+                5168428,
+                4086060,
+                9389528,
+                10713771,
+                9019780,
+                10058190
+              ],
+              "per_call": [
+                5491384,
+                5472676,
+                5267928,
+                5351968,
+                4654014,
+                6280088,
+                4378849,
+                5255719,
+                5326511
+              ],
+              "batched_1": [
+                8136952,
+                10516855,
+                5145511,
+                6911667,
+                5331343,
+                5967714,
+                6285046,
+                7778871,
+                8838156
+              ],
+              "batched_2": [
+                4639014,
+                2229487,
+                3204273,
+                2252153,
+                3484979,
+                3127607,
+                2869941,
+                3384439,
+                3130689
+              ],
+              "batched_4": [
+                1780031,
+                1781698,
+                1847531,
+                1802614,
+                1963489,
+                1900114,
+                1814906,
+                2002030,
+                1792073
+              ],
+              "batched_8": [
+                1598949,
+                1602241,
+                1594782,
+                1620240,
+                1884864,
+                1610199,
+                1592948,
+                1626907,
+                1601449
+              ],
+              "batched_16": [
+                1509032,
+                1523949,
+                2542277,
+                1509658,
+                3305647,
+                1589074,
+                1508991,
+                1499075,
+                1500991
+              ],
+              "batched_32": [
+                1452617,
+                1462241,
+                1465242,
+                1455533,
+                1462242,
+                2338528,
+                1472117,
+                1533991,
+                1517532
+              ],
+              "batched_64": [
+                1434408,
+                1430867,
+                1774948,
+                1462741,
+                1443158,
+                1436450,
+                1448700,
+                2903649,
+                1450950
+              ],
+              "batched_128": [
+                1448742,
+                1436117,
+                3210731,
+                1586449,
+                2732484,
+                1791614,
+                1430075,
+                1726365,
+                1435117
+              ]
+            }
+          },
+          {
+            "processMs": 815.967851,
+            "peakRssKiB": 46336,
+            "samplesNs": {
+              "step": [
+                4066685,
+                4125809,
+                4134600,
+                4126309,
+                5029595,
+                4853722,
+                6079714,
+                4083101,
+                4258767
+              ],
+              "per_call": [
+                6003132,
+                5061221,
+                3493730,
+                5267511,
+                4383058,
+                4386140,
+                7389331,
+                5425926,
+                4386432
+              ],
+              "batched_1": [
+                7313707,
+                7002417,
+                4236350,
+                7029958,
+                8268493,
+                7043000,
+                5224802,
+                7443289,
+                7331456
+              ],
+              "batched_2": [
+                3290648,
+                2411861,
+                6717669,
+                2243987,
+                3137440,
+                3130524,
+                3138482,
+                4794847,
+                2234154
+              ],
+              "batched_4": [
+                1924405,
+                1860781,
+                4809263,
+                1786406,
+                1805656,
+                1948030,
+                1784031,
+                2144779,
+                3046899
+              ],
+              "batched_8": [
+                1594783,
+                1605740,
+                2611276,
+                1620740,
+                1601699,
+                1625407,
+                1594865,
+                1600574,
+                1600115
+              ],
+              "batched_16": [
+                1508116,
+                3511479,
+                1500616,
+                1500908,
+                4516140,
+                1539241,
+                1499866,
+                1501407,
+                1507241
+              ],
+              "batched_32": [
+                1467533,
+                1821156,
+                1455783,
+                1463616,
+                1463033,
+                1460200,
+                1461200,
+                1471074,
+                1465283
+              ],
+              "batched_64": [
+                1436449,
+                1435575,
+                4722555,
+                1557532,
+                1431242,
+                1437950,
+                1432534,
+                1436658,
+                1461283
+              ],
+              "batched_128": [
+                1422866,
+                1422866,
+                1422616,
+                1422574,
+                1422408,
+                1541574,
+                1429866,
+                1431658,
+                1426033
+              ]
+            }
+          },
+          {
+            "processMs": 618.882264,
+            "peakRssKiB": 46944,
+            "samplesNs": {
+              "step": [
+                3619062,
+                3404147,
+                4463849,
+                3264273,
+                4054018,
+                4437974,
+                3179189,
+                4161475,
+                4793847
+              ],
+              "per_call": [
+                4884430,
+                5671383,
+                3683395,
+                3701895,
+                5136220,
+                4062059,
+                8789615,
+                3483021,
+                3485562
+              ],
+              "batched_1": [
+                5253053,
+                5526926,
+                5956465,
+                4180975,
+                5322927,
+                5065220,
+                5129136,
+                5128887,
+                5079011
+              ],
+              "batched_2": [
+                3341272,
+                2308153,
+                2364153,
+                3147398,
+                2283570,
+                2224278,
+                2222237,
+                2224154,
+                3116981
+              ],
+              "batched_4": [
+                1825323,
+                2091780,
+                1807989,
+                1781198,
+                1776448,
+                1778322,
+                1809114,
+                2631234,
+                1792448
+              ],
+              "batched_8": [
+                2034571,
+                2475693,
+                3451313,
+                1591782,
+                2484486,
+                1593865,
+                2489985,
+                2473360,
+                2191195
+              ],
+              "batched_16": [
+                1500158,
+                1502616,
+                1500616,
+                1527074,
+                1505242,
+                1540658,
+                1519116,
+                1505616,
+                1497491
+              ],
+              "batched_32": [
+                1451408,
+                1690824,
+                1522241,
+                1599865,
+                1457700,
+                1475200,
+                1453492,
+                1455700,
+                1457075
+              ],
+              "batched_64": [
+                1433158,
+                1441450,
+                1447658,
+                1432075,
+                1434658,
+                1433283,
+                1430950,
+                1431491,
+                1432283
+              ],
+              "batched_128": [
+                1489158,
+                1507449,
+                1436117,
+                1446867,
+                1431409,
+                2215779,
+                1427491,
+                2463652,
+                1437533
+              ]
+            }
+          },
+          {
+            "processMs": 681.742727,
+            "peakRssKiB": 45440,
+            "samplesNs": {
+              "step": [
+                3265023,
+                3449771,
+                4462765,
+                3171565,
+                4077768,
+                3400563,
+                4060851,
+                5182761,
+                4072476
+              ],
+              "per_call": [
+                4383849,
+                4362140,
+                4368183,
+                4400724,
+                4630390,
+                4372891,
+                3489855,
+                5314177,
+                3527479
+              ],
+              "batched_1": [
+                5097761,
+                5071095,
+                5951049,
+                4182142,
+                5586467,
+                5086553,
+                5255136,
+                5166719,
+                5074136
+              ],
+              "batched_2": [
+                3115815,
+                2233279,
+                3105107,
+                3110231,
+                2228987,
+                2222695,
+                3118065,
+                2224987,
+                4008935
+              ],
+              "batched_4": [
+                1786615,
+                1782281,
+                3747644,
+                1797073,
+                2107112,
+                1823822,
+                1779740,
+                1791947,
+                1808906
+              ],
+              "batched_8": [
+                1637157,
+                1799448,
+                1666698,
+                1607365,
+                1612407,
+                2413569,
+                1612073,
+                1664907,
+                1660282
+              ],
+              "batched_16": [
+                1508325,
+                1514325,
+                1502991,
+                1501200,
+                1503033,
+                1535616,
+                1507116,
+                1509532,
+                1508407
+              ],
+              "batched_32": [
+                1455283,
+                1456741,
+                1455992,
+                1458324,
+                2620776,
+                3066773,
+                1638282,
+                2015404,
+                4430473
+              ],
+              "batched_64": [
+                1432200,
+                1436908,
+                1432700,
+                1433658,
+                2591734,
+                1842906,
+                1507491,
+                2690734,
+                2569235
+              ],
+              "batched_128": [
+                2092987,
+                1530449,
+                1493242,
+                1873363,
+                1470408,
+                2738151,
+                1474658,
+                1731448,
+                4195476
+              ]
+            }
+          }
+        ]
+      },
+      "relativeTo": "java-original",
+      "comparison": {
+        "artifactGrowthPercent": 263.28687050359713,
+        "startupIncreaseMs": 56.39037499999999,
+        "runtimeOverheadPercent": {
+          "step": 349.5113538373095,
+          "per_call": 220.138157524373,
+          "batched_1": 312.22304029180316,
+          "batched_2": 111.03566345831015,
+          "batched_4": 30.185902791195083,
+          "batched_8": 14.463447205118829,
+          "batched_16": 3.2457211542410658,
+          "batched_32": 2.5128644639952347,
+          "batched_64": 0.9875687767378016,
+          "batched_128": 6.302811243876882
+        },
+        "runtimeIncreaseNsPerUpdate": {
+          "step": 3.2701292037963867,
+          "per_call": 3.3190460205078125,
+          "batched_1": 4.408174514770508,
+          "batched_2": 1.5580568313598633,
+          "batched_4": 0.42315006256103516,
+          "batched_8": 0.2000722885131836,
+          "batched_16": 0.045220375061035156,
+          "batched_32": 0.03425312042236328,
+          "batched_64": 0.013510704040527344,
+          "batched_128": 0.0875396728515625
+        },
+        "peakRssOverheadPercent": 8.342686120463894
+      }
+    }
+  }
+}

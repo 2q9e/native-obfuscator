@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "example.framemeter.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["FrameMeterHudMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

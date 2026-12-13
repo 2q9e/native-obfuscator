@@ -89,6 +89,32 @@ control adapter using `--profile balanced --llvm-passes verify` and use it as `r
 for the Balanced, Aggressive, and Maximum adapters. This keeps the Clang frontend, backend,
 and link settings the same across the LLVM cases. Use the same `--seed` for each preset.
 
+### Published Linux ARM64 runs
+
+The December 12 batch and profile runs used the compiler changes through `f432db5`,
+Temurin 25.0.5.1, GCC 16.2.1, and CPUs 4–7. The profile run used LLVM 23.1.5 `llvm-objdump`
+for disassembly. Both used 21 startup samples, seven timing forks, seven warmups per fork,
+and nine measured trials of 1,048,576 updates per fork.
+
+```sh
+./gradlew installDist
+taskset -c 4-7 python3 benchmarks/compare.py --batch-sweep \
+  --output build/readme-batch-sweep --build-runs 5 --startup-runs 21 \
+  --forks 7 --warmups 7 --trials 9 --iterations 1048576 \
+  --native-limit minNativeCoveragePercent=100 --native-limit minTimedNativeCoveragePercent=100
+taskset -c 4-7 python3 benchmarks/analysis-resistance.py \
+  --llvm-objdump /path/to/llvm-objdump --startup-runs 21 \
+  --forks 7 --warmups 7 --trials 9 --iterations 1048576
+```
+
+Use CPU IDs available on the host. The analysis runner prints the location of its new
+`build/analysis-benchmark-*/summary.json` and runs the JVM control, JNI with the analysis
+profile off, and Balanced and Maximum with seeds 0 and 42. It checks that the profile's
+reported helper transfers appear in the linked binary. The literal scan matches six
+known fixture constants in JVM bytecode and ARM64 disassembly. It measures literal
+presence in the scanned artifacts. [Batch sweep report](results/jni-batch-sweep-linux-arm64-2026-12-12.json) ·
+[Analysis profile report](results/analysis-profiles-linux-arm64-2026-12-12.json)
+
 ## External adapters
 
 Use `--adapters PATH` with a JSON array. Each entry names one pinned tool configuration.
