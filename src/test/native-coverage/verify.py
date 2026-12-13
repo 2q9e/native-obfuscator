@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -208,6 +209,19 @@ with ZipFile(original) as source, ZipFile(split_input, "w") as destination, ZipF
 with ZipFile(conflicting, "w") as library:
     library.writestr(versioned_base, (work / "conflicting-dispatch.class").read_bytes())
 split_options = ["--input", split_input, "--include", "Coverage#covHierarchy*", "--unsupported", "retain", "--padding", "off"]
+damaged = work / "hierarchy-damaged-resource.jar"
+with ZipFile(dependency) as source, ZipFile(damaged, "w") as output:
+    for name in source.namelist():
+        output.writestr(name, source.read(name))
+    output.writestr("assets/payload.bin", b"validated dependency resource" * 4096)
+with ZipFile(damaged) as archive:
+    offset = archive.getinfo("assets/payload.bin").header_offset
+contents = bytearray(damaged.read_bytes())
+name_size, extra_size = struct.unpack_from("<HH", contents, offset + 26)
+contents[offset + 30 + name_size + extra_size + 65536] ^= 1
+damaged.write_bytes(contents)
+crc_rejection = run(tool + ["analyze"] + split_options + ["--hierarchy-jar", damaged], expected=1)
+assert "Entry CRC mismatch: assets/payload.bin" in crc_rejection.stderr, crc_rejection.stderr
 unresolved = run(tool + ["analyze"] + split_options)
 ambiguous = run(tool + ["analyze"] + split_options + ["--hierarchy-jar", dependency, "--hierarchy-jar", conflicting])
 assert json.loads(unresolved.stdout.splitlines()[0])["result"] == "eligible", unresolved.stdout

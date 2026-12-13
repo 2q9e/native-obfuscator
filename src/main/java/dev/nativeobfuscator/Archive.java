@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -50,7 +51,11 @@ final class Archive {
     }
 
     static Map<String, byte[]> readLibrary(Path path) throws IOException {
-        return read(path, (name, size) -> {}, false).entries();
+        return read(path, (name, size) -> {}, false, false).entries();
+    }
+
+    static Map<String, byte[]> readLibraryClasses(Path path) throws IOException {
+        return read(path, (name, size) -> {}, false, true).entries();
     }
 
     static ReadJar readWithLayout(Path path) throws IOException {
@@ -58,13 +63,17 @@ final class Archive {
     }
 
     static ReadJar readWithLayout(Path path, EntryCheck additionalCheck) throws IOException {
-        return read(path, additionalCheck, true);
+        return read(path, additionalCheck, true, false);
     }
 
-    private static ReadJar read(Path path, EntryCheck additionalCheck, boolean rejectSigned) throws IOException {
+    private static ReadJar read(Path path, EntryCheck additionalCheck, boolean rejectSigned, boolean classesOnly)
+            throws IOException {
         checkFileSize(Files.size(path));
         var files = new LinkedHashMap<String, byte[]>();
         var storedNestedJars = new LinkedHashSet<String>();
+        var seen = classesOnly ? new HashSet<String>() : null;
+        byte[] scratch = classesOnly ? new byte[ZIP_BUFFER_SIZE] : null;
+        var crc = new CRC32();
         long total = 0;
         try (var zip = new ZipFile(path.toFile())) {
             checkEntryCount(zip.size(), 0);
@@ -73,24 +82,46 @@ final class Archive {
                 ZipEntry entry = all.nextElement();
                 String name = entry.getName();
                 checkName(name);
-                if (files.containsKey(name)) throw new IOException("Duplicate JAR entry " + name);
+                if (classesOnly ? !seen.add(name) : files.containsKey(name))
+                    throw new IOException("Duplicate JAR entry " + name);
                 if (rejectSigned && SIGNED_ENTRY.matcher(name.toUpperCase(Locale.ROOT)).matches())
                     throw new IOException("Signed input JAR must be supplied before signing: " + name);
                 checkExpandedSize(name, entry.getSize(), total);
                 additionalCheck.accept(name, entry.getSize());
                 try (var input = zip.getInputStream(entry)) {
-                    byte[] data = readEntry(input, name, (int) entry.getSize());
-                    var crc = new CRC32();
-                    crc.update(data);
+                    int size = (int) entry.getSize();
+                    boolean discard = classesOnly && !name.endsWith(".class");
+                    crc.reset();
+                    byte[] data = null;
+                    if (discard) {
+                        checksumEntry(input, name, size, scratch, crc);
+                    } else {
+                        data = readEntry(input, name, size);
+                        crc.update(data);
+                    }
                     if (crc.getValue() != entry.getCrc()) throw new IOException("Entry CRC mismatch: " + name);
-                    total += data.length;
-                    files.put(name, data);
-                    if (entry.getMethod() == ZipEntry.STORED && name.regionMatches(true, name.length() - 4, ".jar", 0, 4))
-                        storedNestedJars.add(name);
+                    total += size;
+                    if (!discard) {
+                        files.put(name, data);
+                        if (entry.getMethod() == ZipEntry.STORED && name.regionMatches(true, name.length() - 4, ".jar", 0, 4))
+                            storedNestedJars.add(name);
+                    }
                 }
             }
         }
         return new ReadJar(files, Set.copyOf(storedNestedJars));
+    }
+
+    private static void checksumEntry(InputStream input, String name, int size, byte[] scratch, CRC32 crc)
+            throws IOException {
+        for (int remaining = size; remaining > 0;) {
+            int chunk = Math.min(remaining, scratch.length);
+            if (input.readNBytes(scratch, 0, chunk) != chunk)
+                throw new IOException("Invalid expanded entry size: " + name);
+            crc.update(scratch, 0, chunk);
+            remaining -= chunk;
+        }
+        if (input.read() != -1) throw new IOException("Invalid expanded entry size: " + name);
     }
 
     private static byte[] readEntry(InputStream input, String name, int size) throws IOException {

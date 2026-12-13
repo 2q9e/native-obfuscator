@@ -1,0 +1,294 @@
+{
+  "host": "Linux-7.2.12-402.asahi.fc45.aarch64+16k-aarch64-with-glibc2.44",
+  "javaVersion": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+  "compiler": "cc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "cpuAffinity": [
+    4,
+    5,
+    6,
+    7
+  ],
+  "inputSha256": "9bd9e7f3108ae2054802483d11d67376869c671b2cd18919b6689329163b5dff",
+  "runnerSha256": "b11d8b512ef56d74503b943b8c3c51c2029bbd5c72281fc842cf4515c3d2f8ff",
+  "distributionSha256": {
+    "baseline": "8d4d9de026d4e162d66f28a1c27a8f63f6f7ed8c953a3d0716bdccbce73bbaa1",
+    "candidate": "5e449d632f81a46181de1b91b34b4ee58fb8fcec4fbb6072b805ef924f57b193"
+  },
+  "warmupPairs": 1,
+  "lanes": {
+    "codeOnly": {
+      "dependencySha256": "de0e94499ebdf949f8253c6d0306272f9584bbbda2a8c6f8e80b8c70e7ed4083",
+      "medians": {
+        "baseline": {
+          "wallMs": 697.427237,
+          "peakRssKiB": 70608
+        },
+        "candidate": {
+          "wallMs": 623.929999,
+          "peakRssKiB": 71440
+        }
+      },
+      "pairedWallRatio": 0.9241886904777357,
+      "samples": [
+        {
+          "baseline": {
+            "wallMs": 530.27098,
+            "peakRssKiB": 71008,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 355.67337,
+            "peakRssKiB": 71088,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 293.982031,
+            "peakRssKiB": 71008,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 533.639867,
+            "peakRssKiB": 71072,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 794.250021,
+            "peakRssKiB": 71024,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 731.540815,
+            "peakRssKiB": 71472,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 562.855946,
+            "peakRssKiB": 71440,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 609.027087,
+            "peakRssKiB": 71568,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 846.823481,
+            "peakRssKiB": 70432,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 920.360426,
+            "peakRssKiB": 71248,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 1178.250145,
+            "peakRssKiB": 71408,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 995.362524,
+            "peakRssKiB": 70496,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 999.46249,
+            "peakRssKiB": 71472,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 539.215735,
+            "peakRssKiB": 71488,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 570.151508,
+            "peakRssKiB": 72000,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 493.784754,
+            "peakRssKiB": 70560,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 679.683641,
+            "peakRssKiB": 70432,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 623.929999,
+            "peakRssKiB": 71456,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 965.484493,
+            "peakRssKiB": 71008,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 697.427237,
+            "peakRssKiB": 70608,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        }
+      ],
+      "expandedResourceBytes": 0
+    },
+    "resources": {
+      "dependencySha256": "f101aa409664c5962f54303ec0ffa025ebc15e047e876adfa077cb44c0afb07a",
+      "medians": {
+        "baseline": {
+          "wallMs": 1046.973494,
+          "peakRssKiB": 324768
+        },
+        "candidate": {
+          "wallMs": 877.721255,
+          "peakRssKiB": 71440
+        }
+      },
+      "pairedWallRatio": 0.8790906944185299,
+      "samples": [
+        {
+          "baseline": {
+            "wallMs": 1016.847047,
+            "peakRssKiB": 335152,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 914.826682,
+            "peakRssKiB": 71472,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 630.740899,
+            "peakRssKiB": 71440,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 684.444141,
+            "peakRssKiB": 371520,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 1224.059747,
+            "peakRssKiB": 352624,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 1076.059533,
+            "peakRssKiB": 71760,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 877.721255,
+            "peakRssKiB": 71472,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 1129.329612,
+            "peakRssKiB": 324768,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 1046.973494,
+            "peakRssKiB": 322544,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 714.615879,
+            "peakRssKiB": 71552,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 1189.825003,
+            "peakRssKiB": 70896,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 966.775482,
+            "peakRssKiB": 370064,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 1040.876714,
+            "peakRssKiB": 323216,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 1141.525964,
+            "peakRssKiB": 71536,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 1074.708836,
+            "peakRssKiB": 70960,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 1144.650062,
+            "peakRssKiB": 311392,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "baseline": {
+            "wallMs": 1594.436777,
+            "peakRssKiB": 220528,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "candidate": {
+            "wallMs": 819.902022,
+            "peakRssKiB": 71072,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        },
+        {
+          "candidate": {
+            "wallMs": 555.964768,
+            "peakRssKiB": 70992,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          },
+          "baseline": {
+            "wallMs": 653.713492,
+            "peakRssKiB": 353696,
+            "artifactSha256": "6dadd835511b29a511963348b13679fe9d9dcb42d49d26898a89be83c3d5a152"
+          }
+        }
+      ],
+      "expandedResourceBytes": 100663296
+    }
+  }
+}

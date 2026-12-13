@@ -424,3 +424,19 @@ build/nowrap-check
 The check executable runs on Linux ARM64 and tests defined inputs. The LLVM
 regression suite also checks the overflow classification of transformed
 small-width shifts. [Measurements](results/llvm-nowrap-shifts-2026-12-12.json)
+
+## Dependency JAR throughput
+
+Run both distributions on Linux ARM64 with the same JDK and host compiler.
+The published run used Java 25, GCC 16.2.1, and CPUs 4–7. Nine measured pairs
+follow one warmup pair, with alternating order. The benchmark stages and
+verifies one protected method using a classfiles-only dependency and then
+the same dependency with 96 MiB of expanded resources. GNU time reports
+peak RSS. Each artifact is hashed and both protected fixtures run under
+`-Xcheck:jni`. [Published samples](results/hierarchy-throughput-linux-arm64-2026-12-12.json)
+
+```sh
+taskset -c 4-7 python3 benchmarks/hierarchy-throughput.py \
+  --baseline /path/to/baseline/installDist --candidate /path/to/candidate/installDist \
+  --output build/hierarchy-comparison
+```

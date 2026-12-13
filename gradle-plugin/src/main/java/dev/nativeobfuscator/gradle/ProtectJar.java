@@ -5,14 +5,18 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 import javax.inject.Inject;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.DirectoryProperty;
+import org.gradle.api.file.RegularFile;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.tasks.InputDirectory;
 import org.gradle.api.tasks.InputFile;
+import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
@@ -26,6 +30,9 @@ public abstract class ProtectJar extends DefaultTask {
 
     @InputFile
     public abstract RegularFileProperty getConfigFile();
+
+    @InputFiles
+    public abstract ListProperty<RegularFile> getConfigOverlays();
 
     @InputFile
     public abstract RegularFileProperty getInputJar();
@@ -44,8 +51,16 @@ public abstract class ProtectJar extends DefaultTask {
         Path input = getInputJar().get().getAsFile().toPath();
         Path config = getConfigFile().get().getAsFile().toPath();
         Path output = getOutputJar().get().getAsFile().toPath().toAbsolutePath().normalize();
-        if (sameFile(input, output) || sameFile(config, output))
+        var configs = new ArrayList<Path>();
+        configs.add(config);
+        for (RegularFile overlay : getConfigOverlays().get())
+            configs.add(overlay.getAsFile().toPath());
+        if (sameFile(input, output))
             throw new GradleException("Native Obfuscator output must differ from the input JAR and configuration");
+        for (Path file : configs) {
+            if (sameFile(file, output))
+                throw new GradleException("Native Obfuscator output must differ from the configuration: " + file);
+        }
 
         Path libraries = getInstallationDirectory().get().getAsFile().toPath().resolve("lib");
         if (!Files.isDirectory(libraries))
@@ -67,8 +82,9 @@ public abstract class ProtectJar extends DefaultTask {
                 spec.workingDir(getWorkingDirectory().get().getAsFile());
                 spec.classpath(classpath);
                 spec.getMainClass().set("dev.nativeobfuscator.Main");
-                spec.args("harden", "--config", config.toString(), "--input", input.toString(),
-                    "--output", candidate.toString());
+                spec.args("harden");
+                for (Path file : configs) spec.args("--config", file.toString());
+                spec.args("--input", input.toString(), "--output", candidate.toString());
             }).assertNormalExitValue();
             if (!Files.isRegularFile(candidate))
                 throw new GradleException("Native Obfuscator produced no JAR. Check the configuration for workflow.dryRun.");

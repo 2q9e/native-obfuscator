@@ -42,6 +42,15 @@ Put CLI settings such as selectors, native targets, and compiler paths in `nativ
 
 Run `./gradlew protectJar`. The task uses the Java plugin's `jar` output by default, and the default destination is `build/native-obfuscator/protected.jar`. The task supplies the CLI's input and output paths. Paths in the JSON settings are relative to the Gradle project directory. Use settings supported by `harden` and omit dry-run options.
 
+Use `configOverlays` to share one base file across builds. Files are applied
+in the order listed, after `configFile`.
+
+```groovy
+tasks.named('protectJar') {
+    configOverlays.add(layout.projectDirectory.file('native-release.json'))
+}
+```
+
 For a Fabric build, set the task's `inputJar` to Loom's remapped archive. This also adds the task dependency.
 
 ```groovy

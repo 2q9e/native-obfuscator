@@ -54,7 +54,7 @@ final class ProtectionOptions {
                     String[] setting = value.split("=", -1);
                     if (setting.length != 2)
                         throw new IllegalArgumentException("Expected --native-target-optimization TARGET=MODE");
-                    NativeTarget target = NativeTarget.parse(setting[0]);
+                    NativeTarget target = requestedTarget(setting[0]);
                     String flag = optimizationFlag(setting[1], "--native-target-optimization");
                     if (targetOptimization.putIfAbsent(target, flag) != null)
                         throw new IllegalArgumentException("Repeated --native-target-optimization for " + target.key);
@@ -62,7 +62,7 @@ final class ProtectionOptions {
                 case "--hierarchy-jar" -> hierarchyJars.add(Path.of(value));
                 case "--target" -> {
                     if (value.equals("all")) targets.addAll(List.of(NativeTarget.values()));
-                    else targets.add(NativeTarget.parse(value));
+                    else targets.add(requestedTarget(value));
                 }
                 default -> {}
             }
@@ -119,7 +119,10 @@ final class ProtectionOptions {
         if (emitC && (jvmTransforms.enabled() || jvmTransforms.watermark() != null))
             throw new IllegalArgumentException("JVM transformations and watermarks require JAR output");
         List<NativeTarget> orderedTargets = analysis.enabled() ? targets.stream().sorted().toList() : List.copyOf(targets);
-        int jobs = positiveInteger(options.getOrDefault("--native-jobs", "1"), "--native-jobs");
+        String jobSetting = options.getOrDefault("--native-jobs", "1");
+        int jobs = jobSetting.equals("auto")
+            ? Math.min(Runtime.getRuntime().availableProcessors(), NativeTarget.values().length)
+            : positiveInteger(jobSetting, "--native-jobs");
         if (jobs > NativeTarget.values().length)
             throw new IllegalArgumentException("--native-jobs cannot exceed the number of supported targets");
         String optimization = optimizationFlag(options.getOrDefault("--native-optimization", "speed"), "--native-optimization");
@@ -191,6 +194,10 @@ final class ProtectionOptions {
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}
+
+    private static NativeTarget requestedTarget(String value) {
+        return value.equals("host") ? NativeTarget.host() : NativeTarget.parse(value);
+    }
 
     private static String optimizationFlag(String mode, String option) {
         return switch (mode) {

@@ -81,7 +81,7 @@ public final class Main {
 
                 Native build
                 --output-directory DIR  With protect, write combined.jar and one JAR per target to a new directory.
-                --native-jobs N       Build up to N native targets concurrently (default 1).
+                --native-jobs N|auto  Build targets concurrently (default 1). Auto uses available CPUs.
                 --native-optimization MODE  speed (default) or size.
                 --native-target-optimization TARGET=MODE  Override optimization for one target. Repeatable.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
@@ -101,7 +101,7 @@ public final class Main {
                 --native-vm-backend MODE=GLOB  Pin matching VM methods to stack, register, or dual. Last match wins.
                 --compare-native-vm        With analyze, compare JNI and VM eligibility for the same method selection.
                 --native-layout MODE  separate (default) or bundle.
-                --target TARGET       Repeatable. x86_64-linux, aarch64-linux,
+                --target TARGET       Repeatable. host, x86_64-linux, aarch64-linux,
                                       x86_64-windows, aarch64-windows,
                                       x86_64-macos, aarch64-macos, or all.
                 --zig PATH            Override the Zig executable found via NATIVE_OBFUSCATOR_ZIG or PATH.
@@ -155,7 +155,7 @@ public final class Main {
                 --watermark ID           Embed an application or build ID in the output JAR.
 
                 Configuration and release workflow
-                --config PATH         Read JSON settings and override individual options on the command line.
+                --config PATH         Read a JSON settings layer. Repeat to override earlier files.
                 --dry-run             With harden, report eligible methods without writing output.
                 --state-dir PATH      Store apply/restore state (default ~/.native-obfuscator/state).
                 --attestation PATH --public-key PATH  Require a valid signature before apply.

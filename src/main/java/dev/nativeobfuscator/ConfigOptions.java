@@ -202,13 +202,12 @@ final class ConfigOptions {
         Command command = Command.parse(arguments[0]);
         var cli = new ArrayList<Value>();
         var seen = new HashSet<Option>();
-        Path config = null;
+        var configs = new ArrayList<Path>();
         for (int i = 1; i < arguments.length; i++) {
             String flag = arguments[i];
             if (flag.equals("--config")) {
-                if (config != null) throw new IllegalArgumentException("Repeated option --config");
                 if (++i == arguments.length) throw new IllegalArgumentException("Missing value for --config");
-                config = Path.of(arguments[i]);
+                configs.add(Path.of(arguments[i]));
                 continue;
             }
             Option option = FLAGS.get(flag);
@@ -224,10 +223,15 @@ final class ConfigOptions {
             }
         }
 
-        if (config == null) return new Parsed(command, List.copyOf(cli));
+        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli));
         var merged = new ArrayList<Value>();
-        for (Value value : load(config))
-            if (!seen.contains(FLAGS.get(value.flag))) merged.add(value);
+        for (Path config : configs) {
+            var layer = load(config);
+            // Track fields that produce no CLI value so false and [] can clear an earlier setting.
+            merged.removeIf(value -> layer.fields.contains(FLAGS.get(value.flag)));
+            merged.addAll(layer.values);
+        }
+        merged.removeIf(value -> seen.contains(FLAGS.get(value.flag)));
         for (Value value : merged)
             if (!FLAGS.get(value.flag).scope.accepts(command))
                 throw new IllegalArgumentException("Unknown option " + value.flag + " for "
@@ -236,7 +240,9 @@ final class ConfigOptions {
         return new Parsed(command, List.copyOf(merged));
     }
 
-    private static List<Value> load(Path path) throws IOException {
+    private record Layer(Set<Option> fields, List<Value> values) {}
+
+    private static Layer load(Path path) throws IOException {
         try {
             byte[] bytes;
             try (var input = Files.newInputStream(path)) {
@@ -272,7 +278,7 @@ final class ConfigOptions {
                 reader.endObject();
                 if (reader.peek() != JsonToken.END_DOCUMENT)
                     throw new IllegalArgumentException("Trailing config data");
-                return values;
+                return new Layer(seen, values);
             }
         } catch (RepeatedOption failure) {
             throw failure;
@@ -317,8 +323,9 @@ final class ConfigOptions {
 
     static String help(Command command) {
         var help = new StringBuilder("""
-            Use COMMAND --config PATH [CLI options].
-            CLI values override the same option from the file. Repeatable CLI options replace its array.
+            Use COMMAND --config PATH [--config OVERRIDES] [CLI options].
+            Later files override earlier files per field. An empty array or false clears that field.
+            CLI values override file settings. Repeatable CLI options replace their arrays.
             Legacy flat JSON keys still work. Relative paths resolve from the working directory.
 
             Grouped JSON fields

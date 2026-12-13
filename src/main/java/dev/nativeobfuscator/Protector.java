@@ -791,7 +791,7 @@ final class Protector {
         var ambiguous = new HashSet<>(versioned);
         for (Path library : libraries) {
             try {
-                var entries = Archive.readLibrary(library);
+                var entries = Archive.readLibraryClasses(library);
                 var variants = versionedClasses(entries.keySet());
                 ambiguous.addAll(variants);
                 classParents(entries, variants).forEach((name, supers) -> {

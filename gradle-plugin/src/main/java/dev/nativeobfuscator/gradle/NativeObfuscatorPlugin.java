@@ -1,5 +1,6 @@
 package dev.nativeobfuscator.gradle;
 
+import java.util.List;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.tasks.bundling.Jar;
@@ -12,6 +13,7 @@ public final class NativeObfuscatorPlugin implements Plugin<Project> {
             task.setGroup("build");
             task.setDescription("Protect a JAR with Native Obfuscator and verify the result.");
             task.getWorkingDirectory().convention(layout.getProjectDirectory());
+            task.getConfigOverlays().convention(List.of());
             task.getOutputJar().convention(layout.getBuildDirectory().file("native-obfuscator/protected.jar"));
         });
 

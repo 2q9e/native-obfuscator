@@ -87,6 +87,29 @@ public final class Fixture {
     assert records(run(tool, "analyze", "--config", overridden, "--input", original)) == records(
         run(tool, "analyze", *direct))
 
+    base = work / "base-layer.json"
+    base.write_text(json.dumps({
+        "files": {"input": str(original)},
+        "selection": {"include": ["Fixture#first*"], "exclude": ["Fixture#second*"],
+                      "allowCustomInvokedynamic": True},
+        "padding": {"count": 0},
+    }), encoding="utf-8")
+    overlay = work / "overlay-layer.json"
+    overlay.write_text(json.dumps({
+        "selection": {"include": ["Fixture#second*"], "exclude": [], "allowCustomInvokedynamic": False},
+        "native": {"target": ["host"], "jobs": "auto"},
+    }), encoding="utf-8")
+    layered = ["--config", base, "--config", overlay]
+    equivalent = ["--input", original, "--include", "Fixture#second*", "--padding-count", "0"]
+    assert records(run(tool, "analyze", *layered)) == records(run(tool, "analyze", *equivalent))
+    assert records(run(tool, "analyze", "--include", "Fixture#first*", *layered)) == records(
+        run(tool, "analyze", *equivalent[:2], "--include", "Fixture#first*", *equivalent[4:]))
+    layered_jar, equivalent_jar = work / "layered.jar", work / "equivalent.jar"
+    run(tool, "harden", *layered, "--output", layered_jar)
+    run(tool, "harden", *equivalent, "--output", equivalent_jar)
+    assert layered_jar.read_bytes() == equivalent_jar.read_bytes()
+    run(tool, "verify", *layered, "--staged", layered_jar)
+
     dry_output = work / "dry.jar"
     dry = records(run(tool, "harden", "--config", config, "--output", dry_output, "--dry-run"))[-1]
     assert dry["status"] == "dry-run-complete" and not dry_output.exists(), dry

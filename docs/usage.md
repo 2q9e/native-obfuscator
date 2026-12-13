@@ -93,6 +93,15 @@ Save this as `protection.json` and pass each command its own destination:
 
 A command-line option overrides the same setting in the file. If you supply a
 repeatable option on the CLI, its values replace the corresponding JSON array.
+Pass `--config` more than once to share a base file and supply environment or
+release overrides. Later files replace individual fields. A later empty array
+clears an earlier list, and `false` turns off an earlier boolean option.
+
+```sh
+"$tool" harden --config protection.json --config release.json --output staged.jar
+"$tool" verify --config protection.json --config release.json --staged staged.jar
+```
+
 Verification accepts build settings in a shared file and uses the settings it
 needs to check the staged artifact. Existing flat keys such as `nativeLayout` and `padding-count` still work. Each setting
 can appear only once in the file, including across flat and grouped keys.
@@ -117,8 +126,10 @@ the file when you only use it with one command.
   both match `Mark`. For a nested annotation use a spelling such as `Outer$Mark`.
   The default `full` match compares the complete class name. The grouped JSON
   key is `selection.annotationMatch`.
-- `--native-jobs 2` builds up to two targets concurrently and packages the
-  results in the same order as a serial build. The default is one job.
+- `--native-jobs 2` builds up to two targets concurrently. Use
+  `--native-jobs auto` or `"jobs": "auto"` in the native JSON group to use the
+  available processors up to the target count. Output ordering is the same
+  as in a serial build. The default is one job.
   `--native-optimization size` optimizes native code for size, including
   machine-code lowering in LLVM builds. The default is `speed`. JSON keys are
   `nativeJobs` and `nativeOptimization`.
@@ -129,6 +140,8 @@ the file when you only use it with one command.
   to the frontend and both the baseline and transformed machine-code lowering.
   Other targets use the build's normal settings. A shared config can contain
   overrides for targets absent from an individual build.
+  Use `host` in `--target` or a target-specific optimization to select the
+  current platform without spelling out its name.
 - `--native-layout bundle` stores the native libraries in one resource that the
   enclosing JAR compresses. The loader extracts only the matching library and
   checks its SHA-256 sidecar. The default `separate` layout lets the loader
