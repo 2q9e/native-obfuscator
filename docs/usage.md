@@ -932,7 +932,16 @@ Select methods by their new names, for example `--include 'q7/A8#mix(II)I'`. Use
 
 The tool rewrites JAR entries, bytecode references, descriptors, generic signatures, and class metadata together. Nested classes must map under their new enclosing class name. Member, local, and anonymous class metadata stays intact. Select internal classes whose callers ship in the same JAR, and keep names used by reflection, serialization, other mods, or custom resources. Fabric metadata targets, manifest entrypoints, and service providers keep their names.
 
-In named modules and multi-release JARs, rename internal classes within their existing packages. A single mapping renames the base entry and each release-specific copy, and references in other variants follow the mapping. Classes in exported or explicitly opened module packages, module main classes, and types named in `uses` or `provides` declarations keep their names. Whole-package relocation is available for ordinary JARs. Map every class in the source package into one unused package. Use a Kotlin-aware external remapper for Kotlin classes.
+In multi-release JARs, rename internal classes within their existing packages.
+A single mapping renames the base entry and each release-specific copy, and
+references in other variants follow the mapping. For ordinary JARs and
+single-release named modules, you can also relocate an entire internal package.
+Map every class in the source package into one unused package. The tool updates
+the package list in the module descriptor when present. Classes in exported or
+explicitly opened module packages, module main classes, and types named in
+`uses` or `provides` declarations keep their names. Relocation requires module
+descriptors that use attributes the remapper can read. Use a Kotlin-aware external
+remapper for Kotlin classes.
 
 ## Strip build metadata
 

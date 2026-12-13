@@ -61,12 +61,19 @@ with tempfile.TemporaryDirectory(prefix="native-module-archives-") as directory:
     app_sources = java_sources(work / "app", {
         "module-info.java": "module demo.app { requires demo.library; uses demo.api.Value; }",
         "demo/app/Version.java": version_source("base"),
+        "demo/internal/Engine.java": """package demo.internal;
+public class Engine {
+    public static int calculate(int value) { return new Kernel().apply(value); }
+    static final class Kernel { int apply(int value) { return Peer.add(value); } }
+}""",
+        "demo/internal/Peer.java": "package demo.internal; final class Peer { static int add(int value) { return value + 2; } }",
         "demo/app/App.java": """package demo.app;
 import demo.api.Value;
+import demo.internal.Engine;
 import java.nio.charset.StandardCharsets;
 import java.util.ServiceLoader;
 public class App {
-    static int kernel(int x) { return x + 2; }
+    static int kernel(int x) { return Engine.calculate(x); }
     public static void main(String[] args) throws Exception {
         var value = ServiceLoader.load(Value.class).findFirst().orElseThrow();
         try (var input = App.class.getResourceAsStream("data.txt")) {
@@ -93,6 +100,33 @@ public class App {
     run(tool, "harden", *app_options, "--output", protected_app)
     run(tool, "verify", *app_options, "--staged", protected_app)
     runtime(protected_app, protected_library, "base", "base-resource")
+
+    relocation = work / "relocation.map"
+    relocation_plan = ["generate-class-map", "--input", app, "--include", "demo/internal/Engine",
+                       "--seed", "42", "--relocate-packages"]
+    mapping = run(tool, *relocation_plan)
+    assert mapping == run(tool, *relocation_plan)
+    aliases = dict(line.split("=") for line in mapping.splitlines())
+    assert set(aliases) == {"demo/internal/Engine", "demo/internal/Engine$Kernel", "demo/internal/Peer"}
+    destination = aliases["demo/internal/Engine"].rsplit("/", 1)[0]
+    assert destination != "demo/internal" and all(name.startswith(destination + "/") for name in aliases.values())
+    relocation.write_text(mapping, encoding="utf-8")
+    moved = work / "relocated-module.jar"
+    moved_options = ["--input", app, "--class-map", relocation]
+    run(tool, "protect-jvm", *moved_options, "--output", moved)
+    run(tool, "verify-jvm", *moved_options, "--staged", moved)
+    runtime(moved, library, "base", "base-resource")
+    description = run(jdk / "jar", "--describe-module", "--file", moved)
+    assert f"contains {destination.replace('/', '.')}" in description and "demo.internal" not in description
+    with ZipFile(moved) as output:
+        assert b"demo/internal" not in output.read("module-info.class")
+        assert all(f"{name}.class" in output.namelist() for name in aliases.values())
+    moved_native = work / "relocated-native.jar"
+    moved_native_options = [*moved_options, "--include", f"{aliases['demo/internal/Engine']}#calculate*", "--padding", "off"]
+    run(tool, "harden", *moved_native_options, "--output", moved_native)
+    run(tool, "verify", *moved_native_options, "--staged", moved_native)
+    runtime(moved_native, protected_library, "base", "base-resource")
+
     with ZipFile(protected_app) as a, ZipFile(protected_library) as b:
         packages = [{path.rsplit("/", 1)[0] for path in z.namelist()
                      if path.startswith("dev/nativeobfuscator/runtime/") and path.endswith(".class")}
@@ -229,4 +263,4 @@ public class App {
             run(tool, "verify-jvm", "--input", selected, "--staged", projected_jvm, "--jvm-noise-seed", "42")
             runtime(projected_jvm, protected_library, version, resource)
 
-print("Named modules, service loading, native target splitting, and multi-release JVM protection and class mapping passed.")
+print("Named modules, package relocation, service loading, native target splitting, and multi-release JVM protection passed.")

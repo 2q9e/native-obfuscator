@@ -37,8 +37,7 @@ final class ClassPaths {
         void requirePackageRelocation() throws IOException {
             if (packaged)
                 throw new IOException("Packaged application class maps must keep classes in their existing packages");
-            if (!descriptors.isEmpty() || multiRelease)
-                throw new IOException("Package relocation requires a JAR without module descriptors or multi-release entries");
+            if (multiRelease) throw new IOException("Package relocation requires a single-release JAR");
         }
     }
 
@@ -117,11 +116,11 @@ final class ClassPaths {
             if (modulePackages.contains(packageName(original)))
                 throw new IOException("Class map changes a class in an exported or opened module package: " + original);
         }
-        Set<String> relocatedPackages = checkPackages(names, aliases);
+        Map<String, String> relocatedPackages = checkPackages(names, aliases);
         if (!relocatedPackages.isEmpty()) layout.requirePackageRelocation();
         for (String path : files.keySet()) {
             if (!path.endsWith(".class") && !path.endsWith("/") && !path.startsWith("META-INF/")
-                && hasRelocatedDirectory(path, relocatedPackages))
+                && hasRelocatedDirectory(path, relocatedPackages.keySet()))
                 throw new IOException("Class map relocates a package containing a resource: " + path);
         }
         var renamedEntries = new LinkedHashMap<String, String>();
@@ -173,7 +172,10 @@ final class ClassPaths {
             String entry = file.getKey();
             String path = layout.classes().get(entry);
             if (path == null) {
-                output.put(entry, updatedResources.getOrDefault(entry, file.getValue()));
+                byte[] contents = updatedResources.getOrDefault(entry, file.getValue());
+                if (!relocatedPackages.isEmpty() && layout.descriptors().contains(entry))
+                    contents = ModuleArchives.relocatePackages(entry, contents, relocatedPackages);
+                output.put(entry, contents);
                 continue;
             }
             try {
@@ -191,7 +193,7 @@ final class ClassPaths {
                 throw new IOException("Cannot remap " + entry + ": " + failure.getMessage(), failure);
             }
         }
-        removeEmptyRelocatedDirectories(output, relocatedPackages);
+        removeEmptyRelocatedDirectories(output, relocatedPackages.keySet());
         return output;
     }
 
@@ -270,7 +272,7 @@ final class ClassPaths {
         return false;
     }
 
-    private static Set<String> checkPackages(Set<String> names, Map<String, String> aliases) throws IOException {
+    private static Map<String, String> checkPackages(Set<String> names, Map<String, String> aliases) throws IOException {
         var existing = new HashSet<String>();
         names.forEach(name -> existing.add(packageName(name)));
         var moved = new HashMap<String, String>();
@@ -289,7 +291,7 @@ final class ClassPaths {
             if (expected != null && !expected.equals(packageName(aliases.getOrDefault(name, name))))
                 throw new IOException("Package relocation must map every class in the package, including " + name);
         }
-        return moved.keySet();
+        return moved;
     }
 
     private static void checkMetadata(ClassNode node, Map<String, String> aliases, SimpleRemapper remapper) {
