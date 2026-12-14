@@ -19,18 +19,18 @@ final class JvmArchive {
 
     private JvmArchive() {}
 
-    static Result protect(Path input, Path output, Map<String, String> aliases, JvmTransforms transforms)
+    static Result protect(Path input, Path output, Map<String, String> aliases, JvmTransforms transforms, ApplicationProfile profile)
             throws IOException {
         distinct(input, output);
-        var plan = prepare(input, aliases, transforms);
+        var plan = prepare(input, aliases, transforms, profile);
         Archive.write(plan.entries(), output, false, plan.layout());
         return new Result(plan.report(), List.of());
     }
 
-    static Result verify(Path input, Path staged, Map<String, String> aliases, JvmTransforms transforms)
+    static Result verify(Path input, Path staged, Map<String, String> aliases, JvmTransforms transforms, ApplicationProfile profile)
             throws IOException {
         distinct(input, staged);
-        var plan = prepare(input, aliases, transforms);
+        var plan = prepare(input, aliases, transforms, profile);
         var output = Archive.readWithLayout(staged);
         var differences = new TreeSet<String>();
         for (var entry : plan.entries().entrySet()) {
@@ -51,14 +51,15 @@ final class JvmArchive {
         return new Result(plan.report(), List.copyOf(differences));
     }
 
-    private static Plan prepare(Path input, Map<String, String> aliases, JvmTransforms transforms)
+    private static Plan prepare(Path input, Map<String, String> aliases, JvmTransforms transforms, ApplicationProfile profile)
             throws IOException {
         var archive = Archive.readWithLayout(input);
-        var entries = ClassPaths.remap(archive.entries(), aliases);
+        var entries = ClassPaths.remap(archive.entries(), aliases, profile);
         byte[] watermark = JarWatermark.plan(entries, transforms.watermark());
         boolean nested = ApplicationArchives.hasNestedLayout(entries.keySet());
-        var packaged = DebugMetadata.strip(entries, false, entry -> !nested || ApplicationArchives.nestedClassPath(entry) != null);
-        var report = transforms.applyTo(packaged, transforms.candidates(entries));
+        var packaged = DebugMetadata.strip(entries, false, entry -> !nested || ApplicationArchives.nestedClassPath(entry) != null,
+            profile.nativeKeeps(entries));
+        var report = transforms.applyTo(packaged, transforms.candidates(entries, profile));
         if (watermark != null) packaged.put(JarWatermark.ENTRY, watermark);
         packaged.putAll(transforms.decoyResources(entries.keySet()));
         return new Plan(packaged, archive.layout(), report);

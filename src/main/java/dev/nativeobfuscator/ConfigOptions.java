@@ -51,7 +51,7 @@ final class ConfigOptions {
     }
 
     private enum Scope {
-        COVERAGE, BUILD, JVM, CLASS_MAP, INPUT, OUTPUT, OUTPUT_DIRECTORY, STAGED, STATE, CLANG, DRY_RUN, CONFIRM,
+        COVERAGE, BUILD, JVM, APPLICATION, CLASS_MAP, INPUT, OUTPUT, OUTPUT_DIRECTORY, STAGED, STATE, CLANG, DRY_RUN, CONFIRM,
         ATTESTATION, CLEANUP, COMPARE_VM;
 
         boolean accepts(Command command) {
@@ -59,7 +59,7 @@ final class ConfigOptions {
                 case COVERAGE, BUILD -> command.build() || command == Command.VERIFY
                     || command == Command.APPLY || command == Command.RESTORE;
                 case JVM -> command != Command.STRIP_METADATA;
-                case CLASS_MAP, INPUT -> true;
+                case APPLICATION, CLASS_MAP, INPUT -> true;
                 case OUTPUT -> command != Command.VERIFY && command != Command.VERIFY_JVM;
                 case OUTPUT_DIRECTORY -> command == Command.PROTECT;
                 case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
@@ -75,7 +75,7 @@ final class ConfigOptions {
         }
 
         boolean coverage() {
-            return this == COVERAGE || this == JVM || this == CLASS_MAP || this == INPUT;
+            return this == COVERAGE || this == JVM || this == APPLICATION || this == CLASS_MAP || this == INPUT;
         }
     }
 
@@ -121,6 +121,8 @@ final class ConfigOptions {
         value("files", Scope.OUTPUT_DIRECTORY, "output-directory");
         value("files", Scope.STAGED, "staged");
         value("files", Scope.STATE, "state-dir");
+
+        value("application", Scope.APPLICATION, "application-profile");
 
         options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",

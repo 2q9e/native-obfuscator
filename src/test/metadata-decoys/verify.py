@@ -84,12 +84,12 @@ def checks(tool, work):
     baseline = run(*jvm, original)
 
     mapping = work / "aliases.map"
-    plan = run(tool, "generate-class-map", "--input", original, "--include", "fixture/Kernel",
+    plan = run(tool, "generate-class-map", "--input", original, "--application-profile", "minecraft", "--include", "fixture/Kernel",
                "--seed", "42", "--style", "absurd")
     mapping.write_text(plan, encoding="utf-8")
     owner, alias = plan.strip().split("=")
     assert owner == "fixture/Kernel" and alias.startswith("fixture/") and alias != owner, plan
-    common = ("--input", original, "--class-map", mapping, "--jvm-layout-seed", "11",
+    common = ("--input", original, "--application-profile", "minecraft", "--class-map", mapping, "--jvm-layout-seed", "11",
               "--metadata-decoy-seed", "42")
     decorated = work / "decorated.jar"
     report = json.loads(run(tool, "protect-jvm", *common, "--output", decorated))
@@ -151,6 +151,7 @@ def checks(tool, work):
     assert run(*jvm, native) == baseline
     verify = work / "verify.json"
     verify.write_text(json.dumps({"input": str(original), "staged": str(native), "classMap": str(mapping),
+                                 "applicationProfile": "minecraft",
                                  "include": [alias + "#mix(II)I"], "padding": "off", "jvmLayoutSeed": 11,
                                  "metadataDecoySeed": 42, "metadataDecoyCount": 160}), encoding="utf-8")
     run(tool, "verify", "--config", verify)

@@ -31,20 +31,21 @@ The protected fixture prints `55cfd63f18498e67`, the same checksum as the origin
 
 ## Protect your own JAR
 
-Use `native-obfuscator inspect-jar --input input.jar` to inspect archive layout before selecting methods.
-The JSON report counts class file versions, nested JARs and versioned classes, and signals mod descriptors,
-signature files and manifest entry point types. Inspection reads the archive without loading its classes or
-writing a file. Use `analyze` for conversion eligibility and a loader run to check Minecraft compatibility.
-The `minecraftNativeKeeps` and `minecraftClassKeeps` maps show which class names the mod metadata
-reserves and why. The class map can include external targets named by the mod.
+The default `java` profile handles ordinary applications. Use
+`native-obfuscator inspect-jar --input input.jar` before selecting methods.
+The JSON report counts class file versions, nested JARs, versioned classes,
+and `.class` entries treated as resources. It also reports manifest entry
+points and signature and mod metadata markers. Protection preserves the
+bytes of `.class` entries stored under a different name, such as bytecode
+bundled as data for an application class loader.
 
 Run `analyze` first to see which methods can be converted. Use the names and descriptors from the final input JAR, especially if a build step renamed or remapped the classes.
 
 ```sh
-javap -p -s -classpath input.jar my.mod.Math
-"$tool" analyze --input input.jar --include 'my/mod/Math#mix(II)I'
+javap -p -s -classpath input.jar com.example.internal.Math
+"$tool" analyze --input input.jar --include 'com/example/internal/Math#mix(II)I'
 "$tool" protect --input input.jar --output protected.jar \
-  --include 'my/mod/Math#mix(II)I'
+  --include 'com/example/internal/Math#mix(II)I'
 ```
 
 - Select methods as `internal/Class#method(descriptor)`. Repeat `--include` or `--exclude` to combine patterns. Quote patterns containing `*` or `?`.
@@ -60,7 +61,7 @@ Gradle projects can use the [Native Obfuscator plugin](../gradle-plugin/README.m
 to run `protectJar` against the Java archive or a remapped Fabric archive.
 
 Keep the input and protection settings in a shared JSON file. Group settings
-under `files`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`,
+under `files`, `application`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`,
 `metadata`, or `workflow`. Add only the groups you use. Run `native-obfuscator --help-config`
 for all field names and types, or `native-obfuscator --help-config verify` to
 see the options accepted by that command.
@@ -71,7 +72,7 @@ see the options accepted by that command.
     "input": "input.jar"
   },
   "selection": {
-    "include": ["my/mod/Math#mix(II)I"],
+    "include": ["com/example/internal/Math#mix(II)I"],
     "unsupported": "retain"
   },
   "native": {
@@ -893,9 +894,16 @@ the same tool version because the generated metadata format can change.
 
 ## Minecraft mods
 
-Give Native Obfuscator the packaged mod in its production mappings. For Fabric
-Loom this is the `remapJar` output. Select methods by their final names and use
+Set `--application-profile minecraft` for a packaged mod. In shared JSON, use
+`"application": {"profile": "minecraft"}` or the flat `applicationProfile`
+key. Use the same profile for planning class maps, staging, verification,
+and promotion. Add it to existing mod builds to keep loader-aware protection.
+
+Give Native Obfuscator the mod in its production mappings. For Fabric Loom,
+use the `remapJar` output. Select methods by their final names and use
 `analyze` to see which classes the loader metadata keeps in Java.
+`inspect-jar --application-profile minecraft` reports the reasons in
+`minecraftNativeKeeps` and `minecraftClassKeeps`.
 
 The tool reads Fabric and Quilt entrypoints, language adapters, declared Mixin
 configs, and access wideners. For Forge and NeoForge it checks annotated mod

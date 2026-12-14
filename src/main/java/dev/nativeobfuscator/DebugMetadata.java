@@ -28,17 +28,9 @@ final class DebugMetadata {
 
     private DebugMetadata() {}
 
-    static Map<String, byte[]> strip(Map<String, byte[]> files) throws IOException {
-        return strip(files, false);
-    }
-
-    static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths) throws IOException {
-        return strip(files, strictPaths, name -> true);
-    }
-
-    static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths, Predicate<String> classes)
+    static Map<String, byte[]> strip(Map<String, byte[]> files, boolean strictPaths, Predicate<String> classes,
+                                     Map<String, String> fabric)
             throws IOException {
-        var fabric = FabricExclusions.from(files);
         var result = new LinkedHashMap<String, byte[]>();
         for (var file : files.entrySet()) {
             String name = file.getKey();
@@ -85,9 +77,17 @@ final class DebugMetadata {
     private static byte[] stripClass(String name, byte[] bytes, Map<String, String> fabric, boolean strictPaths)
             throws IOException {
         ClassReader reader;
+        try {
+            reader = ClassEntry.matching(name, ClassEntry.logicalPath(name), bytes);
+        } catch (IOException invalid) {
+            throw new IOException("Invalid class metadata in " + name, invalid);
+        }
+        if (reader == null) {
+            if (strictPaths) throw new IOException("Strict path cleanup cannot read class entry " + name);
+            return bytes;
+        }
         var node = new ClassNode();
         try {
-            reader = new ClassReader(bytes);
             reader.accept(node, 0);
         } catch (RuntimeException failure) {
             throw new IOException("Invalid class metadata in " + name, failure);

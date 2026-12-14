@@ -63,7 +63,7 @@ final class PackagedClassMapping {
 
     private static void checkOuterClass(String entry, byte[] bytes, Set<String> names) throws IOException {
         try {
-            var reader = new ClassReader(bytes);
+            var reader = ClassEntry.read(entry, bytes);
             var chars = new char[reader.getMaxStringLength()];
             for (int index = 1; index < reader.getItemCount(); index++) {
                 int offset = reader.getItem(index);

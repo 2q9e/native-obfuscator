@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
@@ -37,8 +36,6 @@ final class JvmStringMask implements Opcodes {
         "makeConcatWithConstants", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
         + "Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;", false);
     private static final byte[] DOMAIN = "dev.nativeobfuscator.string-mask.v2\0".getBytes(StandardCharsets.US_ASCII);
-    private static final Set<String> MOD_ANNOTATIONS = Set.of(
-        "Lcpw/mods/fml/common/Mod;", "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;");
     private static final int U2_MAX = 0xffff;
 
     private JvmStringMask() {}
@@ -133,8 +130,7 @@ final class JvmStringMask implements Opcodes {
     }
 
     private static boolean loaderAnnotation(List<AnnotationNode> annotations) {
-        return annotations != null && annotations.stream().anyMatch(annotation -> MOD_ANNOTATIONS.contains(annotation.desc)
-            || annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/"));
+        return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/"));
     }
 
     private static String availableName(ClassNode node, SplittableRandom random) {

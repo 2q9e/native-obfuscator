@@ -1,6 +1,6 @@
 # Native Obfuscator
 
-Native Obfuscator protects Java and Kotlin JARs with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output JAR and can apply LLVM passes for arithmetic and control flow. The [native numeric VM](docs/usage.md#native-numeric-vm) can virtualize selected methods with arithmetic, arrays, member calls, exceptions, and supported dynamic linkage. The tool reads Minecraft loader metadata to keep entry points and Mixin targets compatible.
+Native Obfuscator protects Java and Kotlin applications with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output archive and can apply LLVM passes for arithmetic and control flow. The [native numeric VM](docs/usage.md#native-numeric-vm) can virtualize selected methods with arithmetic, arrays, member calls, exceptions, and supported dynamic linkage. The optional [Minecraft profile](docs/usage.md#minecraft-mods) reads mod loader metadata and preserves entry points and Mixin targets.
 
 The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protection, Minecraft loader compatibility, release audits, and signed attestations.
 For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key and checks its integrity throughout execution. A signed release inventory can bind the complete manifest classpath.
@@ -11,7 +11,9 @@ For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-rel
 
 The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64. CI runs differential tests on Java 21 and 25, builds the LLVM plugin against LLVM 22 and 23, and executes protected JARs across the target matrix. See the [verification report](docs/verification.md) for test scope and results.
 
-## Example mods
+## Minecraft profile
+
+Set `--application-profile minecraft` for mod builds. The default `java` profile handles ordinary Java applications.
 
 - [Native Frame Meter](examples/fabric-frame-meter/README.md) is a client mod for Minecraft 1.21.11. Build a protected JAR whose native method computes average FPS and 1% low FPS, then run it alongside Sodium.
 - [Fabric server fixture](examples/fabric/README.md) covers Minecraft method and field access, Mixins, access widening, and native conversion after Java obfuscation.

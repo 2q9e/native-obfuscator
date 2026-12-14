@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Set;
 import java.util.SplittableRandom;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassTooLargeException;
@@ -27,11 +26,6 @@ final class JvmConstantMask {
     private static final int CLASS_FILE_LIMIT = 65_535;
     // Two wide constant loads and one XOR can replace a one-byte literal load.
     private static final int MAX_GROWTH_PER_SITE = 6;
-    private static final Set<String> LOADER_ANNOTATIONS = Set.of(
-        "Lorg/spongepowered/asm/mixin/Mixin;",
-        "Lcpw/mods/fml/common/Mod;",
-        "Lnet/minecraftforge/fml/common/Mod;",
-        "Lnet/neoforged/fml/common/Mod;");
 
     private JvmConstantMask() {}
 
@@ -77,7 +71,7 @@ final class JvmConstantMask {
     }
 
     private static boolean loaderAnnotation(List<AnnotationNode> annotations) {
-        return annotations != null && annotations.stream().anyMatch(annotation -> LOADER_ANNOTATIONS.contains(annotation.desc));
+        return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;"));
     }
 
     private static boolean eligible(MethodNode method) {

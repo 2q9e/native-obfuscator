@@ -55,6 +55,7 @@ final class ClassPaths {
                 descriptors.add(entry);
                 continue;
             }
+            if (ClassEntry.matching(entry, path, files.get(entry)) == null) continue;
             if (path.startsWith("META-INF/")) {
                 if (packaged) continue;
                 throw new IOException("Unsupported class map entry: " + entry);
@@ -97,12 +98,13 @@ final class ClassPaths {
             && !name.startsWith("java/") && !name.startsWith("dev/nativeobfuscator/runtime/");
     }
 
-    static Map<String, byte[]> remap(Map<String, byte[]> files, Map<String, String> aliases) throws IOException {
+    static Map<String, byte[]> remap(Map<String, byte[]> files, Map<String, String> aliases, ApplicationProfile profile)
+            throws IOException {
         if (aliases.isEmpty()) return files;
         var layout = layout(files);
         var names = new HashSet<String>();
         for (String path : layout.classes().values()) names.add(className(path));
-        var keep = externalNames(files, layout.packaged());
+        var keep = externalNames(files, layout.packaged(), profile);
         var modulePackages = moduleContracts(files, layout.descriptors(), keep);
         for (var entry : aliases.entrySet()) {
             String original = entry.getKey();
@@ -132,6 +134,7 @@ final class ClassPaths {
             if (layout.packaged() && (node.visibleAnnotations != null || node.invisibleAnnotations != null))
                 throw new IOException("Packaged application class has type annotations that may register its name: " + owner);
             String destination = mappedEntry(entry.getKey(), entry.getValue(), aliases.get(owner));
+            if (files.containsKey(destination)) throw new IOException("Class map collides with an existing entry: " + destination);
             if (layout.packaged() && files.containsKey(destination + "/"))
                 throw new IOException("Class map collides with an existing directory: " + destination);
             renamedEntries.put(entry.getKey(), destination);
@@ -326,8 +329,8 @@ final class ClassPaths {
         return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.equals(descriptor));
     }
 
-    private static Set<String> externalNames(Map<String, byte[]> files, boolean packaged) throws IOException {
-        var keep = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
+    private static Set<String> externalNames(Map<String, byte[]> files, boolean packaged, ApplicationProfile profile) throws IOException {
+        var keep = new HashSet<>(profile.classKeeps(files).keySet());
         byte[] data = files.get("META-INF/MANIFEST.MF");
         if (data != null) {
             var manifest = new Manifest(new ByteArrayInputStream(data));

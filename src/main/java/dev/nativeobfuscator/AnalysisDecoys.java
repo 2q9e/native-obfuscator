@@ -45,38 +45,40 @@ final class AnalysisDecoys {
     static FilePadding.Generation generate(Map<String, byte[]> existing, int requestedMethods, long analysisSeed,
                                            Set<String> reservedClassPaths) throws IOException {
         return generate(existing, requestedMethods, analysisSeed, reservedClassPaths,
-            requestedMethods > 0 && requestedMethods <= MAX_METHODS ? AnalysisNames.from(existing, analysisSeed) : null);
+            requestedMethods > 0 && requestedMethods <= MAX_METHODS ? AnalysisNames.from(existing, analysisSeed) : null, Set.of());
     }
 
     static FilePadding.Generation generate(Map<String, byte[]> existing, int requestedMethods, long analysisSeed,
-                                           Set<String> reservedClassPaths, AnalysisNames layout) throws IOException {
+                                           Set<String> reservedClassPaths, AnalysisNames layout,
+                                           Set<String> loaderKeeps) throws IOException {
         if (requestedMethods < 0 || requestedMethods > MAX_METHODS)
             throw new IllegalArgumentException("Analysis utility method count must be between 0 and " + MAX_METHODS);
         if (requestedMethods == 0) return new FilePadding.Generation(Map.of(), Map.of());
 
-        var occupied = new HashSet<>(FabricExclusions.from(existing).keySet());
+        var occupied = new HashSet<>(loaderKeeps);
         for (String path : reservedClassPaths) reservePath(path, occupied);
         var packages = new TreeMap<String, Integer>();
         for (var entry : existing.entrySet()) {
             String path = entry.getKey();
             if (!path.endsWith(CLASS_SUFFIX)) continue;
             reservePath(path, occupied);
+            ClassReader reader;
             try {
-                var reader = new ClassReader(entry.getValue());
-                String owner = reader.getClassName();
-                occupied.add(owner);
-                if (path.startsWith("META-INF/") || !path.equals(owner + CLASS_SUFFIX)
-                    || (reader.getAccess() & (ACC_INTERFACE | ACC_ANNOTATION | ACC_MODULE)) != 0) continue;
-                int separator = owner.lastIndexOf('/');
-                String leaf = owner.substring(separator + 1);
-                if (leaf.equals("package-info") || leaf.equals("module-info")) continue;
-                String pkg = owner.substring(0, separator + 1);
-                if (safePackage(pkg)) packages.merge(pkg, reader.readUnsignedShort(6), Math::min);
-            } catch (RuntimeException failure) {
-                // Future or invalid classes under metadata can still reserve their versioned path.
+                reader = ClassEntry.read(path, entry.getValue());
+            } catch (IOException invalid) {
+                // A dormant class still reserves its archive path.
                 if (path.startsWith("META-INF/")) continue;
-                throw new IOException("Cannot inspect analysis utility class reference " + path, failure);
+                throw invalid;
             }
+            String owner = reader.getClassName();
+            occupied.add(owner);
+            if (path.startsWith("META-INF/") || !path.equals(owner + CLASS_SUFFIX)
+                || (reader.getAccess() & (ACC_INTERFACE | ACC_ANNOTATION | ACC_MODULE)) != 0) continue;
+            int separator = owner.lastIndexOf('/');
+            String leaf = owner.substring(separator + 1);
+            if (leaf.equals("package-info") || leaf.equals("module-info")) continue;
+            String pkg = owner.substring(0, separator + 1);
+            if (safePackage(pkg)) packages.merge(pkg, reader.readUnsignedShort(6), Math::min);
         }
         if (packages.size() > 1) packages.remove("");
         if (packages.isEmpty()) packages.put("utility/", V1_8);

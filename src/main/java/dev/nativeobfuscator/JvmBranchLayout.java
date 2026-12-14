@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.SplittableRandom;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassTooLargeException;
@@ -27,8 +26,6 @@ import static org.objectweb.asm.Opcodes.*;
 
 final class JvmBranchLayout {
     private static final byte[] DOMAIN = "dev.nativeobfuscator.jvm-branch.v1\0".getBytes(StandardCharsets.US_ASCII);
-    private static final Set<String> MOD_ANNOTATIONS = Set.of(
-        "Lcpw/mods/fml/common/Mod;", "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;");
 
     private JvmBranchLayout() {}
 
@@ -184,8 +181,7 @@ final class JvmBranchLayout {
     }
 
     private static boolean loaderAnnotation(List<AnnotationNode> annotations) {
-        return annotations != null && annotations.stream().anyMatch(annotation ->
-            MOD_ANNOTATIONS.contains(annotation.desc) || annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/"));
+        return annotations != null && annotations.stream().anyMatch(annotation -> annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/"));
     }
 
     private static boolean eligible(MethodNode method) {

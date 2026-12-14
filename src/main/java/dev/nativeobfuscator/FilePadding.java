@@ -45,30 +45,32 @@ final class FilePadding {
     static Generation generate(Map<String, byte[]> input, int count, long seed, Set<String> plannedNativeMethods,
                                ReferenceHierarchy hierarchy, boolean customDynamic, boolean outlineConstructors) throws IOException {
         return generate(input, count, seed, plannedNativeMethods, hierarchy, customDynamic, outlineConstructors,
-            null, Set.of(), false);
+            null, Set.of(), false, Map.of());
     }
 
     static Generation generate(Map<String, byte[]> input, int count, long seed, Set<String> plannedNativeMethods,
                                ReferenceHierarchy hierarchy, boolean customDynamic, boolean outlineConstructors,
-                               Long stringSeed, Set<String> vmMethods, boolean pinDefaultSerialUid) throws IOException {
+                               Long stringSeed, Set<String> vmMethods, boolean pinDefaultSerialUid,
+                               Map<String, String> fabric) throws IOException {
         if (count < 0 || count > 1000) throw new IllegalArgumentException("padding count must be between 0 and 1000");
         var classes = new LinkedHashMap<String, byte[]>();
         var selected = new LinkedHashMap<String, String>();
         if (count == 0) return new Generation(classes, selected);
         var occupied = occupiedPaths(input.keySet());
-        var fabric = FabricExclusions.from(input);
         var versioned = Protector.versionedClasses(input.keySet());
         var references = new ArrayList<Reference>();
         var fallbackReferences = new ArrayList<Reference>();
         for (var entry : input.entrySet()) {
             if (!entry.getKey().endsWith(".class")) continue;
+            var reader = ClassEntry.read(entry.getKey(), entry.getValue());
+            String owner = reader.getClassName();
+            occupied.add((owner + ".class").toLowerCase(Locale.ROOT));
+            if (!entry.getKey().equals(owner + ".class") || owner.equals("module-info")
+                    || entry.getKey().startsWith("META-INF/")) continue;
             try {
                 var node = new ClassNode();
-                new ClassReader(entry.getValue()).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                occupied.add((node.name + ".class").toLowerCase(Locale.ROOT));
-                if (!entry.getKey().equals(node.name + ".class") || node.name.equals("module-info")
-                        || entry.getKey().startsWith("META-INF/") || (node.access & ACC_INTERFACE) != 0)
-                    continue;
+                reader.accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if ((node.access & ACC_INTERFACE) != 0) continue;
                 boolean fallback = fabric.containsKey(node.name) || versioned.contains(node.name)
                     || (node.access & (ACC_ABSTRACT | ACC_ENUM | ACC_RECORD)) != 0;
                 var planned = new HashSet<String>();

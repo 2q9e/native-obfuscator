@@ -81,9 +81,9 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
 
     record Candidates(Set<String> entries, Set<String> archiveNames) {}
 
-    Candidates candidates(Map<String, byte[]> files) throws IOException {
+    Candidates candidates(Map<String, byte[]> files, ApplicationProfile profile) throws IOException {
         if (!enabled()) return new Candidates(Set.of(), Set.of());
-        var kept = new HashSet<>(FabricExclusions.forClassMapping(files).keySet());
+        var kept = new HashSet<>(profile.classKeeps(files).keySet());
         kept.addAll(keep);
         boolean multiRelease = MultiReleaseArchive.enabled(MultiReleaseArchive.manifest(files));
         boolean nested = ApplicationArchives.hasNestedLayout(files.keySet());
@@ -96,7 +96,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
                     || path.startsWith("BOOT-INF/") || path.startsWith("WEB-INF/"))
                 continue;
             String name = path.substring(0, path.length() - ".class".length());
-            if (!kept.contains(name)) candidates.add(entry);
+            if (!kept.contains(name) && ClassEntry.matching(entry, path, files.get(entry)) != null) candidates.add(entry);
         }
         return new Candidates(Set.copyOf(candidates), privateMethodSeed == null && privateFieldSeed == null
             ? Set.of() : JvmPrivateNames.archiveNames(files));

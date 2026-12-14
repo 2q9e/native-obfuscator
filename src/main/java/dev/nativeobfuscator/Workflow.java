@@ -144,7 +144,7 @@ final class Workflow {
             throws IOException, InterruptedException {
         return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
             markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, nativeBundle,
-            nativeStringSeed, false, null, false, null, Set.of(), false);
+            nativeStringSeed, false, null, false, null, Set.of(), false, ApplicationProfile.JAVA);
     }
 
     static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
@@ -153,7 +153,7 @@ final class Workflow {
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
                                      JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed,
                                      boolean customDynamic, byte[] vmPolicy, boolean outlineConstructors, byte[] intrinsicPolicy,
-                                     Set<String> expectedVmMethods, boolean pinDefaultSerialUid)
+                                     Set<String> expectedVmMethods, boolean pinDefaultSerialUid, ApplicationProfile applicationProfile)
             throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
@@ -178,11 +178,11 @@ final class Workflow {
         try {
             var archive = Archive.readWithLayout(original);
             archiveLayout = ApplicationArchives.nativeLayout(archive.entries().keySet());
-            outer = ClassPaths.remap(archive.entries(), classPaths);
+            outer = ClassPaths.remap(archive.entries(), classPaths, applicationProfile);
             originalEntries = archiveLayout.application(outer);
             originalLayout = archive.layout();
-            fabric = FabricExclusions.from(originalEntries);
-            jvmCandidates = jvmTransforms.candidates(originalEntries);
+            fabric = applicationProfile.nativeKeeps(originalEntries);
+            jvmCandidates = jvmTransforms.candidates(originalEntries, applicationProfile);
             watermark = JarWatermark.plan(originalEntries, jvmTransforms.watermark());
             metadataDecoys = jvmTransforms.decoyResources(originalEntries.keySet());
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
@@ -247,10 +247,10 @@ final class Workflow {
             errors.add("Nested JAR unpack metadata differs from the input layout");
 
         var generation = FilePadding.generate(originalEntries, paddingCount, paddingSeed, expectedNativeMethods, hierarchy,
-            customDynamic, outlineConstructors, nativeStringSeed, expectedVmMethods, pinDefaultSerialUid);
+            customDynamic, outlineConstructors, nativeStringSeed, expectedVmMethods, pinDefaultSerialUid, fabric);
         var layout = analysis.enabled() ? AnalysisNames.from(originalEntries, analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(originalEntries, analysis.decoyMethods(), analysis.seed(),
-            generation.classes().keySet(), layout);
+            generation.classes().keySet(), layout, fabric.keySet());
         var generatedEntries = new LinkedHashMap<>(generation.classes());
         generatedEntries.putAll(utilities.classes());
         var generatedMethods = new HashSet<>(generation.nativeMethods().keySet());
@@ -909,12 +909,9 @@ final class Workflow {
             if (!name.endsWith(".class") || name.startsWith("META-INF/")
                 || name.equals("module-info.class") || ModuleArchives.RUNTIME_CLASS.matcher(name).matches()) continue;
             try {
-                var reader = new ClassReader(entry.getValue());
+                var reader = ClassEntry.matching(name, name, entry.getValue());
+                if (reader == null) continue;
                 String owner = reader.getClassName();
-                if (!owner.equals(name.substring(0, name.length() - 6))) {
-                    errors.add(label + " class name disagrees with JAR path: " + name);
-                    continue;
-                }
                 var declared = new ArrayList<String>();
                 // Selected code is checked against the trusted rewrite. This scan only inventories native declarations.
                 reader.accept(new ClassVisitor(ASM9) {
@@ -926,7 +923,7 @@ final class Workflow {
                     }
                 }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
                 methods.addAll(declared);
-            } catch (RuntimeException failure) {
+            } catch (IOException | RuntimeException failure) {
                 errors.add(label + " JAR has an invalid class " + name);
             }
         }

@@ -32,14 +32,14 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator --help-config [COMMAND]
-                  native-obfuscator inspect-jar --input IN.jar
+                  native-obfuscator inspect-jar --input IN.jar [--application-profile java|minecraft]
                   native-obfuscator select-release --input IN.jar --java-release N --output OUT.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator extract-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator repack-native --input PROTECTED.jar --output NEW.jar --library TARGET=PATH
                   native-obfuscator install-zig --cache-directory DIR [--archive PINNED_ARCHIVE]
                   native-obfuscator read-watermark --input RELEASE.jar
-                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' [--include GLOB] --seed UINT64 [--style absurd] [--relocate-packages]
+                  native-obfuscator generate-class-map --input IN.jar --include 'pkg/Internal*' [--include GLOB] --seed UINT64 [--style absurd] [--relocate-packages] [--application-profile java|minecraft]
                   native-obfuscator protect-jvm --input IN.jar --output OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator verify-jvm --input IN.jar --staged OUT.jar --jvm-noise-seed UINT64
                   native-obfuscator audit-release --input RELEASE.jar --rules LITERALS.txt [--scan-native] [--scan-paths]
@@ -79,6 +79,7 @@ public final class Main {
                 --pin-default-serial-uid     Preserve a provable default UID when converting serializable classes.
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
+                --application-profile PROFILE  java (default) or minecraft for mod loader metadata.
 
                 Native build
                 --output-directory DIR  With protect, write a combined archive and one archive per target to a new directory.
@@ -212,9 +213,9 @@ public final class Main {
                 return 0;
             }
             if (arguments[0].equals("inspect-jar")) {
-                if (arguments.length != 3 || !arguments[1].equals("--input"))
-                    throw new IllegalArgumentException("Usage: native-obfuscator inspect-jar --input IN.jar");
-                System.out.println(gson.toJson(JarInspection.inspect(Path.of(arguments[2]))));
+                var options = fileOptions(arguments, Set.of("--input", "--application-profile"));
+                var profile = ApplicationProfile.parse(options.get("--application-profile"));
+                System.out.println(gson.toJson(JarInspection.inspect(ConfigOptions.path(options, "--input"), profile)));
                 return 0;
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
@@ -422,7 +423,7 @@ public final class Main {
             String value = arguments[++index];
             switch (option) {
                 case "--include" -> includes.add(ConfigOptions.glob(value));
-                case "--input", "--seed", "--style" -> {
+                case "--input", "--seed", "--style", "--application-profile" -> {
                     if (options.putIfAbsent(option, value) != null)
                         throw new IllegalArgumentException("Repeated option " + option);
                 }
@@ -435,9 +436,10 @@ public final class Main {
         if (style != null && !style.equals("absurd"))
             throw new IllegalArgumentException("--style must be absurd");
         var entries = Archive.read(ConfigOptions.path(options, "--input"));
+        var profile = ApplicationProfile.parse(options.get("--application-profile"));
         var aliases = relocatePackages
-            ? ClassAliasPlan.planRelocation(entries, includes, seed, style != null)
-            : ClassAliasPlan.plan(entries, includes, seed, style != null);
+            ? ClassAliasPlan.planRelocation(entries, includes, seed, style != null, profile)
+            : ClassAliasPlan.plan(entries, includes, seed, style != null, profile);
         var mapping = new StringBuilder();
         aliases.forEach((owner, alias) -> mapping.append(owner).append('=').append(alias).append('\n'));
         System.out.write(mapping.toString().getBytes(StandardCharsets.UTF_8));
@@ -454,11 +456,12 @@ public final class Main {
         var aliases = options.containsKey("--class-map") ? ClassPaths.read(ConfigOptions.path(options, "--class-map"))
             : Map.<String, String>of();
         var transforms = ProtectionOptions.jvmTransforms(options, aliases);
+        var profile = ApplicationProfile.parse(options.get("--application-profile"));
         if (!transforms.enabled() && aliases.isEmpty() && transforms.watermark() == null)
             throw new IllegalArgumentException("Select a JVM transformation, --class-map, or --watermark");
         if (!verify && (transforms.enabled() || !aliases.isEmpty())) warnJvmCompatibility();
-        var result = verify ? JvmArchive.verify(input, output, aliases, transforms)
-            : JvmArchive.protect(input, output, aliases, transforms);
+        var result = verify ? JvmArchive.verify(input, output, aliases, transforms, profile)
+            : JvmArchive.protect(input, output, aliases, transforms, profile);
         String status = verify ? result.verified() ? "verified" : "verification-failed" : "protected";
         System.out.println(gson.toJson(Map.of("status", status, "transformations", result.transformations(),
             "classAliases", aliases.size(), "watermarkRequested", transforms.watermark() != null,
@@ -488,6 +491,7 @@ public final class Main {
 
     private static int runStripMetadata(String[] arguments) throws IOException {
         var options = ConfigOptions.parse(arguments).scalars();
+        var profile = ApplicationProfile.parse(options.get("--application-profile"));
         boolean strictPaths = options.containsKey("--strict-paths");
         if (!strictPaths && options.containsKey("--path-rules"))
             throw new IllegalArgumentException("--path-rules requires --strict-paths");
@@ -500,8 +504,8 @@ public final class Main {
         if (files.containsKey("META-INF/wocky-build.json") || files.containsKey("META-INF/wocky/runtime.jar"))
             throw new IOException("Strip metadata on the loader template and runtime before signing and wrapping");
         if (options.containsKey("--class-map"))
-            files = ClassPaths.remap(files, ClassPaths.read(ConfigOptions.path(options, "--class-map")));
-        var cleaned = DebugMetadata.strip(files, strictPaths);
+            files = ClassPaths.remap(files, ClassPaths.read(ConfigOptions.path(options, "--class-map")), profile);
+        var cleaned = DebugMetadata.strip(files, strictPaths, name -> true, profile.nativeKeeps(files));
         if (options.containsKey("--path-rules")) {
             Path rules = ConfigOptions.path(options, "--path-rules");
             if (rules.equals(output) || Files.exists(output) && Files.isSameFile(rules, output))
@@ -572,7 +576,7 @@ public final class Main {
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
                 config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
                 config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
-                config.intrinsicPolicy(), vmMethods, config.pinDefaultSerialUid());
+                config.intrinsicPolicy(), vmMethods, config.pinDefaultSerialUid(), config.applicationProfile());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -661,7 +665,7 @@ public final class Main {
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
             config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
             config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
-            config.intrinsicPolicy(), coverage.vmMethods(), config.pinDefaultSerialUid());
+            config.intrinsicPolicy(), coverage.vmMethods(), config.pinDefaultSerialUid(), config.applicationProfile());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)

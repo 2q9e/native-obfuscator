@@ -55,7 +55,8 @@ final class Protector {
                   IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
                   boolean nativeVmLazyDecrypt, boolean nativeVmRotateDispatch,
                   boolean customDynamic, VmRouting nativeVmRouting,
-                  boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics) {
+                  boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
+                  ApplicationProfile applicationProfile) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -73,7 +74,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY);
+                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA);
         }
 
         Config withOutput(Path replacement) {
@@ -84,7 +85,7 @@ final class Protector {
                 nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
-                pinDefaultSerialUid, intrinsics);
+                pinDefaultSerialUid, intrinsics, applicationProfile);
         }
 
         byte[] intrinsicPolicy() {
@@ -232,13 +233,13 @@ final class Protector {
                            Consumer<AnalysisReport> analysisReport, Consumer<LlvmBuildReport> llvmReport)
             throws IOException, InterruptedException {
         var archiveLayout = ApplicationArchives.nativeLayout(original.entries().keySet());
-        var outer = ClassPaths.remap(original.entries(), config.classPaths);
+        var outer = ClassPaths.remap(original.entries(), config.classPaths, config.applicationProfile);
         var files = archiveLayout.application(outer);
         if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE))
                 || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
             throw new IOException("Input already uses the native-obfuscator resource namespace");
-        var exclusions = FabricExclusions.from(files);
-        var jvmCandidates = config.jvmTransforms.candidates(files);
+        var exclusions = config.applicationProfile.nativeKeeps(files);
+        var jvmCandidates = config.jvmTransforms.candidates(files, config.applicationProfile);
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
         var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()
             : config.jvmTransforms.decoyResources(files.keySet());
@@ -248,10 +249,10 @@ final class Protector {
             : paddingReferencePlan(files, config, exclusions, versioned, hierarchy);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed, paddingPlan.methods(),
             hierarchy, config.customDynamic, config.outlineConstructors, config.nativeStringSeed,
-            paddingPlan.vmMethods(), config.pinDefaultSerialUid);
+            paddingPlan.vmMethods(), config.pinDefaultSerialUid, exclusions);
         var layout = config.analysis.enabled() ? AnalysisNames.from(files, config.analysis.seed()) : null;
         var utilities = AnalysisDecoys.generate(files, config.analysis.decoyMethods(), config.analysis.seed(),
-            generated.classes().keySet(), layout);
+            generated.classes().keySet(), layout, exclusions.keySet());
         var utilitySections = layout == null ? Map.<String, String>of() : AnalysisUtilitySections.names(utilities, layout);
         files.putAll(generated.classes());
         files.putAll(utilities.classes());
@@ -286,6 +287,10 @@ final class Protector {
             String entry = file.getKey();
             if (!applicationClass(entry)) continue;
             ClassNode node = readClass(entry, file.getValue());
+            if (node == null) {
+                report.accept(new Decision(null, "class-resource-kept", entry));
+                continue;
+            }
             String owner = node.name;
             String exclusion = classExclusion(node, exclusions, versioned);
             SerialVersionPolicy serialization = null;
@@ -484,7 +489,7 @@ final class Protector {
                 for (String descriptor : module.descriptors())
                     files.put(descriptor, module.addPackages(descriptor, files.get(descriptor), packages));
             }
-            var packaged = DebugMetadata.strip(files);
+            var packaged = DebugMetadata.strip(files, false, name -> true, exclusions);
             if (config.nativeStringSeed != null) {
                 var retained = NativeStringCoverage.inspect(packaged, Set.of(loader + ".class", manifestClass), generatedBridges);
                 report.accept(new Decision(null, "native-string-retained", retained));
@@ -672,6 +677,8 @@ final class Protector {
         });
         digest.update((config.includes + "\n" + config.excludes + "\n" + config.targets
             + "\n" + config.llvmPasses + "\nformat 2").getBytes(StandardCharsets.UTF_8));
+        if (config.applicationProfile == ApplicationProfile.MINECRAFT)
+            Config.updateString(digest, "\napplication profile minecraft");
         if (!config.selection.equals(MethodSelection.NONE))
             digest.update(config.selection.toString().getBytes(StandardCharsets.UTF_8));
         if (!config.nativeOptimization.equals("-O2") || config.nativeBundle)
@@ -745,7 +752,7 @@ final class Protector {
             String path = file.getKey();
             if (!applicationClass(path)) continue;
             ClassNode node = readClass(path, file.getValue());
-            if (classExclusion(node, exclusions, versioned) != null) continue;
+            if (node == null || classExclusion(node, exclusions, versioned) != null) continue;
             SerialVersionPolicy serialization = null;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
@@ -825,28 +832,28 @@ final class Protector {
         for (var entry : files.entrySet()) {
             String path = entry.getKey();
             if (!applicationClass(path) || versioned.contains(path.substring(0, path.length() - 6))) continue;
+            var reader = ClassEntry.matching(path, path, entry.getValue());
+            if (reader == null) continue;
             try {
-                var reader = new ClassReader(entry.getValue());
-                if (!path.equals(reader.getClassName() + ".class"))
-                    throw new IOException("Class name disagrees with JAR path: " + path);
                 var supers = new ArrayList<>(List.of(reader.getInterfaces()));
                 if (reader.getSuperName() != null) supers.add(reader.getSuperName());
                 parents.put(reader.getClassName(), supers);
             } catch (RuntimeException invalid) {
-                throw new IOException("Invalid or unsupported classfile " + path, invalid);
+                throw new IOException("Invalid class hierarchy in " + path, invalid);
             }
         }
         return parents;
     }
 
     private static ClassNode readClass(String path, byte[] bytes) throws IOException {
+        var reader = ClassEntry.matching(path, path, bytes);
+        if (reader == null) return null;
         var node = new ClassNode();
         try {
-            new ClassReader(bytes).accept(node, 0);
+            reader.accept(node, 0);
         } catch (RuntimeException failure) {
             throw new IOException("Invalid or unsupported classfile " + path, failure);
         }
-        if (!path.equals(node.name + ".class")) throw new IOException("Class name disagrees with JAR path: " + path);
         return node;
     }
 

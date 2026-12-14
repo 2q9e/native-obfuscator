@@ -25,6 +25,7 @@ final class ProtectionOptions {
         if (!parsed.command().build()) throw new IllegalArgumentException("Expected analyze or protect");
         boolean analyze = parsed.command() == ConfigOptions.Command.ANALYZE;
         var options = parsed.scalars();
+        var applicationProfile = ApplicationProfile.parse(options.get("--application-profile"));
         boolean dryRun = parsed.command() == ConfigOptions.Command.HARDEN && options.containsKey("--dry-run");
         boolean emitC = options.containsKey("--emit-c");
         boolean reportNativeSizes = options.containsKey("--report-native-sizes");
@@ -190,7 +191,8 @@ final class ProtectionOptions {
             flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,
-            options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics);
+            options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
+            applicationProfile);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

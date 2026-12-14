@@ -51,10 +51,12 @@ tasks.named('protectJar') {
 }
 ```
 
-For a Fabric build, set the task's `inputJar` to Loom's remapped archive. This also adds the task dependency.
+For a Fabric build, enable the Minecraft profile and set the task's `inputJar`
+to Loom's remapped archive. Using the archive provider adds the task dependency.
 
 ```groovy
 tasks.named('protectJar') {
+    applicationProfile.set('minecraft')
     inputJar.set(tasks.named('remapJar').flatMap { it.archiveFile })
 }
 ```

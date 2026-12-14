@@ -24,8 +24,10 @@ final class ForgeEntryPoints {
     static void collect(Map<String, byte[]> jar, Map<String, String> classes) throws IOException {
         for (var entry : jar.entrySet()) {
             if (!entry.getKey().endsWith(".class")) continue;
+            var reader = ClassEntry.matching(entry.getKey(), ClassEntry.logicalPath(entry.getKey()), entry.getValue());
+            if (reader == null) continue;
             try {
-                collectClass(classes, new ClassReader(entry.getValue()));
+                collectClass(classes, reader);
             } catch (RuntimeException failure) {
                 throw new IOException("Invalid class while checking Forge entrypoints: " + entry.getKey(), failure);
             }

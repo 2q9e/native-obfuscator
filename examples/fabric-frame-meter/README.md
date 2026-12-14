@@ -13,6 +13,7 @@ Use JDK 21 and a C compiler. Run from the repository root.
 mod=examples/fabric-frame-meter/build/libs/native-frame-meter-1.0.0
 build/install/native-obfuscator/bin/native-obfuscator protect \
   --input "$mod.jar" --output "$mod-protected.jar" \
+  --application-profile minecraft \
   --include 'example/framemeter/FrameStats#summarize([J)J' \
   --analysis-resistance balanced --analysis-seed 42
 ```

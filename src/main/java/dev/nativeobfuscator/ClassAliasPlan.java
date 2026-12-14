@@ -41,7 +41,7 @@ final class ClassAliasPlan {
     private ClassAliasPlan() {}
 
     static Map<String, String> plan(Map<String, byte[]> entries, List<Pattern> includes, long seed,
-                                    boolean absurd) throws IOException {
+                                    boolean absurd, ApplicationProfile profile) throws IOException {
         if (includes.isEmpty()) throw new IOException("Select at least one class owner for alias planning");
         var matched = new boolean[includes.size()];
         var paths = ClassPaths.layout(entries).classes();
@@ -66,12 +66,12 @@ final class ClassAliasPlan {
         requireMatches(includes, matched);
 
         // Validate against the same bytecode and loader rules used during protection.
-        ClassPaths.remap(entries, aliases);
+        ClassPaths.remap(entries, aliases, profile);
         return Collections.unmodifiableMap(aliases);
     }
 
     static Map<String, String> planRelocation(Map<String, byte[]> entries, List<Pattern> includes, long seed,
-                                              boolean absurd) throws IOException {
+                                              boolean absurd, ApplicationProfile profile) throws IOException {
         if (includes.isEmpty()) throw new IOException("Select at least one class owner for alias planning");
         var layout = ClassPaths.layout(entries);
         layout.requirePackageRelocation();
@@ -129,7 +129,7 @@ final class ClassAliasPlan {
             if (mapBytes > MAX_MAP_BYTES) throw new IOException("Generated class map exceeds size limit");
             aliases.put(owner, alias);
         }
-        ClassPaths.remap(entries, aliases);
+        ClassPaths.remap(entries, aliases, profile);
         return Collections.unmodifiableMap(aliases);
     }
 

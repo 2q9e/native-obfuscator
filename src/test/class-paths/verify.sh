@@ -349,7 +349,7 @@ printf '{"accessWidener":"example.accesswidener"}\n' > "$work/fabric/fabric.mod.
 printf 'accessWidener v2 named\naccessible method fixture/Launcher describe ()Lsensitive/engine/HiddenLogic;\n' \
     > "$work/fabric/example.accesswidener"
 "$jdk/jar" --update --file "$work/input.jar" -C "$work/fabric" .
-if "$tool" analyze --input "$work/input.jar" --class-map "$work/class.map" --include '*' > "$work/rejected.log" 2>&1; then
+if "$tool" analyze --input "$work/input.jar" --application-profile minecraft --class-map "$work/class.map" --include '*' > "$work/rejected.log" 2>&1; then
     echo 'Renaming a class referenced by an access widener descriptor unexpectedly succeeded' >&2
     exit 1
 fi

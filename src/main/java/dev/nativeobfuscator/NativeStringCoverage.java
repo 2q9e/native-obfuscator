@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -29,14 +30,17 @@ final class NativeStringCoverage extends ClassVisitor {
         this.generatedBridges = generatedBridges;
     }
 
-    static String inspect(Map<String, byte[]> entries, Set<String> runtimeClasses, Set<String> generatedBridges) {
+    static String inspect(Map<String, byte[]> entries, Set<String> runtimeClasses, Set<String> generatedBridges) throws IOException {
         var count = new NativeStringCoverage(generatedBridges);
-        entries.forEach((name, bytes) -> {
+        for (var entry : entries.entrySet()) {
+            String name = entry.getKey();
             if (name.endsWith(".class") && !runtimeClasses.contains(name)) {
+                var reader = ClassEntry.matching(name, ClassEntry.logicalPath(name), entry.getValue());
+                if (reader == null) continue;
                 count.countedDynamics.clear();
-                new ClassReader(bytes).accept(count, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                reader.accept(count, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             }
-        });
+        }
         return count.loads + " retained JVM string loads, " + count.bridgeLoads
             + " generated JVM bridge string loads (including constructor arguments), "
             + count.constants + " field ConstantValue strings, "

@@ -27,6 +27,7 @@ Use these Gradle properties when the corresponding input differs:
 ```sh
 build/install/native-obfuscator/bin/native-obfuscator protect \
   --input /absolute/path/to/post-java-obfuscation.jar --output /absolute/path/to/protected.jar \
+  --application-profile minecraft \
   --hierarchy-jar /absolute/path/to/server-intermediary.jar \
   --include 'example/nativefixture/a#a*' \
   --include 'example/nativefixture/b#a(Lnet/minecraft/class_2960;I)I'

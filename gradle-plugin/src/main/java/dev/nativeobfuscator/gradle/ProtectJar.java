@@ -14,10 +14,13 @@ import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFile;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.Property;
+import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputDirectory;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
@@ -33,6 +36,10 @@ public abstract class ProtectJar extends DefaultTask {
 
     @InputFiles
     public abstract ListProperty<RegularFile> getConfigOverlays();
+
+    @Input
+    @Optional
+    public abstract Property<String> getApplicationProfile();
 
     @InputFile
     public abstract RegularFileProperty getInputJar();
@@ -84,6 +91,7 @@ public abstract class ProtectJar extends DefaultTask {
                 spec.getMainClass().set("dev.nativeobfuscator.Main");
                 spec.args("harden");
                 for (Path file : configs) spec.args("--config", file.toString());
+                if (getApplicationProfile().isPresent()) spec.args("--application-profile", getApplicationProfile().get());
                 spec.args("--input", input.toString(), "--output", candidate.toString());
             }).assertNormalExitValue();
             if (!Files.isRegularFile(candidate))

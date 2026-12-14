@@ -85,6 +85,7 @@ tasks.register('protectFabricJar', Exec) {
         output.parentFile.mkdirs()
         args 'protect', '--input', nativeInput.get().absolutePath,
             '--output', output.absolutePath,
+            '--application-profile', 'minecraft',
             '--exclude', 'example/nativefixture/NativeFixture#*',
             '--exclude', 'example/nativefixture/JvmFixture#*',
             '--exclude', 'example/nativefixture/mixin/*#*'

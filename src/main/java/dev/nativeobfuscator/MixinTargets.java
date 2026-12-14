@@ -23,8 +23,10 @@ final class MixinTargets {
     static void collect(Map<String, byte[]> jar, Map<String, String> classes, boolean classMapping) throws IOException {
         for (var entry : jar.entrySet()) {
             if (!entry.getKey().endsWith(".class")) continue;
+            var reader = ClassEntry.matching(entry.getKey(), ClassEntry.logicalPath(entry.getKey()), entry.getValue());
+            if (reader == null) continue;
             try {
-                new ClassReader(entry.getValue()).accept(new MixinVisitor(classes, classMapping),
+                reader.accept(new MixinVisitor(classes, classMapping),
                     ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             } catch (RuntimeException failure) {
                 throw new IOException("Invalid class while checking Mixin targets: " + entry.getKey(), failure);
