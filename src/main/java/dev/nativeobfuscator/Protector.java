@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import dev.nativeobfuscator.MethodSelection.Choice;
 import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
 import dev.nativeobfuscator.translate.IntegerVm;
@@ -49,7 +50,7 @@ final class Protector {
                   int paddingCount, long paddingSeed, int minInstructions, boolean reportNativeSizes,
                   AnalysisConfig analysis, List<Path> hierarchyJars, Map<String, String> classPaths,
                   NativeTarget.Limits nativeLimits, LlvmScope llvmScope, JvmTransforms jvmTransforms,
-                  MethodSelection selection, int nativeJobs, String nativeOptimization,
+                  MethodSelection selection, JnicSelection jnic, int nativeJobs, String nativeOptimization,
                   Map<NativeTarget, String> targetOptimization, boolean nativeBundle, Long nativeFlowSeed,
                   Long nativeStringSeed, Integer maxJvmBridgeInstructions, Long nativeVmSeed, boolean requireLlvmChange,
                   IntegerVm.Mode nativeVmMode, boolean nativeVmFallback, int nativeVmRatio, Integer nativeVmRegisterRatio,
@@ -71,7 +72,7 @@ final class Protector {
             this(input, output, includes, excludes, targets, zig, skipUnsupported, analyze, emitC, clang,
                 llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
                 minInstructions, reportNativeSizes, AnalysisConfig.OFF, List.of(), Map.of(),
-                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, 1, "-O2", Map.of(), false,
+                NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
                 CustomIntrinsics.EMPTY, ApplicationProfile.JAVA);
@@ -81,7 +82,7 @@ final class Protector {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
                 paddingSeed, minInstructions, reportNativeSizes, analysis, hierarchyJars, classPaths,
-                nativeLimits, llvmScope, jvmTransforms, selection, nativeJobs, nativeOptimization, targetOptimization,
+                nativeLimits, llvmScope, jvmTransforms, selection, jnic, nativeJobs, nativeOptimization, targetOptimization,
                 nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
@@ -301,9 +302,11 @@ final class Protector {
                 String name = owner + "#" + method.name + method.desc;
                 String utilityFamily = utilities.nativeMethods().get(name);
                 boolean required = utilityFamily != null || generated.nativeMethods().containsKey(name);
-                if (!required && (generatedClass || !included(config, node, method, name))) continue;
-                if (!required && excluded(config, node, method, name)) {
-                    report.accept(new Decision(name, "excluded", config.selection.excludes(node, method) ? "matched --exclude-annotation" : "matched --exclude"));
+                if (!required && generatedClass) continue;
+                Choice choice = required ? Choice.INCLUDED : select(config, node, method, name);
+                if (choice == Choice.OUTSIDE) continue;
+                if (choice != Choice.INCLUDED) {
+                    report.accept(new Decision(name, "excluded", choice.reason));
                 } else if (exclusion != null) {
                     report.accept(new Decision(name, "excluded", exclusion));
                 } else {
@@ -681,6 +684,7 @@ final class Protector {
             Config.updateString(digest, "\napplication profile minecraft");
         if (!config.selection.equals(MethodSelection.NONE))
             digest.update(config.selection.toString().getBytes(StandardCharsets.UTF_8));
+        if (config.jnic != null) config.jnic.updateDigest(digest);
         if (!config.nativeOptimization.equals("-O2") || config.nativeBundle)
             digest.update((config.nativeOptimization + ":" + config.nativeBundle).getBytes(StandardCharsets.US_ASCII));
         if (!config.targetOptimization.isEmpty()) {
@@ -756,7 +760,7 @@ final class Protector {
             SerialVersionPolicy serialization = null;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
-                if (!included(config, node, method, signature) || excluded(config, node, method, signature)) continue;
+                if (select(config, node, method, signature) != Choice.INCLUDED) continue;
                 try {
                     var constructor = constructorPlan(node, method, config.outlineConstructors);
                     MethodNode body = constructor == null ? method : constructor.body();
@@ -948,12 +952,15 @@ final class Protector {
         return bucket < ratio;
     }
 
-    private static boolean included(Config config, ClassNode owner, MethodNode method, String signature) {
-        return matches(config.includes, signature) || config.selection.includes(owner, method);
-    }
-
-    private static boolean excluded(Config config, ClassNode owner, MethodNode method, String signature) {
-        return matches(config.excludes, signature) || config.selection.excludes(owner, method);
+    private static Choice select(Config config, ClassNode owner, MethodNode method, String signature) {
+        if (config.jnic != null) {
+            Choice choice = config.jnic.select(owner, method);
+            if (choice != Choice.INCLUDED) return choice;
+        } else if (!matches(config.includes, signature) && !config.selection.includes(owner, method)) {
+            return Choice.OUTSIDE;
+        }
+        if (config.selection.excludes(owner, method)) return Choice.ANNOTATION;
+        return matches(config.excludes, signature) ? Choice.EXCLUDED : Choice.INCLUDED;
     }
 
     private static boolean matches(List<Pattern> patterns, String method) {

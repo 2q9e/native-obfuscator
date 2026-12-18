@@ -49,6 +49,7 @@ javap -p -s -classpath input.jar com.example.internal.Math
 ```
 
 - Select methods as `internal/Class#method(descriptor)`. Repeat `--include` or `--exclude` to combine patterns. Quote patterns containing `*` or `?`.
+- To reuse existing JNIC rules, pass [`--jnic-selection rules.xml`](#import-jnic-method-rules).
 - The default policy fails if a selected method uses unsupported bytecode. Use `--unsupported retain` to leave those methods in Java. The CLI reports each decision as JSON.
 - Use `--min-instructions 8` to skip compatible methods below eight JVM instructions. Analysis and build reports include bytecode instruction and branch counts for compatible methods.
 - Use `--report-native-sizes` on a build with at least one Linux target to add exact pre-strip function sizes to the JSON report. This measures what the compiler emitted. It adds a diagnostic link for each Linux target.
@@ -205,6 +206,44 @@ classes or retarget their bytecode. Rebuild distributions that use recorded
 module hashes so their hashes reflect the protected module artifacts.
 Validate the resulting modules together on the intended Java version.
 [JAR file specification](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#multi-release-jar-files)
+
+## Import JNIC method rules
+
+Pass `--jnic-selection PATH` or set `selection.jnicSelection` in JSON. The
+[example file](../examples/jnic-selection.xml) selects the two-int overload
+of `Arithmetic.calcOverload` from the [quick start](#quick-start). The
+overload taking two longs stays in Java.
+
+```sh
+"$tool" analyze --input build/quickstart.jar --jnic-selection examples/jnic-selection.xml
+"$tool" protect --input build/quickstart.jar --output build/overload.jar \
+  --jnic-selection examples/jnic-selection.xml
+```
+
+Each `<match>` under `<include>` or `<exclude>` accepts three optional Java
+regular expressions. Each supplied expression must match its entire field.
+For example, `className="app/Math"` matches the JVM internal class name,
+`methodName="add|sum"` matches either method name, and `methodDesc="\(II\)I"`
+matches two int parameters and an int result. Escape the parentheses because
+they are literal characters in JVM descriptors. Multiple matches are alternatives.
+
+The importer requires at least one include match or an `<includeAnnotation>`.
+With only an inclusion annotation, it selects annotated methods and classes.
+To select all eligible methods before exclusions, write
+`<include><match/></include>` explicitly. Constructors, interface methods,
+abstract and native methods, and enum `values` methods are outside this selection.
+
+Within the XML, method annotations take precedence over class annotations,
+which take precedence over pattern rules. At each level, exclusion wins a tie.
+Use the full annotation name in `<includeAnnotation>` and `<excludeAnnotation>`,
+with dots or slashes. The importer leaves annotations in the archive.
+
+Use this option in place of `--include`, `--include-regex`, and
+`--include-annotation`. Native Obfuscator's `--exclude`, `--exclude-regex`,
+and `--exclude-annotation` can still remove matches. Repeat the selection for
+`verify` and `apply`. Set compiler options and targets in Native Obfuscator.
+The importer skips JNIC's `<options>` and `<targets>` sections. XML files are
+limited to 1 MiB and must omit document type declarations.
 
 ## Method selection and native build options
 

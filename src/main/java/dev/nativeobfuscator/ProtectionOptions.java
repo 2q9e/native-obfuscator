@@ -70,8 +70,14 @@ final class ProtectionOptions {
         }
         var selection = MethodSelection.parse(options.get("--include-annotation"), options.get("--exclude-annotation"),
             options.getOrDefault("--annotation-match", "full"), "--annotation-match");
-        if (includes.isEmpty() && selection.includeAnnotation() == null)
-            throw new IllegalArgumentException("Select methods with --include, --include-regex, or --include-annotation");
+        JnicSelection jnic = null;
+        if (options.containsKey("--jnic-selection")) {
+            if (!includes.isEmpty() || selection.includeAnnotation() != null)
+                throw new IllegalArgumentException("--jnic-selection replaces --include, --include-regex and --include-annotation");
+            jnic = JnicSelection.load(ConfigOptions.path(options, "--jnic-selection"));
+        } else if (includes.isEmpty() && selection.includeAnnotation() == null) {
+            throw new IllegalArgumentException("Select methods with --include, --include-regex, --include-annotation or --jnic-selection");
+        }
         Path input = ConfigOptions.path(options, "--input");
         boolean outputDirectory = options.containsKey("--output-directory");
         if (outputDirectory && (emitC || options.containsKey("--output")))
@@ -187,7 +193,7 @@ final class ProtectionOptions {
             llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
             minInstructions, reportNativeSizes, analysis, hierarchyJars,
             classPaths,
-            limits, llvmScope, jvmTransforms, selection, jobs, optimization, targetOptimization, bundle,
+            limits, llvmScope, jvmTransforms, selection, jnic, jobs, optimization, targetOptimization, bundle,
             flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,

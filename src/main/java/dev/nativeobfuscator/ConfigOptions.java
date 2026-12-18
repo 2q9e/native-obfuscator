@@ -126,7 +126,7 @@ final class ConfigOptions {
 
         options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",
-            "max-jvm-bridge-instructions", "annotation-match");
+            "max-jvm-bridge-instructions", "annotation-match", "jnic-selection");
         value("selection", Scope.CLASS_MAP, "class-map");
         options("selection", Kind.SWITCH, Scope.COVERAGE, "allow-custom-invokedynamic", "outline-constructors", "pin-default-serial-uid");
 

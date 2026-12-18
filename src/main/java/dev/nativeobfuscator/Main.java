@@ -68,6 +68,7 @@ public final class Main {
                 --hierarchy-jar PATH  Read dependency class headers for JVM call bridges. Repeatable.
                 --include-regex REGEX  Select a full owner#name(descriptor) signature. Repeatable.
                 --exclude-regex REGEX  Exclude a full signature. Repeatable.
+                --jnic-selection PATH  Read JNIC XML method rules in place of --include options.
                 --include-annotation CLASS  Select annotated classes or methods.
                 --exclude-annotation CLASS  Exclude annotated classes or methods.
                 --annotation-match MODE    full (default) or simple binary annotation names.

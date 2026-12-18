@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.
 - Apply `--jvm-keep` to pre-remap class names so class maps no longer bypass it.

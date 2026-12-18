@@ -1,0 +1,5 @@
+<jnic>
+  <include>
+    <match className="Arithmetic" methodName="calcOverload" methodDesc="\(II\)I"/>
+  </include>
+</jnic>

@@ -9,6 +9,17 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
 record MethodSelection(String includeAnnotation, String excludeAnnotation, boolean simpleNames) {
+    enum Choice {
+        OUTSIDE(null), INCLUDED(null), EXCLUDED("matched --exclude"), ANNOTATION("matched --exclude-annotation"),
+        XML_PATTERN("matched JNIC exclude"), XML_ANNOTATION("matched JNIC excludeAnnotation");
+
+        final String reason;
+
+        Choice(String reason) {
+            this.reason = reason;
+        }
+    }
+
     static final MethodSelection NONE = new MethodSelection(null, null);
     private static final Set<String> RESTRICTED_TYPE_NAMES = Set.of("permits", "record", "sealed", "var", "yield");
 
@@ -30,17 +41,23 @@ record MethodSelection(String includeAnnotation, String excludeAnnotation, boole
 
     boolean includes(ClassNode owner, MethodNode method) {
         if (includeAnnotation == null) return false;
-        if (contains(method.visibleAnnotations, includeAnnotation)
-            || contains(method.invisibleAnnotations, includeAnnotation)) return true;
+        if (onMethod(method, includeAnnotation)) return true;
         return !method.name.startsWith("<") && (method.access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0
-            && (contains(owner.visibleAnnotations, includeAnnotation)
-                || contains(owner.invisibleAnnotations, includeAnnotation));
+            && onClass(owner, includeAnnotation);
     }
 
     boolean excludes(ClassNode owner, MethodNode method) {
-        return excludeAnnotation != null && (contains(owner.visibleAnnotations, excludeAnnotation)
-            || contains(owner.invisibleAnnotations, excludeAnnotation) || contains(method.visibleAnnotations, excludeAnnotation)
-            || contains(method.invisibleAnnotations, excludeAnnotation));
+        return onClass(owner, excludeAnnotation) || onMethod(method, excludeAnnotation);
+    }
+
+    boolean onClass(ClassNode owner, String annotation) {
+        return annotation != null && (contains(owner.visibleAnnotations, annotation)
+            || contains(owner.invisibleAnnotations, annotation));
+    }
+
+    boolean onMethod(MethodNode method, String annotation) {
+        return annotation != null && (contains(method.visibleAnnotations, annotation)
+            || contains(method.invisibleAnnotations, annotation));
     }
 
     static String descriptor(String name) {
