@@ -701,7 +701,7 @@ final class Protector {
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeAntiDebugSeed != null)
-            digest.update(("native anti-debug v1 " + config.nativeAntiDebugSeed).getBytes(StandardCharsets.US_ASCII));
+            digest.update(("native anti-debug v2 " + config.nativeAntiDebugSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
