@@ -5,7 +5,17 @@ Native Obfuscator protects Java and Kotlin applications with seeded JVM transfor
 The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protection, Minecraft loader compatibility, release audits, and signed attestations.
 For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key and checks its integrity throughout execution. A signed release inventory can bind the complete manifest classpath.
 
-[Install from a release](docs/releases.md) · [Java quick start](docs/usage.md#quick-start) · [Spring Boot JARs and WARs](docs/usage.md#spring-boot-jars-and-wars) · [Modular and multi-release JARs](docs/usage.md#modular-and-multi-release-jars) · [JNI coverage](docs/native-coverage.md) · [GitHub Actions](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml) · [Proprietary license](LICENSE)
+[Install from a release](docs/releases.md) · [Java quick start](docs/usage.md#quick-start) · [Spring Boot JARs and WARs](docs/usage.md#spring-boot-jars-and-wars) · [Modular and multi-release JARs](docs/usage.md#modular-and-multi-release-jars) · [JNI coverage](docs/native-coverage.md) · [GitHub Actions](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml) · [Apache License 2.0](LICENSE)
+
+## License and attribution
+
+Original project-owned material is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the attribution to retain in applicable redistributed products, including commercial products. Third-party components retain their own licenses, and earlier valid license grants remain unaffected.
+
+Please give clear, visible credit to 2q9e in your documentation, acknowledgments, or product credits when you use Native Obfuscator or draw on it as a reference. Suggested wording:
+
+> Built with or inspired by [Native Obfuscator](https://github.com/2q9e/native-obfuscator) by 2q9e.
+
+The additional acknowledgment for reference or inspiration is a request, not a condition beyond Apache 2.0.
 
 ## Supported targets
 

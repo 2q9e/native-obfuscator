@@ -30,8 +30,9 @@ LICENSES = {
 }
 GRADLE_XML = {"gradle": "https://schema.gradle.org/dependency-verification"}
 ROOT_JAR = "native-obfuscator.jar"
-PROJECT_LICENSE_ID = "LicenseRef-NativeObfuscator-Proprietary"
+PROJECT_LICENSE_ID = "Apache-2.0"
 PROJECT_LICENSE_FILE = Path(__file__).resolve().parents[1] / "LICENSE"
+PROJECT_NOTICE_FILE = PROJECT_LICENSE_FILE.parent / "NOTICE"
 NOTICE_DIR = PROJECT_LICENSE_FILE.parent / "licenses"
 DISTRIBUTION = "native-obfuscator"
 UNIX_LAUNCHER = f"{DISTRIBUTION}/bin/native-obfuscator"
@@ -60,6 +61,9 @@ def require_jar_version(stream, expected):
         notices = [item for item in jar.infolist() if item.filename == "META-INF/LICENSE"]
         if len(notices) != 1 or jar.read(notices[0]) != PROJECT_LICENSE_FILE.read_bytes():
             raise ValueError(f"Expected the project LICENSE in {ROOT_JAR}")
+        notices = [item for item in jar.infolist() if item.filename == "META-INF/NOTICE"]
+        if len(notices) != 1 or jar.read(notices[0]) != PROJECT_NOTICE_FILE.read_bytes():
+            raise ValueError(f"Expected the project NOTICE in {ROOT_JAR}")
         manifest = jar.read(manifests[0])
     fields = []
     for line in manifest.splitlines():
@@ -100,7 +104,7 @@ def distribution_files(distribution, is_zip, expected_version):
                     require_jar_version(stream, expected_version)
                     stream.seek(0)
                 result[path] = (hashlib.file_digest(stream, "sha256").hexdigest(), stat.S_IMODE(mode))
-    required = {f"{DISTRIBUTION}/lib/{ROOT_JAR}", UNIX_LAUNCHER, UNIX_LAUNCHER + ".bat", f"{DISTRIBUTION}/LICENSE"}
+    required = {f"{DISTRIBUTION}/lib/{ROOT_JAR}", UNIX_LAUNCHER, UNIX_LAUNCHER + ".bat", f"{DISTRIBUTION}/LICENSE", f"{DISTRIBUTION}/NOTICE"}
     if missing := required - result.keys():
         raise ValueError(f"Missing distribution files: {', '.join(sorted(missing))}")
     if result[UNIX_LAUNCHER][1] & stat.S_IXUSR == 0:
@@ -169,11 +173,6 @@ def spdx(tag, epoch, jars, components, repository):
         "creationInfo": {"created": datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "creators": ["Tool: native-obfuscator-release"]},
         "packages": packages, "relationships": relationships,
-        "hasExtractedLicensingInfos": [{
-            "licenseId": PROJECT_LICENSE_ID,
-            "name": "Native Obfuscator - Proprietary License",
-            "extractedText": PROJECT_LICENSE_FILE.read_text(encoding="utf-8"),
-        }],
     }
 
 
@@ -189,6 +188,8 @@ def package(args):
         raise ValueError("ZIP and TAR distributions differ in file contents or permissions")
     if files[f"{DISTRIBUTION}/LICENSE"][0] != hashlib.sha256(PROJECT_LICENSE_FILE.read_bytes()).hexdigest():
         raise ValueError("Distribution LICENSE differs from the project license")
+    if files[f"{DISTRIBUTION}/NOTICE"][0] != hashlib.sha256(PROJECT_NOTICE_FILE.read_bytes()).hexdigest():
+        raise ValueError("Distribution NOTICE differs from the project notice")
     for notice in sorted(NOTICE_DIR.iterdir()):
         if not notice.is_file():
             continue

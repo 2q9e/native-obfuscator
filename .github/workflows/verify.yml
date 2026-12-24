@@ -83,7 +83,7 @@ jobs:
         run: |
           test "$(uname -m)" = "$PLUGIN_ARCH"
           mkdir -p build/plugin-package build/plugin-assets
-          cp build/llvm-ci/NativeEncode.so llvm/README.md LICENSE build/plugin-package/
+          cp build/llvm-ci/NativeEncode.so llvm/README.md LICENSE NOTICE build/plugin-package/
           llvm_version=$(llvm-config --version)
           rpm -q llvm llvm-libs clang > build/plugin-package/toolchain.txt
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C build/plugin-package -cf - . |

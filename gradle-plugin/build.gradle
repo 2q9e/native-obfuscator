@@ -10,7 +10,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.named('jar') {
-    from(layout.projectDirectory.file('../LICENSE')) { into('META-INF') }
+    from(layout.projectDirectory.file('../LICENSE'), layout.projectDirectory.file('../NOTICE')) { into('META-INF') }
 }
 
 gradlePlugin {

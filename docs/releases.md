@@ -21,7 +21,7 @@ plugins. Match the compiler and LLVM versions recorded in `toolchain.txt`.
 For another supported host, [build the plugin](../llvm/README.md) with that
 host's matching LLVM SDK.
 
-Current project-owned materials are governed by the proprietary license in
+Current project-owned materials are governed by the Apache License 2.0 and NOTICE in
 the release archive. The CLI includes separate third-party license notices,
 and the SPDX inventory records the project license and the dependency terms.
 [Project license](../LICENSE) · [Dependency notices](../licenses/THIRD-PARTY.txt)
