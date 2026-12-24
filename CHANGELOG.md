@@ -31,6 +31,15 @@
   example forcing it to report "no debugger") is caught. Enabled with the
   anti-debug seed, no new flag, and fails open on a clean build. Windows and
   macOS keep the in-memory self-scan only.
+- Fold the anti-debug code hash into the ChaCha string key on Linux when both
+  `--native-anti-debug-seed` and `--native-string-seed` are set. The post-link
+  seal XORs the detector-section hash into the key material; the decoder folds the
+  same hash back in at run time, so an intact build recovers the real key and a
+  patched detector decrypts strings and the JNI registration table to garbage.
+  Unlike the integrity check, there is no stored expected hash to update, so this
+  cannot be bypassed by patching out a branch — only by reconstructing the key
+  binding from the original library. The seal is now a hard build error (rather
+  than a warning) on these builds, since a skipped fold would ship broken strings.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.

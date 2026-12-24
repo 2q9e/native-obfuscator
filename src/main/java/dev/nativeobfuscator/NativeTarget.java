@@ -285,15 +285,16 @@ enum NativeTarget {
             sizes.accept(lengthBySymbol);
         }
         if (linux && config.nativeAntiDebugSeed() != null) {
-            // Bake the static anti-tamper hash of the detector code section into the linked library.
-            // Failing open (a warning, not an error) keeps a clean build working: the runtime holds a
-            // placeholder and simply skips the integrity check when no value was baked.
+            // Bake the static anti-tamper hash of the detector code section into the linked library,
+            // and (when string encryption is on) fold it into the ChaCha key material. The fold makes
+            // the seal load-bearing: a skipped or wrong seal would ship garbage-decrypting strings, so
+            // a genuine failure aborts the build rather than shipping a broken or unprotected library.
             try {
                 if (!TamperSeal.seal(output))
-                    System.err.println(key + ": anti-tamper seal skipped (integrity sections not found)");
+                    System.err.println(key + ": anti-tamper seal found no integrity sections");
             } catch (IOException sealFailure) {
-                System.err.println(key + ": anti-tamper seal failed, shipping without static integrity: "
-                    + sealFailure.getMessage());
+                throw new IOException("Anti-tamper seal failed for " + key + ": " + sealFailure.getMessage(),
+                    sealFailure);
             }
         }
         byte[] binary = readLibrary(output, config.nativeLimits().maxLibraryBytes());

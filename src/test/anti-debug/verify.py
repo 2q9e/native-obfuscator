@@ -101,10 +101,22 @@ def main():
                           "GetThreadContext"):
             assert technique in source, f"missing {technique} detection"
 
+        # With string encryption the anti-debug code hash is folded into the ChaCha key (Linux), so a
+        # static patch of a detector garbles decryption instead of leaving a bypassable branch.
+        folded = work / "folded.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-string-seed", "42",
+             "--emit-c", "--output", folded])
+        fsrc = folded.read_text()
+        assert 'section("ndbgsk")' in fsrc, "key-material section missing"
+        assert "_keyfold(unsigned i)" in fsrc, "string key-fold accessor missing"
+        assert "_keyfold(i)" in fsrc, "code hash not folded into the ChaCha key"
+        assert "NAME_fold" not in fsrc, "unsubstituted NAME token leaked into the key fold"
+
         # Without the seed the probe is absent.
         plain = work / "plain.c"
         run([tool, "protect", *select, "--emit-c", "--output", plain])
         assert "antidbg_" not in plain.read_text(), "probe emitted without the seed"
+        assert "ndbgsk" not in plain.read_text(), "key-material section emitted without anti-debug"
 
         # A protected JAR runs normally and reproduces byte-for-byte under a fixed seed.
         protected = work / "protected.jar"

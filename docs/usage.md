@@ -344,7 +344,12 @@ limited to 1 MiB and must omit document type declarations.
   integrity check above extends that to an attacker who patches the detector code
   in the shipped library; on Windows and macOS, and for the enforcer and
   terminator routines everywhere, a determined static patch of the native library
-  is still the limit. Works with the default C pipeline and
+  is still the limit. When combined with `--native-string-seed` on Linux, the
+  detector code hash is also folded into the ChaCha key that decrypts strings and
+  the JNI registration table (see below), so patching a detector corrupts
+  decryption rather than leaving only a branch to neutralise — there is no stored
+  expected hash to update, so defeating it requires reconstructing the key binding
+  from the original library, not a one-line patch. Works with the default C pipeline and
   `--emit-c`, and fold the same seed into `verify` and `apply`. JSON key is
   `nativeAntiDebugSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
@@ -364,6 +369,10 @@ limited to 1 MiB and must omit document type declarations.
   buffer, and keeps the successful field or method ID when the site uses an
   invocation-local cache.
   Java declarations still carry the names and descriptors required by the JVM.
+  When `--native-anti-debug-seed` is also set, on Linux the key material is placed
+  in a section whose words the post-link seal XORs with the anti-debug code hash,
+  which the decoder folds back in at run time; an intact build cancels to the real
+  key, and a patched detector yields garbage (see the anti-debug option above).
   Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce

@@ -273,10 +273,16 @@ final class Protector {
         String sharePath = RESOURCE + id + "/" + NativeStrings.SHARE_RESOURCE;
         if (maskRegistration && files.containsKey(sharePath))
             throw new IOException("Native string material path collides with input");
-        var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
+        // When both anti-debug and string encryption are on, the string key is folded with the
+        // anti-debug code hash (Linux), so patching a detector corrupts decryption rather than
+        // leaving a bypassable branch. The fold accessor's name is threaded into the string support.
+        String keyfold = config.nativeAntiDebugSeed != null && maskRegistration
+            ? AntiDebug.keyfold(config.nativeAntiDebugSeed, id) : null;
+        var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration, keyfold))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
         if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration));
-        if (config.nativeAntiDebugSeed != null) source.append(AntiDebug.support(config.nativeAntiDebugSeed, id));
+        if (config.nativeAntiDebugSeed != null)
+            source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -1102,7 +1108,10 @@ final class Protector {
         String key = "";
         if (metadata.keyWords() != null) {
             String name = "registration_key_" + index;
-            source.append("static const volatile uint32_t ").append(name)
+            // Same key-material layout as string literals: NDBG_SK places it where the post-link seal
+            // folds in the anti-debug code hash, so chacha_init's runtime fold cancels on an intact
+            // build (and a patched detector garbles the registration table too).
+            source.append("NDBG_SK static const volatile uint32_t ").append(name)
                 .append("[] = {").append(metadata.keyWords()).append("};\n");
             key = ", " + name;
         }

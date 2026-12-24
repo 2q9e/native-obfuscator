@@ -29,6 +29,13 @@ final class TamperSeal {
     private static final long PLACEHOLDER = 0xD15AB1ED1A9DEBA6L;
     private static final String CODE_SECTION = "ndbgcode";
     private static final String KEY_SECTION = "ndbgkey";
+    /** Section holding the ChaCha key-material arrays, each 11 uint32 words (8 key + 3 nonce). */
+    private static final String STRING_KEY_SECTION = "ndbgsk";
+    private static final int KEY_WORDS_STRIDE = 44;         // 11 * 4 bytes
+    /** Odd multipliers expanding the 64-bit hash to eight key words; must match AntiDebug's NAME_fold_mul. */
+    private static final long[] FOLD_MUL = {
+        0x9E3779B97F4A7C15L, 0xC2B2AE3D27D4EB4FL, 0x165667B19E3779F9L, 0xD6E8FEB86659FD93L,
+        0xA0761D6478BD642FL, 0xE7037ED1A0B428DBL, 0x8EBC6AF09C88C6E3L, 0x589965CC75374CC3L };
 
     private TamperSeal() {}
 
@@ -56,7 +63,7 @@ final class TamperSeal {
         long strOff = buf.getLong((int) (strHdr + 24));
         long strSize = buf.getLong((int) (strHdr + 32));
 
-        long codeOff = -1, codeSize = 0, keyOff = -1, keySize = 0;
+        long codeOff = -1, codeSize = 0, keyOff = -1, keySize = 0, skOff = -1, skSize = 0;
         for (int i = 0; i < shnum; i++) {
             long header = shoff + (long) i * shentsize;
             int nameIndex = buf.getInt((int) header);
@@ -65,6 +72,7 @@ final class TamperSeal {
             long size = buf.getLong((int) (header + 32));
             if (CODE_SECTION.equals(name)) { codeOff = off; codeSize = size; }
             else if (KEY_SECTION.equals(name)) { keyOff = off; keySize = size; }
+            else if (STRING_KEY_SECTION.equals(name)) { skOff = off; skSize = size; }
         }
         if (codeOff < 0 || keyOff < 0) return false;           // not an anti-debug build
 
@@ -81,10 +89,38 @@ final class TamperSeal {
             hash *= FNV_PRIME;
         }
         // If the real hash collides with the fail-open sentinel (p = 2^-64) the runtime would skip
-        // the check; leave it baked anyway rather than corrupt the value — the build still runs.
+        // the check; leave it baked anyway rather than corrupt the value — the build still runs, and
+        // the string key-fold is skipped below to keep decryption working for that one build.
         buf.putLong((int) keyOff, hash);
+        if (skOff >= 0 && hash != PLACEHOLDER) foldStringKeys(image, skOff, skSize, hash);
         Files.write(library, image);
         return hash != PLACEHOLDER;
+    }
+
+    /**
+     * XORs {@code expand(hash)} into the eight key words of every key-material array in the
+     * {@code ndbgsk} section. The runtime folds the same expansion back in, so an intact build
+     * recovers the real ChaCha key and a patched detector section (different hash) does not.
+     */
+    private static void foldStringKeys(byte[] image, long off, long size, long hash) throws IOException {
+        if (size <= 0 || off + size > image.length)
+            throw new IOException(STRING_KEY_SECTION + " section out of range");
+        if (size % KEY_WORDS_STRIDE != 0)
+            throw new IOException(STRING_KEY_SECTION + " size " + size + " is not a multiple of " + KEY_WORDS_STRIDE);
+        int[] fold = new int[8];
+        for (int i = 0; i < 8; i++) fold[i] = (int) ((hash * FOLD_MUL[i]) >>> 32);
+        for (long entry = off; entry < off + size; entry += KEY_WORDS_STRIDE) {
+            for (int i = 0; i < 8; i++) {                       // first 8 words only; leave the 3 nonce words
+                int at = (int) (entry + 4L * i);
+                int word = (image[at] & 0xff) | (image[at + 1] & 0xff) << 8
+                    | (image[at + 2] & 0xff) << 16 | (image[at + 3] & 0xff) << 24;
+                word ^= fold[i];
+                image[at] = (byte) word;
+                image[at + 1] = (byte) (word >>> 8);
+                image[at + 2] = (byte) (word >>> 16);
+                image[at + 3] = (byte) (word >>> 24);
+            }
+        }
     }
 
     private static String cString(byte[] image, long base, long size, int index) {

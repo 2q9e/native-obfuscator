@@ -8,7 +8,7 @@ import java.util.HexFormat;
 public final class ChaChaVector {
     public static void main(String[] arguments) {
         if (arguments.length != 0) {
-            System.out.print(MethodCompiler.runtimeSupport(true));
+            System.out.print(MethodCompiler.runtimeSupport(true, null));
             return;
         }
         byte[] key = new byte[32];

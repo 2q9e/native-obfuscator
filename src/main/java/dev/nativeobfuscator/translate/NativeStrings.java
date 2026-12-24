@@ -91,7 +91,7 @@ public final class NativeStrings {
             declarations.append("static inline ").append(lookup.result).append(' ').append(helper)
                 .append(site.descriptor() == null ? "(JNIEnv *env) {\n" : "(JNIEnv *env, jclass declaring) {\n")
                 .append("    static const volatile unsigned char cipher[] = {").append(cBytes(cipher)).append("};\n")
-                .append("    static const volatile uint32_t words[] = {").append(keyWords(material, share)).append("};\n")
+                .append("    NDBG_SK static const volatile uint32_t words[] = {").append(keyWords(material, share)).append("};\n")
                 .append("    unsigned char local[").append(Math.min(length, 256)).append("];\n")
                 .append("    unsigned char *text = masked_linkage(env, cipher, sizeof cipher, words, local, sizeof local);\n")
                 .append("    if (text == NULL) return NULL;\n")
@@ -141,7 +141,7 @@ public final class NativeStrings {
         var material = material(method, symbol, instructionIndex, seed, plain);
         byte[] cipher = crypt(material.key(), material.nonce(), plain);
         String declaration = "static const volatile unsigned char masked[] = {" + cBytes(cipher) + "};"
-            + " static const volatile uint32_t masked_words[] = {" + keyWords(material, share) + "};";
+            + " NDBG_SK static const volatile uint32_t masked_words[] = {" + keyWords(material, share) + "};";
         String call = "masked_string(env, masked, " + plain.length + ", masked_words, &string_intern)";
         return new Encoded(declaration, call);
     }
@@ -249,8 +249,18 @@ public final class NativeStrings {
             """;
     }
 
-    static String support() {
-        return chachaSupport() + """
+    static String support(String keyfoldFn) {
+        // When anti-debug is active its code hash is folded into the ChaCha key here, so a static
+        // patch of the detector code yields garbage plaintext instead of a bypassable branch. The
+        // key-material arrays go in a section the post-link seal locates and XORs the hash into; the
+        // macro compiles to nothing off Linux (and when anti-debug is absent) so strings are unchanged.
+        String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n"
+            : "#if defined(__linux__)\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"ndbgsk\"), used))\n"
+            + "#else\n#define NDBG_SK\n#endif\n";
+        String foldDeclaration = keyfoldFn == null ? "" : "static uint32_t " + keyfoldFn + "(unsigned);\n";
+        String foldTerm = keyfoldFn == null ? "" : " ^ " + keyfoldFn + "(i)";
+        return sectionMacro + foldDeclaration + chachaSupport() + ("""
             static volatile uint32_t chacha_archive_share[8];
 
             static void chacha_clear(void *buffer, size_t size) {
@@ -263,7 +273,7 @@ public final class NativeStrings {
                 state[1] = UINT32_C(0x3320646e);
                 state[2] = UINT32_C(0x79622d32);
                 state[3] = UINT32_C(0x6b206574);
-                for (int i = 0; i < 8; i++) state[4 + i] = params[i] ^ chacha_archive_share[i];
+                for (int i = 0; i < 8; i++) state[4 + i] = params[i] ^ chacha_archive_share[i]FOLDTERM;
                 state[12] = UINT32_C(1);
                 for (int i = 0; i < 3; i++) state[13 + i] = params[8 + i];
             }
@@ -356,6 +366,6 @@ public final class NativeStrings {
                 return (*env)->PopLocalFrame(env, interned);
             }
 
-            """.formatted(MAX_UNITS * 2);
+            """).formatted(MAX_UNITS * 2).replace("FOLDTERM", foldTerm);
     }
 }

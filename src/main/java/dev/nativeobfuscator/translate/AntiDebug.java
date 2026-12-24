@@ -70,11 +70,17 @@ public final class AntiDebug {
         return "    " + probe(seed, id) + "_enforce();\n";
     }
 
+    /** Name of the runtime key-fold accessor the string decryptor calls when folding is active. */
+    public static String keyfold(long seed, String id) {
+        return probe(seed, id) + "_keyfold";
+    }
+
     /** Shared detection support appended to the generated C prelude. */
-    public static String support(long seed, String id) {
+    public static String support(long seed, String id, boolean foldStringKeys) {
         String name = probe(seed, id);
-        return ("""
+        return (("""
             #include <stdatomic.h>
+            #include <stdint.h>
             #include <stdlib.h>
             #include <string.h>
 
@@ -465,7 +471,48 @@ public final class AntiDebug {
                 if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) NAME_die();
             }
 
-            """).replace("NAME", name);
+            """) + (!foldStringKeys ? "" : """
+
+            /* Key-fold accessor for the string decryptor. Folds the detector code hash into the
+               ChaCha key so a static patch of the detector section yields garbage plaintext, not a
+               branch an attacker can patch out. Returns 0 when the tool did not bake a hash (so a
+               hand-compiled --emit-c build still decrypts), and on non-Linux targets. The value is
+               computed once and cached; the hash matches the one the post-link seal XORs into the
+               key material, so an intact build cancels to the real key. */
+            #if defined(__linux__)
+            static _Atomic int NAME_fold_state = 0;             /* 0 none, 1 claimed, 2 ready */
+            static uint32_t NAME_fold[8];
+            static void NAME_fold_words(uint32_t out[8]) {
+                if (NAME_expected == 0xD15AB1ED1A9DEBA6UL) { for (int i = 0; i < 8; i++) out[i] = 0; return; }
+                unsigned long h = 0xcbf29ce484222325UL;         /* FNV-1a 64; matches NAME_integrity + TamperSeal */
+                for (const unsigned char *p = __start_ndbgcode; p < __stop_ndbgcode; p++) {
+                    h ^= *p;
+                    h *= 0x00000100000001b3UL;
+                }
+                static const unsigned long NAME_fold_mul[8] = {
+                    0x9E3779B97F4A7C15UL, 0xC2B2AE3D27D4EB4FUL, 0x165667B19E3779F9UL, 0xD6E8FEB86659FD93UL,
+                    0xA0761D6478BD642FUL, 0xE7037ED1A0B428DBUL, 0x8EBC6AF09C88C6E3UL, 0x589965CC75374CC3UL };
+                for (int i = 0; i < 8; i++) out[i] = (uint32_t)((h * NAME_fold_mul[i]) >> 32);
+            }
+            static uint32_t NAME_keyfold(unsigned i) {
+                if (atomic_load_explicit(&NAME_fold_state, memory_order_acquire) != 2) {
+                    uint32_t local[8];
+                    NAME_fold_words(local);
+                    int expected = 0;
+                    if (atomic_compare_exchange_strong_explicit(&NAME_fold_state, &expected, 1,
+                            memory_order_acq_rel, memory_order_acquire)) {
+                        for (int k = 0; k < 8; k++) NAME_fold[k] = local[k];
+                        atomic_store_explicit(&NAME_fold_state, 2, memory_order_release);
+                    } else {
+                        return local[i & 7u];
+                    }
+                }
+                return NAME_fold[i & 7u];
+            }
+            #else
+            static uint32_t NAME_keyfold(unsigned i) { (void)i; return 0; }
+            #endif
+            """)).replace("NAME", name);
     }
 
     /** Inserts the entry guard into the generated C for the registered entry {@code symbol}. */
