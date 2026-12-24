@@ -145,6 +145,7 @@ final class ProtectionOptions {
                 || !targetOptimization.isEmpty()))
             throw new IllegalArgumentException("Native build options require JAR output");
         Long flowSeed = ConfigOptions.unsignedOption(options, "--native-flow-seed");
+        Long antiDebugSeed = ConfigOptions.unsignedOption(options, "--native-anti-debug-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
@@ -198,7 +199,7 @@ final class ProtectionOptions {
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
-            applicationProfile);
+            applicationProfile, antiDebugSeed);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

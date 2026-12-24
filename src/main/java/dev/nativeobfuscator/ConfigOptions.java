@@ -137,7 +137,7 @@ final class ConfigOptions {
             "native-vm-include-annotation", "native-vm-exclude-annotation", "native-vm-annotation-match");
         options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt", "native-vm-rotate-dispatch");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
-            "max-native-bytes", "native-timeout-seconds", "native-retries");
+            "native-anti-debug-seed", "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.LIST, Scope.BUILD, "native-target-optimization");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");
 

@@ -57,7 +57,7 @@ final class Protector {
                   boolean nativeVmLazyDecrypt, boolean nativeVmRotateDispatch,
                   boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
-                  ApplicationProfile applicationProfile) {
+                  ApplicationProfile applicationProfile, Long nativeAntiDebugSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -75,7 +75,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA);
+                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null);
         }
 
         Config withOutput(Path replacement) {
@@ -86,7 +86,7 @@ final class Protector {
                 nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
-                pinDefaultSerialUid, intrinsics, applicationProfile);
+                pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed);
         }
 
         byte[] intrinsicPolicy() {
