@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `--native-anti-debug-seed` to guard converted method entries with a cached,
+  per-platform debugger check (Linux `TracerPid`, Windows `IsDebuggerPresent`,
+  macOS `P_TRACED`) that aborts the process when a debugger is attached. The seed
+  only diversifies generated symbol names.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.
