@@ -86,6 +86,12 @@ def main():
         assert f"{probe}_scan" in source and f"{probe}_harden" in source, "self-scan or hardening missing"
         # Termination avoids the easily-hooked abort() symbol (raw exit syscall / TerminateProcess).
         assert f"{probe}_die()" in source and "SYS_exit_group" in source, "hook-resistant termination missing"
+        # Static anti-tamper: the detector functions live in a hashed code section whose FNV-1a is
+        # baked post-link into a data slot; the runtime integrity check kills on an on-disk patch.
+        # (The clean-run assertion below is the end-to-end gate: a bad bake would abort it with 134.)
+        assert f"{probe}_integrity" in source, "static integrity check missing"
+        assert "ndbgcode" in source and "ndbgkey" in source, "integrity code/key sections missing"
+        assert "__start_ndbgcode" in source and "__stop_ndbgcode" in source, "integrity section bounds missing"
         # Detection vectors across all three platforms, and the bypass-resistant Linux path
         # (raw syscalls for the /proc reads so an LD_PRELOAD file/ptrace hook cannot hide a tracer).
         for technique in ("TracerPid:", "PPid:", "SYS_openat", "PR_SET_DUMPABLE",

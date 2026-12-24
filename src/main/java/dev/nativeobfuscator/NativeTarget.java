@@ -284,6 +284,18 @@ enum NativeTarget {
             protectedBodies.forEach((name, body) -> lengthBySymbol.put(name, body.bytes()));
             sizes.accept(lengthBySymbol);
         }
+        if (linux && config.nativeAntiDebugSeed() != null) {
+            // Bake the static anti-tamper hash of the detector code section into the linked library.
+            // Failing open (a warning, not an error) keeps a clean build working: the runtime holds a
+            // placeholder and simply skips the integrity check when no value was baked.
+            try {
+                if (!TamperSeal.seal(output))
+                    System.err.println(key + ": anti-tamper seal skipped (integrity sections not found)");
+            } catch (IOException sealFailure) {
+                System.err.println(key + ": anti-tamper seal failed, shipping without static integrity: "
+                    + sealFailure.getMessage());
+            }
+        }
         byte[] binary = readLibrary(output, config.nativeLimits().maxLibraryBytes());
         var protectedImage = baseline == null ? null : NativeImage.measureExecutable(binary, this);
         long protectedCode = protectedImage == null ? NativeImage.executableBytes(binary, this) : protectedImage.bytes();

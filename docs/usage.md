@@ -319,16 +319,32 @@ limited to 1 MiB and must omit document type declarations.
     no usermode,
     kernel, or hypervisor stealth tool (ScyllaHide, TitanHide, HyperHide) hides,
     because they fake the OS's answers about the debugger, not the target's own
-    code. It catches a debugger patching the live process; it does not catch a
-    static on-disk patch of those bytes.
+    code. This live scan catches a debugger patching the loaded process in
+    memory; on Linux a separate static check (below) also catches an on-disk
+    patch.
+  - **Linux** additionally resists a *static* on-disk patch of the detector
+    code. The detector functions are compiled into a dedicated section whose
+    FNV-1a hash is computed from the linked library and baked into it after
+    stripping; at run time the integrity routine recomputes the hash over the
+    loaded section and compares. Patching any detector on disk — for example
+    rewriting a check to always report "no debugger" — changes the section, so
+    the hash no longer matches and the process terminates through the same path
+    as a live detection. This closes the gap the live scan leaves for the
+    detector code; patching the enforcer or terminator routines themselves
+    remains the accepted limit of any in-process check. It needs no new flag — it
+    is enabled whenever the anti-debug seed is set — and fails open (never aborts
+    a clean build) if the post-link bake is skipped. Windows and macOS keep the
+    live scan only.
 
   Both the entry enforcer and the monitor thread terminate on detection, so
   neutralising one call site is not enough. The seed only diversifies the
   generated symbol names, so a build carries no fixed detection symbol; the
   detection logic is the same for every seed. It raises the bar against live
-  debugging and the common anti-anti-debug bypasses, but because both paths
-  share one detection predicate it is not a defense against an attacker who
-  statically patches the native library. Works with the default C pipeline and
+  debugging and the common anti-anti-debug bypasses. On Linux the static
+  integrity check above extends that to an attacker who patches the detector code
+  in the shipped library; on Windows and macOS, and for the enforcer and
+  terminator routines everywhere, a determined static patch of the native library
+  is still the limit. Works with the default C pipeline and
   `--emit-c`, and fold the same seed into `verify` and `apply`. JSON key is
   `nativeAntiDebugSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted

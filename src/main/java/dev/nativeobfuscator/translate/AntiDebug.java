@@ -117,6 +117,38 @@ public final class AntiDebug {
             static _Atomic int NAME_init = 0;
             static _Atomic unsigned NAME_ticks = 0;
 
+            /* Static anti-tamper (Linux). The detector functions are placed in a dedicated code
+               section; at build time the tool computes the FNV-1a of that section from the linked
+               library and bakes it into NAME_expected (a slot in its own data section). At run time
+               NAME_integrity recomputes the hash over the loaded section and compares. A static
+               on-disk patch of any detector changes the section, so the hash no longer matches and
+               the process is terminated through the same path as a live-debugger detection. Under
+               -fPIC the section's bytes are identical on disk and in memory, so a clean process
+               matches exactly. If the tool did not bake a value (NAME_expected still holds the
+               placeholder) the check fails open and never kills a clean process. This closes the
+               static-patch gap the live self-scan (NAME_scan) cannot, for the detector code; patching
+               the enforcer or terminator themselves remains the accepted limit of any in-process check. */
+            #if defined(__linux__)
+            #define NAME_GATED __attribute__((section("ndbgcode"), used))
+            extern const unsigned char __start_ndbgcode[];
+            extern const unsigned char __stop_ndbgcode[];
+            static volatile unsigned long NAME_expected
+                __attribute__((section("ndbgkey"), used)) = 0xD15AB1ED1A9DEBA6UL;
+            static int NAME_integrity(void) {
+                unsigned long want = NAME_expected;
+                if (want == 0xD15AB1ED1A9DEBA6UL) return 0;
+                unsigned long h = 0xcbf29ce484222325UL;        /* FNV-1a 64 basis; must match TamperSeal */
+                for (const unsigned char *p = __start_ndbgcode; p < __stop_ndbgcode; p++) {
+                    h ^= *p;
+                    h *= 0x00000100000001b3UL;
+                }
+                return h != want;
+            }
+            #else
+            #define NAME_GATED
+            static int NAME_integrity(void) { return 0; }
+            #endif
+
             static int NAME_probe(void);
             static int NAME_detect(void);
             static void NAME_die(void);
@@ -193,19 +225,19 @@ public final class AntiDebug {
                 buffer[total > 0 ? total : 0] = '\\0';
                 return total;
             }
-            static int NAME_field_nonzero(const char *buffer, const char *key) {
+            NAME_GATED static int NAME_field_nonzero(const char *buffer, const char *key) {
                 const char *field = NAME_find(buffer, key);
                 if (field == NULL) return 0;
                 while (*key) { field++; key++; }
                 while (*field == ' ' || *field == '\\t') field++;
                 return *field != '0';
             }
-            static int NAME_tracer(void) {
+            NAME_GATED static int NAME_tracer(void) {
                 char buffer[4096];
                 if (NAME_slurp("/proc/self/status", buffer, sizeof buffer) < 0) return 0;
                 return NAME_field_nonzero(buffer, "TracerPid:");
             }
-            static int NAME_parent(void) {
+            NAME_GATED static int NAME_parent(void) {
                 char buffer[4096];
                 if (NAME_slurp("/proc/self/status", buffer, sizeof buffer) < 0) return 0;
                 const char *field = NAME_find(buffer, "PPid:");
@@ -242,7 +274,7 @@ public final class AntiDebug {
                carry so a signature split across a read boundary is still found. The signatures are
                specific enough that a clean process does not carry them (unlike gmain/gdbus, which
                legitimate GLib programs use, so those are deliberately not matched). */
-            static int NAME_instrumented(void) {
+            NAME_GATED static int NAME_instrumented(void) {
                 long fd = NAME_raw_open("/proc/self/maps");
                 if (fd < 0) return 0;
                 static const char *const marks[] = { "frida", "gum-js-loop" };
@@ -266,7 +298,7 @@ public final class AntiDebug {
                 syscall(SYS_close, fd);
                 return found;
             }
-            static int NAME_probe(void) { return NAME_tracer() || NAME_parent() || NAME_instrumented(); }
+            NAME_GATED static int NAME_probe(void) { return NAME_tracer() || NAME_parent() || NAME_instrumented(); }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
             static void NAME_nap(void) {
                 struct timespec nap;
@@ -372,13 +404,13 @@ public final class AntiDebug {
                 __builtin_trap();
             }
 
-            static int NAME_detect(void) { return NAME_probe() || NAME_scan(); }
+            NAME_GATED static int NAME_detect(void) { return NAME_probe() || NAME_scan(); }
 
             #if defined(_WIN32)
             static DWORD WINAPI NAME_monitor(LPVOID argument) {
                 (void)argument;
                 for (;;) {
-                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
+                    if (NAME_detect() || NAME_integrity()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
                     NAME_nap();
                 }
                 return 0;
@@ -399,7 +431,7 @@ public final class AntiDebug {
             static void *NAME_monitor(void *argument) {
                 (void)argument;
                 for (;;) {
-                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
+                    if (NAME_detect() || NAME_integrity()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
                     NAME_nap();
                 }
                 return NULL;
@@ -417,7 +449,7 @@ public final class AntiDebug {
                 if (atomic_compare_exchange_strong(&NAME_init, &expected, 1)) {
                     NAME_harden();
                     NAME_snapshot();
-                    if (NAME_detect()) atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
+                    if (NAME_detect() || NAME_integrity()) atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
                     NAME_spawn();
                     atomic_store_explicit(&NAME_init, 2, memory_order_release);
                 }
@@ -427,7 +459,7 @@ public final class AntiDebug {
                 NAME_start();
                 if (!atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) {
                     unsigned tick = atomic_fetch_add_explicit(&NAME_ticks, 1u, memory_order_relaxed);
-                    if ((tick & 0xFFu) == 0u && NAME_detect())
+                    if ((tick & 0xFFu) == 0u && (NAME_detect() || NAME_integrity()))
                         atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
                 }
                 if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) NAME_die();

@@ -24,6 +24,13 @@
   enforcement, and termination routines, instead of the probe function alone, so
   a software breakpoint or inline patch on any of those entries is caught — the
   one vector no usermode, kernel, or hypervisor stealth tool hides.
+- Resist a static on-disk patch of the Linux anti-debug detectors. The detector
+  functions are compiled into a dedicated section whose FNV-1a hash is baked into
+  the stripped library after linking; the runtime recomputes it over the loaded
+  section and terminates on a mismatch, so neutralising a detector on disk (for
+  example forcing it to report "no debugger") is caught. Enabled with the
+  anti-debug seed, no new flag, and fails open on a clean build. Windows and
+  macOS keep the in-memory self-scan only.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.
