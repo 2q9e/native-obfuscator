@@ -73,15 +73,22 @@ def main():
 
         select = ["--input", jar, "--include", "Arithmetic#calcInt(III)I"]
 
-        # The generated C carries one seed-named probe and an abort guard at the entry.
+        # The generated C carries one seed-named probe, an enforcer at the entry, a background
+        # monitor, and the hardened multi-technique detection the v2 design relies on.
         emitted = work / "translated.c"
         run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--emit-c", "--output", emitted])
         source = emitted.read_text()
-        probes = set(re.findall(r"static int (antidbg_[0-9a-f]{16})\(void\)", source))
+        probes = set(re.findall(r"static int (antidbg_[0-9a-f]{16})_probe\(void\)", source))
         assert len(probes) == 1, probes
         probe = probes.pop()
-        assert f"if ({probe}()) abort();" in source, source
-        for technique in ("IsDebuggerPresent", "P_TRACED", "TracerPid"):
+        assert f"{probe}_enforce();" in source, "entry enforcer missing"
+        assert f"{probe}_monitor" in source and f"{probe}_spawn" in source, "background monitor missing"
+        assert f"{probe}_scan" in source and f"{probe}_harden" in source, "self-scan or hardening missing"
+        # Detection vectors across all three platforms, and the bypass-resistant Linux path
+        # (raw syscalls for the /proc reads so an LD_PRELOAD file/ptrace hook cannot hide a tracer).
+        for technique in ("TracerPid:", "PPid:", "SYS_openat", "PR_SET_DUMPABLE",
+                          "P_TRACED", "PT_DENY_ATTACH",
+                          "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess"):
             assert technique in source, f"missing {technique} detection"
 
         # Without the seed the probe is absent.
