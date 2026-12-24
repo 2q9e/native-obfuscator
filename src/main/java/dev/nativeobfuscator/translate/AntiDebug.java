@@ -21,10 +21,9 @@ import java.util.HexFormat;
  *       libc string functions, and terminates with a direct {@code exit_group} syscall rather than
  *       {@code abort()}, so an {@code LD_PRELOAD} shim that hooks libc file, {@code ptrace},
  *       {@code strstr} or {@code abort} symbols cannot hide the kernel-written tracer or keep the
- *       process alive. It also snapshots its own probe code (bounded to that function) to flag a
- *       software breakpoint, and sets {@code PR_SET_DUMPABLE=0} to hinder attachment. It
- *       deliberately does <em>not</em> use {@code PTRACE_TRACEME} self-tracing, which would hijack
- *       the host JVM's signal handling.
+ *       process alive. It sets {@code PR_SET_DUMPABLE=0} to hinder attachment, and deliberately
+ *       does <em>not</em> use {@code PTRACE_TRACEME} self-tracing, which would hijack the host
+ *       JVM's signal handling.
  *   <li><b>Windows</b> cross-checks {@code IsDebuggerPresent} and {@code CheckRemoteDebuggerPresent}
  *       against a raw PEB {@code BeingDebugged}/{@code NtGlobalFlag} read, three
  *       {@code NtQueryInformationProcess} vectors, and the {@code Dr7}-enabled hardware-breakpoint
@@ -33,7 +32,13 @@ import java.util.HexFormat;
  *   <li><b>macOS</b> reads the {@code P_TRACED} flag and the parent process name through
  *       {@code sysctl} and sets {@code PT_DENY_ATTACH}.
  * </ul>
- * Both the method-entry enforcer and the background monitor terminate on detection, so neutralising
+ * On every platform it also runs a self-integrity (anti-tamper) scan: at start-up it snapshots a
+ * window at the entry of each detection, enforcement, and termination routine, and later re-compares
+ * them, so a software breakpoint or inline patch on any of those entries trips detection. This is the
+ * one vector no usermode, kernel, or hypervisor anti-anti-debug tool hides, because those fake the
+ * OS's answers about the debugger, not the target's own code bytes; it catches a debugger patching
+ * the live process, not a static on-disk patch of those bytes.
+ * <p>Both the method-entry enforcer and the background monitor terminate on detection, so neutralising
  * one call site is not enough; a static patch of the shared predicate still defeats it, which is an
  * accepted limit of any in-process check. The seed only diversifies the generated symbol names so a
  * build carries no fixed, greppable detection symbol; the detection logic is identical across seeds.
@@ -111,6 +116,52 @@ public final class AntiDebug {
             static _Atomic int NAME_init = 0;
             static _Atomic unsigned NAME_ticks = 0;
 
+            static int NAME_probe(void);
+            static int NAME_detect(void);
+            static void NAME_die(void);
+            static void NAME_start(void);
+            static void NAME_enforce(void);
+
+            /* Self-integrity (anti-tamper) tripwire. At start-up it snapshots a window at the entry
+               of each detection, enforcement, and termination routine; later it re-compares them, so
+               an INT3 breakpoint or inline patch on any of those entries trips detection. This is the
+               one vector no usermode, kernel, or hypervisor anti-anti-debug tool hides, because those
+               fake the OS's answers about the debugger, not the target's own code. Each read starts
+               at a real function entry (every supported target lays code out flat), stays well inside
+               .text, and reads bytes that do not change after load, so a clean process never trips.
+               It watches entry regions, not whole bodies, and does not catch a static on-disk patch.
+               Casting a function pointer to read its bytes is implementation-defined but holds on
+               every supported target. */
+            #define NAME_WATCH 5
+            #define NAME_WINDOW 64
+            static const void *NAME_watch(unsigned i) {
+                switch (i) {
+                    case 0:  return (const void *)&NAME_probe;
+                    case 1:  return (const void *)&NAME_detect;
+                    case 2:  return (const void *)&NAME_enforce;
+                    case 3:  return (const void *)&NAME_start;
+                    default: return (const void *)&NAME_die;
+                }
+            }
+            static unsigned char NAME_baseline[NAME_WATCH][NAME_WINDOW];
+            static _Atomic int NAME_captured = 0;
+            static void NAME_snapshot(void) {
+                for (unsigned i = 0; i < NAME_WATCH; i++) {
+                    const unsigned char *p = (const unsigned char *)NAME_watch(i);
+                    for (unsigned j = 0; j < NAME_WINDOW; j++) NAME_baseline[i][j] = p[j];
+                }
+                atomic_store_explicit(&NAME_captured, 1, memory_order_release);
+            }
+            static int NAME_scan(void) {
+                if (!atomic_load_explicit(&NAME_captured, memory_order_acquire)) return 0;
+                for (unsigned i = 0; i < NAME_WATCH; i++) {
+                    const unsigned char *p = (const unsigned char *)NAME_watch(i);
+                    for (unsigned j = 0; j < NAME_WINDOW; j++)
+                        if (p[j] != NAME_baseline[i][j]) return 1;
+                }
+                return 0;
+            }
+
             /* Hand-rolled so detection does not route through hookable libc string symbols. */
             static __attribute__((unused)) const char *NAME_find(const char *hay, const char *needle) {
                 for (; *hay; hay++) {
@@ -186,31 +237,6 @@ public final class AntiDebug {
             }
             static int NAME_probe(void) { return NAME_tracer() || NAME_parent(); }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
-
-            /* Snapshot our own probe bytes once and flag a later INT3/patch inside them. The read is
-               bounded to [&probe, &harden): both are mapped code, so it never runs off the mapping.
-               Pointer arithmetic across the two symbols is implementation-defined but holds on the
-               flat address spaces of every supported target; an implausible span disables the scan. */
-            static unsigned char NAME_baseline[64];
-            static _Atomic int NAME_scanlen = 0;
-            static void NAME_snapshot(void) {
-                const unsigned char *code = (const unsigned char *)(void *)&NAME_probe;
-                const unsigned char *next = (const unsigned char *)(void *)&NAME_harden;
-                long span = next - code;
-                if (span < 4 || span > (long)sizeof NAME_baseline) {
-                    atomic_store_explicit(&NAME_scanlen, 0, memory_order_release);
-                    return;
-                }
-                for (long i = 0; i < span; i++) NAME_baseline[i] = code[i];
-                atomic_store_explicit(&NAME_scanlen, (int)span, memory_order_release);
-            }
-            static int NAME_scan(void) {
-                int span = atomic_load_explicit(&NAME_scanlen, memory_order_acquire);
-                if (span <= 0) return 0;
-                const unsigned char *code = (const unsigned char *)(void *)&NAME_probe;
-                for (int i = 0; i < span; i++) if (code[i] != NAME_baseline[i]) return 1;
-                return 0;
-            }
             static void NAME_nap(void) {
                 struct timespec nap;
                 nap.tv_sec = 0;
@@ -240,8 +266,6 @@ public final class AntiDebug {
                 return 0;
             }
             static void NAME_harden(void) { ptrace(PT_DENY_ATTACH, 0, (char *)0, 0); }
-            static void NAME_snapshot(void) { }
-            static int NAME_scan(void) { return 0; }
             static void NAME_nap(void) {
                 struct timespec nap;
                 nap.tv_sec = 0;
@@ -294,15 +318,11 @@ public final class AntiDebug {
                 return 0;
             }
             static void NAME_harden(void) { }
-            static void NAME_snapshot(void) { }
-            static int NAME_scan(void) { return 0; }
             static void NAME_nap(void) { Sleep(400); }
 
             #else
             static int NAME_probe(void) { return 0; }
             static void NAME_harden(void) { }
-            static void NAME_snapshot(void) { }
-            static int NAME_scan(void) { return 0; }
             static void NAME_nap(void) { }
             #endif
 
