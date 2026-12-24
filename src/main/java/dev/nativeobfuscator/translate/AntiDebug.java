@@ -12,26 +12,31 @@ import java.util.HexFormat;
  * generated enforcer before running the translated body. The enforcer combines several
  * independent, platform-specific detection techniques, hardens the process against attachment,
  * and runs a background monitor so a debugger attached after start-up is still caught. On a
- * positive result the process aborts rather than returning a value.
+ * positive result the process terminates rather than returning a value.
  *
  * <p>The design is deliberately resistant to the common anti-anti-debug bypasses:
  * <ul>
  *   <li><b>Linux</b> reads {@code /proc/self/status} ({@code TracerPid}, parent {@code comm}) with
- *       <em>raw syscalls</em> rather than {@code fopen}/{@code open}, so an {@code LD_PRELOAD} shim
- *       that hooks libc file or {@code ptrace} functions cannot hide the kernel-written tracer.
- *       It also snapshots its own probe code and flags software breakpoints (INT3) placed in it,
- *       and sets {@code PR_SET_DUMPABLE=0} to hinder attachment. It deliberately does <em>not</em>
- *       use {@code PTRACE_TRACEME} self-tracing, which would hijack the host JVM's signal handling.
+ *       <em>raw syscalls</em> rather than {@code fopen}/{@code open}, parses the result without
+ *       libc string functions, and terminates with a direct {@code exit_group} syscall rather than
+ *       {@code abort()}, so an {@code LD_PRELOAD} shim that hooks libc file, {@code ptrace},
+ *       {@code strstr} or {@code abort} symbols cannot hide the kernel-written tracer or keep the
+ *       process alive. It also snapshots its own probe code (bounded to that function) to flag a
+ *       software breakpoint, and sets {@code PR_SET_DUMPABLE=0} to hinder attachment. It
+ *       deliberately does <em>not</em> use {@code PTRACE_TRACEME} self-tracing, which would hijack
+ *       the host JVM's signal handling.
  *   <li><b>Windows</b> cross-checks {@code IsDebuggerPresent} and {@code CheckRemoteDebuggerPresent}
- *       against a raw PEB {@code BeingDebugged}/{@code NtGlobalFlag} read and three
- *       {@code NtQueryInformationProcess} vectors, so a partial API hook is caught by the others,
- *       and hides its monitor thread with {@code ThreadHideFromDebugger}.
- *   <li><b>macOS</b> reads the {@code P_TRACED} flag via {@code sysctl} and sets
- *       {@code PT_DENY_ATTACH}.
+ *       against a raw PEB {@code BeingDebugged}/{@code NtGlobalFlag} read, three
+ *       {@code NtQueryInformationProcess} vectors, and the {@code Dr7}-enabled hardware-breakpoint
+ *       registers, hides its monitor thread with {@code ThreadHideFromDebugger}, and terminates
+ *       with {@code TerminateProcess}.
+ *   <li><b>macOS</b> reads the {@code P_TRACED} flag and the parent process name through
+ *       {@code sysctl} and sets {@code PT_DENY_ATTACH}.
  * </ul>
  * Both the method-entry enforcer and the background monitor terminate on detection, so neutralising
- * one site is not enough. The seed only diversifies the generated symbol names so a build carries no
- * fixed, greppable detection symbol; the detection logic itself is identical across seeds.
+ * one call site is not enough; a static patch of the shared predicate still defeats it, which is an
+ * accepted limit of any in-process check. The seed only diversifies the generated symbol names so a
+ * build carries no fixed, greppable detection symbol; the detection logic is identical across seeds.
  */
 public final class AntiDebug {
     private static final String BODY_MARKER = ") {\n";
@@ -54,7 +59,7 @@ public final class AntiDebug {
         return "antidbg_" + token(seed, id);
     }
 
-    /** The C statement inserted at a method entry; the enforcer aborts when a debugger is detected. */
+    /** The C statement inserted at a method entry; the enforcer terminates when a debugger is detected. */
     public static String guard(long seed, String id) {
         return "    " + probe(seed, id) + "_enforce();\n";
     }
@@ -91,6 +96,7 @@ public final class AntiDebug {
             #include <time.h>
             extern int nanosleep(const struct timespec *, struct timespec *);
             extern int ptrace(int, int, char *, int);
+            extern void _exit(int);
             #ifndef PT_DENY_ATTACH
             #define PT_DENY_ATTACH 31
             #endif
@@ -104,6 +110,21 @@ public final class AntiDebug {
             static _Atomic int NAME_tripped = 0;
             static _Atomic int NAME_init = 0;
             static _Atomic unsigned NAME_ticks = 0;
+
+            /* Hand-rolled so detection does not route through hookable libc string symbols. */
+            static __attribute__((unused)) const char *NAME_find(const char *hay, const char *needle) {
+                for (; *hay; hay++) {
+                    const char *h = hay;
+                    const char *n = needle;
+                    while (*n && *h == *n) { h++; n++; }
+                    if (!*n) return hay;
+                }
+                return NULL;
+            }
+            static __attribute__((unused)) int NAME_streq(const char *a, const char *b) {
+                while (*a && *a == *b) { a++; b++; }
+                return *a == *b;
+            }
 
             #if defined(__linux__)
             static long NAME_raw_open(const char *path) {
@@ -121,9 +142,9 @@ public final class AntiDebug {
                 return total;
             }
             static int NAME_field_nonzero(const char *buffer, const char *key) {
-                const char *field = strstr(buffer, key);
+                const char *field = NAME_find(buffer, key);
                 if (field == NULL) return 0;
-                field += strlen(key);
+                while (*key) { field++; key++; }
                 while (*field == ' ' || *field == '\\t') field++;
                 return *field != '0';
             }
@@ -135,7 +156,7 @@ public final class AntiDebug {
             static int NAME_parent(void) {
                 char buffer[4096];
                 if (NAME_slurp("/proc/self/status", buffer, sizeof buffer) < 0) return 0;
-                const char *field = strstr(buffer, "PPid:");
+                const char *field = NAME_find(buffer, "PPid:");
                 if (field == NULL) return 0;
                 field += 5;
                 while (*field == ' ' || *field == '\\t') field++;
@@ -160,24 +181,34 @@ public final class AntiDebug {
                     "valgrind", "edb", "radare2", "rr", "ddd", "drmemory"
                 };
                 for (unsigned i = 0; i < sizeof debuggers / sizeof debuggers[0]; i++)
-                    if (strcmp(comm, debuggers[i]) == 0) return 1;
+                    if (NAME_streq(comm, debuggers[i])) return 1;
                 return 0;
             }
             static int NAME_probe(void) { return NAME_tracer() || NAME_parent(); }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
 
-            /* Snapshot our own probe bytes once, then flag any later INT3/patch inside them. */
-            static unsigned char NAME_baseline[48];
-            static _Atomic int NAME_captured = 0;
+            /* Snapshot our own probe bytes once and flag a later INT3/patch inside them. The read is
+               bounded to [&probe, &harden): both are mapped code, so it never runs off the mapping.
+               Pointer arithmetic across the two symbols is implementation-defined but holds on the
+               flat address spaces of every supported target; an implausible span disables the scan. */
+            static unsigned char NAME_baseline[64];
+            static _Atomic int NAME_scanlen = 0;
             static void NAME_snapshot(void) {
                 const unsigned char *code = (const unsigned char *)(void *)&NAME_probe;
-                for (int i = 0; i < 48; i++) NAME_baseline[i] = code[i];
-                atomic_store_explicit(&NAME_captured, 1, memory_order_release);
+                const unsigned char *next = (const unsigned char *)(void *)&NAME_harden;
+                long span = next - code;
+                if (span < 4 || span > (long)sizeof NAME_baseline) {
+                    atomic_store_explicit(&NAME_scanlen, 0, memory_order_release);
+                    return;
+                }
+                for (long i = 0; i < span; i++) NAME_baseline[i] = code[i];
+                atomic_store_explicit(&NAME_scanlen, (int)span, memory_order_release);
             }
             static int NAME_scan(void) {
-                if (!atomic_load_explicit(&NAME_captured, memory_order_acquire)) return 0;
+                int span = atomic_load_explicit(&NAME_scanlen, memory_order_acquire);
+                if (span <= 0) return 0;
                 const unsigned char *code = (const unsigned char *)(void *)&NAME_probe;
-                for (int i = 0; i < 48; i++) if (code[i] != NAME_baseline[i]) return 1;
+                for (int i = 0; i < span; i++) if (code[i] != NAME_baseline[i]) return 1;
                 return 0;
             }
             static void NAME_nap(void) {
@@ -205,7 +236,7 @@ public final class AntiDebug {
                     "lldb", "gdb", "debugserver", "lldb-rpc-server"
                 };
                 for (unsigned i = 0; i < sizeof debuggers / sizeof debuggers[0]; i++)
-                    if (strcmp(info.kp_proc.p_comm, debuggers[i]) == 0) return 1;
+                    if (NAME_streq(info.kp_proc.p_comm, debuggers[i])) return 1;
                 return 0;
             }
             static void NAME_harden(void) { ptrace(PT_DENY_ATTACH, 0, (char *)0, 0); }
@@ -235,7 +266,10 @@ public final class AntiDebug {
                     CONTEXT context;
                     memset(&context, 0, sizeof context);
                     context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+                    /* Require an enabled slot (Dr7 L/G bits) and a set address register, so a stale
+                       or partial context read cannot trip detection on a clean thread. */
                     if (GetThreadContext(GetCurrentThread(), &context)
+                            && (context.Dr7 & 0xFF) != 0
                             && (context.Dr0 != 0 || context.Dr1 != 0
                                 || context.Dr2 != 0 || context.Dr3 != 0))
                         return 1;                                         /* hardware breakpoints */
@@ -272,13 +306,28 @@ public final class AntiDebug {
             static void NAME_nap(void) { }
             #endif
 
+            /* Terminate without the easily-hooked abort() symbol: a direct kernel exit where one is
+               reachable, with a trap instruction (no symbol to interpose) as the fallback. */
+            static void NAME_die(void) {
+            #if defined(__linux__)
+                syscall(SYS_exit_group, 134);
+            #elif defined(_WIN32)
+                TerminateProcess(GetCurrentProcess(), 134u);
+            #elif defined(__APPLE__) && defined(__MACH__)
+                _exit(134);
+            #else
+                abort();
+            #endif
+                __builtin_trap();
+            }
+
             static int NAME_detect(void) { return NAME_probe() || NAME_scan(); }
 
             #if defined(_WIN32)
             static DWORD WINAPI NAME_monitor(LPVOID argument) {
                 (void)argument;
                 for (;;) {
-                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); abort(); }
+                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
                     NAME_nap();
                 }
                 return 0;
@@ -299,7 +348,7 @@ public final class AntiDebug {
             static void *NAME_monitor(void *argument) {
                 (void)argument;
                 for (;;) {
-                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); abort(); }
+                    if (NAME_detect()) { atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed); NAME_die(); }
                     NAME_nap();
                 }
                 return NULL;
@@ -330,7 +379,7 @@ public final class AntiDebug {
                     if ((tick & 0xFFu) == 0u && NAME_detect())
                         atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
                 }
-                if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) abort();
+                if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) NAME_die();
             }
 
             """).replace("NAME", name);

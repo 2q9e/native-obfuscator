@@ -84,6 +84,8 @@ def main():
         assert f"{probe}_enforce();" in source, "entry enforcer missing"
         assert f"{probe}_monitor" in source and f"{probe}_spawn" in source, "background monitor missing"
         assert f"{probe}_scan" in source and f"{probe}_harden" in source, "self-scan or hardening missing"
+        # Termination avoids the easily-hooked abort() symbol (raw exit syscall / TerminateProcess).
+        assert f"{probe}_die()" in source and "SYS_exit_group" in source, "hook-resistant termination missing"
         # Detection vectors across all three platforms, and the bypass-resistant Linux path
         # (raw syscalls for the /proc reads so an LD_PRELOAD file/ptrace hook cannot hide a tracer).
         for technique in ("TracerPid:", "PPid:", "SYS_openat", "PR_SET_DUMPABLE",
