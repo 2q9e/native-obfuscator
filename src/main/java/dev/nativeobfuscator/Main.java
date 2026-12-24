@@ -89,6 +89,7 @@ public final class Main {
                 --native-target-optimization TARGET=MODE  Override optimization for one target. Repeatable.
                 --native-string-seed UINT64  Mask native string loads and JNI registration resources.
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
+                --native-anti-debug-seed UINT64  Abort converted method entries when a debugger is attached.
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-lazy-decrypt    Encrypt VM words and decode only the current instruction chunk.
