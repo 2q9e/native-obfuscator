@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Verify --native-anti-debug-seed guards protected entries and aborts under a tracer."""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+# A self-contained launcher that traces its child so the JVM sees a nonzero
+# TracerPid, matching what a debugger would produce. It avoids depending on
+# strace or gdb being installed. The child exits 126 when the kernel forbids
+# PTRACE_TRACEME so the detection assertion is skipped rather than failing.
+LAUNCHER = r"""
+#define _GNU_SOURCE
+#include <sys/ptrace.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <signal.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    pid_t child = fork();
+    if (child < 0) return 3;
+    if (child == 0) {
+        if (ptrace(PTRACE_TRACEME, 0, 0, 0) == -1) _exit(126);
+        execv(argv[1], &argv[1]);
+        _exit(127);
+    }
+    int status;
+    for (;;) {
+        if (waitpid(child, &status, 0) < 0) return 5;
+        if (WIFEXITED(status)) return WEXITSTATUS(status);
+        if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+        int sig = WIFSTOPPED(status) ? WSTOPSIG(status) : 0;
+        ptrace(PTRACE_CONT, child, 0, (long)(sig == SIGTRAP ? 0 : sig));
+    }
+}
+"""
+
+
+def run(argv, expected=0, env=None):
+    result = subprocess.run([str(part) for part in argv], capture_output=True, text=True, timeout=120, env=env)
+    if result.returncode != expected:
+        raise AssertionError(
+            f"Expected exit {expected}, got {result.returncode} for {argv}\n{result.stdout}\n{result.stderr}"
+        )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tool", type=Path)
+    args = parser.parse_args()
+    java_bin = Path(os.environ["JAVA_HOME"]) / "bin"
+    cc = os.environ.get("CC", "cc")
+    tool = args.tool.resolve()
+
+    with tempfile.TemporaryDirectory(prefix="anti-debug-check-") as directory:
+        work = Path(directory)
+        classes = work / "classes"
+        classes.mkdir()
+        run([java_bin / "javac", "--release", "21", "-d", classes, ROOT / "src/test/fixtures/Arithmetic.java"])
+        jar = work / "original.jar"
+        run([java_bin / "jar", "--create", "--file", jar, "--main-class", "Arithmetic", "-C", classes, "."])
+        expected = run([java_bin / "java", "-jar", jar]).stdout
+
+        select = ["--input", jar, "--include", "Arithmetic#calcInt(III)I"]
+
+        # The generated C carries one seed-named probe and an abort guard at the entry.
+        emitted = work / "translated.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--emit-c", "--output", emitted])
+        source = emitted.read_text()
+        probes = set(re.findall(r"static int (antidbg_[0-9a-f]{16})\(void\)", source))
+        assert len(probes) == 1, probes
+        probe = probes.pop()
+        assert f"if ({probe}()) abort();" in source, source
+        for technique in ("IsDebuggerPresent", "P_TRACED", "TracerPid"):
+            assert technique in source, f"missing {technique} detection"
+
+        # Without the seed the probe is absent.
+        plain = work / "plain.c"
+        run([tool, "protect", *select, "--emit-c", "--output", plain])
+        assert "antidbg_" not in plain.read_text(), "probe emitted without the seed"
+
+        # A protected JAR runs normally and reproduces byte-for-byte under a fixed seed.
+        protected = work / "protected.jar"
+        build = [tool, "protect", *select, "--padding", "off", "--native-anti-debug-seed", "42", "--output", protected]
+        run(build)
+        got = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected])
+        assert got.stdout == expected, "protected output changed under anti-debug"
+        assert not got.stderr, got.stderr
+        first = protected.read_bytes()
+        run(build)
+        assert protected.read_bytes() == first, "anti-debug build is not reproducible"
+
+        # Under a tracer the guarded entry aborts before producing output.
+        if sys.platform.startswith("linux"):
+            launcher = work / "trace-launch"
+            launcher_source = work / "trace-launch.c"
+            launcher_source.write_text(LAUNCHER)
+            run([cc, "-O2", "-o", launcher, launcher_source])
+            traced = subprocess.run(
+                [str(launcher), str(java_bin / "java"), "--enable-native-access=ALL-UNNAMED", "-jar", str(protected)],
+                capture_output=True, text=True, timeout=120)
+            if traced.returncode == 126:
+                print("Anti-debug tracer check skipped: PTRACE_TRACEME denied by the kernel")
+            else:
+                assert traced.returncode != 0, "protected JAR did not abort under a tracer"
+                assert traced.stdout != expected, "protected output leaked under a tracer"
+
+    print("Anti-debug detection passed")
+
+
+if __name__ == "__main__":
+    main()

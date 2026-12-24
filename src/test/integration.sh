@@ -346,6 +346,7 @@ if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
     bash "$root/src/test/modern/verify-custom-dynamic.sh" "$tool"
     bash "$root/src/test/initializers/verify.sh" "$tool"
     python3 "$root/src/test/native-strings/protection.py" "$tool"
+    python3 "$root/src/test/anti-debug/verify.py" "$tool"
 fi
 printf 'Java %s differential test passed (%s)\n' "$release" "$(cat "$work/protected.txt")"
 
