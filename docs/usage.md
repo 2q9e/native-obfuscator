@@ -301,10 +301,11 @@ limited to 1 MiB and must omit document type declarations.
     self-tracing, which would hijack the host JVM's own signal handling.
   - **Windows** cross-checks `IsDebuggerPresent` and
     `CheckRemoteDebuggerPresent` against a raw PEB `BeingDebugged`/`NtGlobalFlag`
-    read and three `NtQueryInformationProcess` vectors, and hides its monitor
+    read, three `NtQueryInformationProcess` vectors, and the `Dr0`–`Dr3`
+    hardware-breakpoint registers via `GetThreadContext`, and hides its monitor
     thread with `ThreadHideFromDebugger`.
-  - **macOS** reads the `P_TRACED` flag through `sysctl` and sets
-    `PT_DENY_ATTACH`.
+  - **macOS** reads the `P_TRACED` flag and the parent process name
+    (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
 
   Both the entry enforcer and the monitor thread abort on detection, so
   neutralising one site is not enough. The seed only diversifies the generated

@@ -9,9 +9,10 @@
   (`TracerPid`, parent `comm`) through raw syscalls so an `LD_PRELOAD`
   file/`ptrace` hook cannot hide the tracer, scans its own probe code for INT3
   breakpoints, and sets `PR_SET_DUMPABLE=0`; Windows cross-checks
-  `IsDebuggerPresent`/`CheckRemoteDebuggerPresent` against raw PEB and three
-  `NtQueryInformationProcess` vectors and hides its monitor with
-  `ThreadHideFromDebugger`; macOS uses `sysctl P_TRACED` and `PT_DENY_ATTACH`.
+  `IsDebuggerPresent`/`CheckRemoteDebuggerPresent` against raw PEB, three
+  `NtQueryInformationProcess` vectors and the `Dr0`–`Dr3` hardware-breakpoint
+  registers, and hides its monitor with `ThreadHideFromDebugger`; macOS checks
+  `sysctl P_TRACED` and the parent process name, and sets `PT_DENY_ATTACH`.
   Two independent sites abort on detection; the seed only diversifies generated
   symbol names. It avoids `PTRACE_TRACEME` self-tracing, which would disturb the
   host JVM's signal handling.
