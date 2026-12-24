@@ -2,10 +2,19 @@
 
 ## Unreleased
 
-- Add `--native-anti-debug-seed` to guard converted method entries with a cached,
-  per-platform debugger check (Linux `TracerPid`, Windows `IsDebuggerPresent`,
-  macOS `P_TRACED`) that aborts the process when a debugger is attached. The seed
-  only diversifies generated symbol names.
+- Add `--native-anti-debug-seed` to guard converted method entries and run a
+  background monitor thread that aborts when a debugger is attached, at start-up
+  or later. It combines independent per-platform techniques and resists the
+  common anti-anti-debug bypasses: Linux reads `/proc/self/status`
+  (`TracerPid`, parent `comm`) through raw syscalls so an `LD_PRELOAD`
+  file/`ptrace` hook cannot hide the tracer, scans its own probe code for INT3
+  breakpoints, and sets `PR_SET_DUMPABLE=0`; Windows cross-checks
+  `IsDebuggerPresent`/`CheckRemoteDebuggerPresent` against raw PEB and three
+  `NtQueryInformationProcess` vectors and hides its monitor with
+  `ThreadHideFromDebugger`; macOS uses `sysctl P_TRACED` and `PT_DENY_ATTACH`.
+  Two independent sites abort on detection; the seed only diversifies generated
+  symbol names. It avoids `PTRACE_TRACEME` self-tracing, which would disturb the
+  host JVM's signal handling.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.
