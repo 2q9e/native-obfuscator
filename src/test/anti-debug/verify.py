@@ -87,8 +87,9 @@ def main():
         # Detection vectors across all three platforms, and the bypass-resistant Linux path
         # (raw syscalls for the /proc reads so an LD_PRELOAD file/ptrace hook cannot hide a tracer).
         for technique in ("TracerPid:", "PPid:", "SYS_openat", "PR_SET_DUMPABLE",
-                          "P_TRACED", "PT_DENY_ATTACH",
-                          "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess"):
+                          "P_TRACED", "PT_DENY_ATTACH", "debugserver",
+                          "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
+                          "GetThreadContext"):
             assert technique in source, f"missing {technique} detection"
 
         # Without the seed the probe is absent.

@@ -188,13 +188,25 @@ public final class AntiDebug {
             }
 
             #elif defined(__APPLE__) && defined(__MACH__)
+            static int NAME_query(int pid, struct kinfo_proc *info) {
+                int request[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+                size_t length = sizeof *info;
+                return sysctl(request, 4, info, &length, NULL, 0) == 0;
+            }
             static int NAME_probe(void) {
-                int request[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
                 struct kinfo_proc info;
-                size_t length = sizeof info;
                 info.kp_proc.p_flag = 0;
-                if (sysctl(request, 4, &info, &length, NULL, 0) != 0) return 0;
-                return (info.kp_proc.p_flag & P_TRACED) != 0;
+                if (!NAME_query(getpid(), &info)) return 0;
+                if ((info.kp_proc.p_flag & P_TRACED) != 0) return 1;
+                int ppid = info.kp_eproc.e_ppid;
+                if (ppid <= 1) return 0;
+                if (!NAME_query(ppid, &info)) return 0;
+                static const char *const debuggers[] = {
+                    "lldb", "gdb", "debugserver", "lldb-rpc-server"
+                };
+                for (unsigned i = 0; i < sizeof debuggers / sizeof debuggers[0]; i++)
+                    if (strcmp(info.kp_proc.p_comm, debuggers[i]) == 0) return 1;
+                return 0;
             }
             static void NAME_harden(void) { ptrace(PT_DENY_ATTACH, 0, (char *)0, 0); }
             static void NAME_snapshot(void) { }
@@ -218,6 +230,15 @@ public final class AntiDebug {
                         if (peb[2] != 0) return 1;                        /* PEB.BeingDebugged */
                         if ((*(unsigned int *)(peb + 0xBC) & 0x70) != 0) return 1; /* NtGlobalFlag heap bits */
                     }
+                }
+                {
+                    CONTEXT context;
+                    memset(&context, 0, sizeof context);
+                    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+                    if (GetThreadContext(GetCurrentThread(), &context)
+                            && (context.Dr0 != 0 || context.Dr1 != 0
+                                || context.Dr2 != 0 || context.Dr3 != 0))
+                        return 1;                                         /* hardware breakpoints */
                 }
             #endif
                 {
