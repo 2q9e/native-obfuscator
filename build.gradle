@@ -56,7 +56,9 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 
 tasks.named('jar') {
-    from('LICENSE', 'NOTICE') { into('META-INF') }
+    // A multi-source from(...) on this archive task under the application plugin makes Gradle
+    // infer a self-dependency (:jar -> :jar). Wrap the files in one collection to avoid it.
+    from(files('LICENSE', 'NOTICE')) { into('META-INF') }
     manifest {
         attributes('Implementation-Version': providers.gradleProperty('releaseVersion').orElse('0.0.0-dev').get())
     }
@@ -78,7 +80,7 @@ tasks.named('startScripts') {
 distributions {
     main {
         contents {
-            from('LICENSE', 'NOTICE')
+            from(files('LICENSE', 'NOTICE'))
             into('licenses') {
                 from('licenses')
             }
