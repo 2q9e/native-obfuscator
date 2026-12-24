@@ -13,9 +13,13 @@
   `NtQueryInformationProcess` vectors and the `Dr0`–`Dr3` hardware-breakpoint
   registers, and hides its monitor with `ThreadHideFromDebugger`; macOS checks
   `sysctl P_TRACED` and the parent process name, and sets `PT_DENY_ATTACH`.
-  Two independent sites abort on detection; the seed only diversifies generated
-  symbol names. It avoids `PTRACE_TRACEME` self-tracing, which would disturb the
-  host JVM's signal handling.
+  Two independent sites terminate on detection; the seed only diversifies
+  generated symbol names. It avoids `PTRACE_TRACEME` self-tracing, which would
+  disturb the host JVM's signal handling. To keep the response as hook-resistant
+  as the reads, it parses the status buffer without libc string functions, gates
+  the `Dr` check on an enabled `Dr7` slot, bounds the self-scan to its own probe
+  function, and terminates with a direct `exit_group`/`TerminateProcess` rather
+  than `abort()`.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.

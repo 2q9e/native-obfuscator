@@ -290,15 +290,20 @@ limited to 1 MiB and must omit document type declarations.
 - `--native-anti-debug-seed 42` guards every converted method entry with a
   debugger enforcer and starts a background monitor thread, so a debugger
   attached after start-up is still caught, not only one present at load. It
-  combines several independent techniques per platform and aborts the process
-  on any positive result:
+  combines several independent techniques per platform and terminates the
+  process on any positive result:
   - **Linux** reads `TracerPid` and the parent `comm` from `/proc/self/status`
-    with raw `openat`/`read` syscalls rather than `fopen`/`open`, so an
-    `LD_PRELOAD` shim that hooks libc file or `ptrace` functions cannot hide the
-    kernel-written tracer; it also snapshots its own probe code to catch an
-    INT3 software breakpoint placed in it, and sets `PR_SET_DUMPABLE=0` to
-    hinder attachment. It deliberately does **not** use `PTRACE_TRACEME`
-    self-tracing, which would hijack the host JVM's own signal handling.
+    with raw `openat`/`read` syscalls rather than `fopen`/`open`, parses the
+    buffer without libc string functions, and terminates with a direct
+    `exit_group` syscall rather than `abort()`, so an `LD_PRELOAD` shim that
+    hooks libc file, `ptrace`, `strstr` or `abort` symbols cannot hide the
+    kernel-written tracer or keep the process alive; it also snapshots its own
+    probe code (bounded to that function) to catch an INT3 software breakpoint,
+    and sets `PR_SET_DUMPABLE=0` to hinder attachment. It deliberately does
+    **not** use `PTRACE_TRACEME` self-tracing, which would hijack the host JVM's
+    own signal handling. Note that `PR_SET_DUMPABLE=0` also disables the HotSpot
+    attach API (`jcmd`, `jstack`, `jmap`, async-profiler) and core dumps for the
+    protected process — intended here, but a behaviour change to be aware of.
   - **Windows** cross-checks `IsDebuggerPresent` and
     `CheckRemoteDebuggerPresent` against a raw PEB `BeingDebugged`/`NtGlobalFlag`
     read, three `NtQueryInformationProcess` vectors, and the `Dr0`–`Dr3`
@@ -307,14 +312,15 @@ limited to 1 MiB and must omit document type declarations.
   - **macOS** reads the `P_TRACED` flag and the parent process name
     (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
 
-  Both the entry enforcer and the monitor thread abort on detection, so
-  neutralising one site is not enough. The seed only diversifies the generated
-  symbol names, so a build carries no fixed detection symbol; the detection
-  logic is the same for every seed. It raises the bar against live debugging and
-  the common anti-anti-debug bypasses, but it is not a defense against an
-  attacker who statically patches the native library. Works with the default C
-  pipeline and `--emit-c`, and fold the same seed into `verify` and `apply`.
-  JSON key is `nativeAntiDebugSeed`.
+  Both the entry enforcer and the monitor thread terminate on detection, so
+  neutralising one call site is not enough. The seed only diversifies the
+  generated symbol names, so a build carries no fixed detection symbol; the
+  detection logic is the same for every seed. It raises the bar against live
+  debugging and the common anti-anti-debug bypasses, but because both paths
+  share one detection predicate it is not a defense against an attacker who
+  statically patches the native library. Works with the default C pipeline and
+  `--emit-c`, and fold the same seed into `verify` and `apply`. JSON key is
+  `nativeAntiDebugSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
   methods, including empty strings and any length representable in a class-file
   string constant. For Java 21 or newer class files, this also covers a
