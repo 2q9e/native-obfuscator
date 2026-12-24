@@ -7,8 +7,9 @@
   or later. It combines independent per-platform techniques and resists the
   common anti-anti-debug bypasses: Linux reads `/proc/self/status`
   (`TracerPid`, parent `comm`) through raw syscalls so an `LD_PRELOAD`
-  file/`ptrace` hook cannot hide the tracer, scans its own probe code for INT3
-  breakpoints, and sets `PR_SET_DUMPABLE=0`; Windows cross-checks
+  file/`ptrace` hook cannot hide the tracer, scans `/proc/self/maps` for
+  dynamic-instrumentation artifacts (`frida`, `gum-js-loop`), and sets
+  `PR_SET_DUMPABLE=0`; Windows cross-checks
   `IsDebuggerPresent`/`CheckRemoteDebuggerPresent` against raw PEB, three
   `NtQueryInformationProcess` vectors and the `Dr0`–`Dr3` hardware-breakpoint
   registers, and hides its monitor with `ThreadHideFromDebugger`; macOS checks

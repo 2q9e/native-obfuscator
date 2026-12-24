@@ -21,9 +21,10 @@ import java.util.HexFormat;
  *       libc string functions, and terminates with a direct {@code exit_group} syscall rather than
  *       {@code abort()}, so an {@code LD_PRELOAD} shim that hooks libc file, {@code ptrace},
  *       {@code strstr} or {@code abort} symbols cannot hide the kernel-written tracer or keep the
- *       process alive. It sets {@code PR_SET_DUMPABLE=0} to hinder attachment, and deliberately
- *       does <em>not</em> use {@code PTRACE_TRACEME} self-tracing, which would hijack the host
- *       JVM's signal handling.
+ *       process alive. It also scans {@code /proc/self/maps} (raw syscalls, streamed) for
+ *       dynamic-instrumentation artifacts ({@code frida}, {@code gum-js-loop}), sets
+ *       {@code PR_SET_DUMPABLE=0} to hinder attachment, and deliberately does <em>not</em> use
+ *       {@code PTRACE_TRACEME} self-tracing, which would hijack the host JVM's signal handling.
  *   <li><b>Windows</b> cross-checks {@code IsDebuggerPresent} and {@code CheckRemoteDebuggerPresent}
  *       against a raw PEB {@code BeingDebugged}/{@code NtGlobalFlag} read, three
  *       {@code NtQueryInformationProcess} vectors, and the {@code Dr7}-enabled hardware-breakpoint
@@ -235,7 +236,37 @@ public final class AntiDebug {
                     if (NAME_streq(comm, debuggers[i])) return 1;
                 return 0;
             }
-            static int NAME_probe(void) { return NAME_tracer() || NAME_parent(); }
+            /* Scan /proc/self/maps for dynamic-instrumentation artifacts (Frida injects a
+               frida-agent / libfrida-gum mapping and a gum-js-loop region). Read with raw syscalls
+               so an LD_PRELOAD file hook cannot hide them, and stream the file in chunks with a small
+               carry so a signature split across a read boundary is still found. The signatures are
+               specific enough that a clean process does not carry them (unlike gmain/gdbus, which
+               legitimate GLib programs use, so those are deliberately not matched). */
+            static int NAME_instrumented(void) {
+                long fd = NAME_raw_open("/proc/self/maps");
+                if (fd < 0) return 0;
+                static const char *const marks[] = { "frida", "gum-js-loop" };
+                char buf[8192];
+                long carry = 0;
+                int found = 0;
+                for (;;) {
+                    long room = (long)sizeof buf - 1 - carry;
+                    long n = syscall(SYS_read, fd, buf + carry, room);
+                    if (n <= 0) break;
+                    long total = carry + n;
+                    buf[total] = '\\0';
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find(buf, marks[m])) { found = 1; break; }
+                    if (found) break;
+                    long keep = 31;
+                    if (keep > total) keep = total;
+                    for (long i = 0; i < keep; i++) buf[i] = buf[total - keep + i];
+                    carry = keep;
+                }
+                syscall(SYS_close, fd);
+                return found;
+            }
+            static int NAME_probe(void) { return NAME_tracer() || NAME_parent() || NAME_instrumented(); }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
             static void NAME_nap(void) {
                 struct timespec nap;

@@ -297,8 +297,10 @@ limited to 1 MiB and must omit document type declarations.
     buffer without libc string functions, and terminates with a direct
     `exit_group` syscall rather than `abort()`, so an `LD_PRELOAD` shim that
     hooks libc file, `ptrace`, `strstr` or `abort` symbols cannot hide the
-    kernel-written tracer or keep the process alive; and sets
-    `PR_SET_DUMPABLE=0` to hinder attachment. It deliberately does
+    kernel-written tracer or keep the process alive; scans `/proc/self/maps`
+    (raw syscalls, streamed) for dynamic-instrumentation artifacts (`frida`,
+    `gum-js-loop`); and sets `PR_SET_DUMPABLE=0` to hinder attachment. It
+    deliberately does
     **not** use `PTRACE_TRACEME` self-tracing, which would hijack the host JVM's
     own signal handling. Note that `PR_SET_DUMPABLE=0` also disables the HotSpot
     attach API (`jcmd`, `jstack`, `jmap`, async-profiler) and core dumps for the
