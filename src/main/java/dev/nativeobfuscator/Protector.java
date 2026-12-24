@@ -3,6 +3,7 @@ package dev.nativeobfuscator;
 import dev.nativeobfuscator.MethodSelection.Choice;
 import dev.nativeobfuscator.runtime.AnalysisManifest;
 import dev.nativeobfuscator.runtime.NativeRuntime;
+import dev.nativeobfuscator.translate.AntiDebug;
 import dev.nativeobfuscator.translate.IntegerVm;
 import dev.nativeobfuscator.translate.CustomIntrinsics;
 import dev.nativeobfuscator.translate.MethodCompiler;
@@ -275,6 +276,7 @@ final class Protector {
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
         if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration));
+        if (config.nativeAntiDebugSeed != null) source.append(AntiDebug.support(config.nativeAntiDebugSeed, id));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -358,7 +360,9 @@ final class Protector {
                             report.accept(new Decision(name, site.enabled() ? "native-helper-planned" : "native-helper-skipped",
                                 site.enabled() ? site.helperCount() + " helpers for a wrapping operation in the return value" : site.reason(), metrics));
                         }
-                        bindings.add(new Binding(method, symbol, compiled.code(), compiled.bridges(), constructor));
+                        String methodCode = config.nativeAntiDebugSeed == null ? compiled.code()
+                            : AntiDebug.instrument(compiled.code(), symbol, config.nativeAntiDebugSeed, id);
+                        bindings.add(new Binding(method, symbol, methodCode, compiled.bridges(), constructor));
                         bridgeCount += addedMethods;
                         if (!config.analyze && config.llvmPlugin == null)
                             System.err.println("native-obfuscator: method=" + name + " function=" + symbol
@@ -696,6 +700,8 @@ final class Protector {
         }
         if (config.nativeFlowSeed != null)
             digest.update(("native flow " + config.nativeFlowSeed).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativeAntiDebugSeed != null)
+            digest.update(("native anti-debug v1 " + config.nativeAntiDebugSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)
