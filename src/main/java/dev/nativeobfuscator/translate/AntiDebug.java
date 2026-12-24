@@ -72,7 +72,7 @@ public final class AntiDebug {
                 if (sysctl(request, 4, &info, &length, NULL, 0) != 0) return 0;
                 return (info.kp_proc.p_flag & P_TRACED) != 0 ? 1 : 0;
             #elif defined(__linux__)
-                int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+                int fd = open("/proc/self/status", O_RDONLY);
                 if (fd < 0) return 0;
                 char buffer[4096];
                 ssize_t total = 0, chunk;
