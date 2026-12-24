@@ -17,9 +17,12 @@
   generated symbol names. It avoids `PTRACE_TRACEME` self-tracing, which would
   disturb the host JVM's signal handling. To keep the response as hook-resistant
   as the reads, it parses the status buffer without libc string functions, gates
-  the `Dr` check on an enabled `Dr7` slot, bounds the self-scan to its own probe
-  function, and terminates with a direct `exit_group`/`TerminateProcess` rather
-  than `abort()`.
+  the `Dr` check on an enabled `Dr7` slot, and terminates with a direct
+  `exit_group`/`TerminateProcess` rather than `abort()`. The self-integrity
+  (anti-tamper) scan now watches the entry windows of the detection,
+  enforcement, and termination routines, instead of the probe function alone, so
+  a software breakpoint or inline patch on any of those entries is caught — the
+  one vector no usermode, kernel, or hypervisor stealth tool hides.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.

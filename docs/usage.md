@@ -297,9 +297,8 @@ limited to 1 MiB and must omit document type declarations.
     buffer without libc string functions, and terminates with a direct
     `exit_group` syscall rather than `abort()`, so an `LD_PRELOAD` shim that
     hooks libc file, `ptrace`, `strstr` or `abort` symbols cannot hide the
-    kernel-written tracer or keep the process alive; it also snapshots its own
-    probe code (bounded to that function) to catch an INT3 software breakpoint,
-    and sets `PR_SET_DUMPABLE=0` to hinder attachment. It deliberately does
+    kernel-written tracer or keep the process alive; and sets
+    `PR_SET_DUMPABLE=0` to hinder attachment. It deliberately does
     **not** use `PTRACE_TRACEME` self-tracing, which would hijack the host JVM's
     own signal handling. Note that `PR_SET_DUMPABLE=0` also disables the HotSpot
     attach API (`jcmd`, `jstack`, `jmap`, async-profiler) and core dumps for the
@@ -311,6 +310,15 @@ limited to 1 MiB and must omit document type declarations.
     thread with `ThreadHideFromDebugger`.
   - **macOS** reads the `P_TRACED` flag and the parent process name
     (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
+  - **All platforms** also run a self-integrity (anti-tamper) scan: at start-up
+    it snapshots a window at the entry of each detection, enforcement, and
+    termination routine and later re-compares them, so a software breakpoint or
+    inline patch on any of those entries trips detection. This is the one vector
+    no usermode,
+    kernel, or hypervisor stealth tool (ScyllaHide, TitanHide, HyperHide) hides,
+    because they fake the OS's answers about the debugger, not the target's own
+    code. It catches a debugger patching the live process; it does not catch a
+    static on-disk patch of those bytes.
 
   Both the entry enforcer and the monitor thread terminate on detection, so
   neutralising one call site is not enough. The seed only diversifies the
