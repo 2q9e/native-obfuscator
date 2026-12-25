@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Bind the virtualized VM program key to the anti-tamper hash (anti-dump). When anti-debug
+  and string masking are both on, the per-method ChaCha key material (`vm_cipher`) now lives
+  in the `ndbgsk` section the post-link seal folds the integrity hash into, and the program
+  decrypter XORs the shared anti-debug fold accessor back into the eight key words — exactly
+  as the string decrypter already does. An intact build cancels to the real key; a patched
+  or dumped library has a different detector-code hash, so the folds no longer cancel and the
+  VM program decrypts to garbage. The binding is a no-op (plain key, unchanged output) when
+  anti-debug or string masking is off. Verified: the VM suites, native-coverage, anti-debug
+  and metadata-decoys (staged tamper) suites, and the broad differential all pass; a bound
+  build decrypts correctly across five seeds (which can only happen if the seal folded the
+  key and the runtime folded it back); a binding-off build and the twelve-seed end-to-end are
+  byte-for-byte unchanged; and all six targets cross-compile with the binding on.
 - Obfuscate the virtualized long comparison (`lcmp`, `--native-vm-seed`): the handler
   emitted `bits_j(left) > bits_j(right)` and `< ` directly. It is now computed from two
   barriered 128-bit sign bits that encode the greater-than and less-than results, so the

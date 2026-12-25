@@ -39,7 +39,10 @@ public final class VmProgramCipher {
     }
 
     void appendParameters(StringBuilder code) {
-        code.append("    static const volatile uint32_t vm_cipher[11] = {");
+        // NDBG_SK places the key material in the section the post-link seal folds the anti-debug code
+        // hash into (matching the string key arrays, same 11-word layout); it is a no-op macro when
+        // anti-debug is absent, so the key is then an ordinary constant.
+        code.append("    NDBG_SK static const volatile uint32_t vm_cipher[11] = {");
         for (int parameter : parameters)
             code.append(" UINT32_C(").append(Integer.toUnsignedString(parameter)).append("),");
         code.append(" };\n");
@@ -60,18 +63,29 @@ public final class VmProgramCipher {
             """);
     }
 
-    public static String support(boolean stringSupport) {
-        return (stringSupport ? "" : NativeStrings.chachaSupport()) + """
+    /**
+     * VM program decryption support. When {@code keyfold} is non-null (anti-debug and string masking
+     * both active) the eight key words are XORed with the shared anti-debug fold accessor: the post-link
+     * seal folds the integrity hash into the same {@code vm_cipher} arrays (they sit in {@code ndbgsk}),
+     * so an intact build cancels back to the real key while a patched or dumped binary decrypts the VM
+     * program to garbage. The {@code NDBG_SK} guard keeps the key a plain constant when the macro is
+     * otherwise undefined (no string masking), so a non-bound build is unchanged.
+     */
+    public static String support(boolean stringSupport, String keyfold) {
+        String fold = keyfold == null ? "" : " ^ " + keyfold + "(i)";
+        String foldDeclaration = keyfold == null ? "" : "static uint32_t " + keyfold + "(unsigned);\n";
+        String sectionGuard = "#ifndef NDBG_SK\n#define NDBG_SK\n#endif\n";
+        return sectionGuard + foldDeclaration + (stringSupport ? "" : NativeStrings.chachaSupport()) + ("""
             static void vm_program_chunk(const volatile uint32_t params[11], uint32_t counter,
                                          uint32_t output[16]) {
                 uint32_t state[16] = { UINT32_C(0x61707865), UINT32_C(0x3320646e),
                                        UINT32_C(0x79622d32), UINT32_C(0x6b206574) };
-                for (unsigned i = 0; i < 8; i++) state[4 + i] = params[i];
+                for (unsigned i = 0; i < 8; i++) state[4 + i] = params[i]%s;
                 state[12] = counter;
                 for (unsigned i = 0; i < 3; i++) state[13 + i] = params[8 + i];
                 chacha_block(state, output);
             }
 
-            """;
+            """).formatted(fold);
     }
 }

@@ -282,7 +282,7 @@ final class Protector {
             ? AntiDebug.keyfold(config.nativeAntiDebugSeed, id) : null;
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration, keyfold))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
-        if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration));
+        if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration, keyfold));
         if (config.nativeAntiDebugSeed != null)
             source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration,
                 config.nativeAntiVmSeed, config.nativeAntiDumpSeed));
