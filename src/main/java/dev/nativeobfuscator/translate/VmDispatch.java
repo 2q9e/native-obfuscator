@@ -2,22 +2,35 @@ package dev.nativeobfuscator.translate;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.stream.IntStream;
 
 /** Emits fixed or invocation-local numeric VM dispatch. */
-record VmDispatch(int tagCount, int key, List<Integer> slotTags) {
-    static final VmDispatch FIXED = new VmDispatch(0, 0, List.of());
+record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> phantomTags) {
+    static final VmDispatch FIXED = new VmDispatch(0, 0, List.of(), List.of());
 
     static VmDispatch forMethod(long seed, String symbol, int tagCount, IntStream usedTags) {
         long material = seed ^ 0x4d32b812aff3c07eL;
         for (int i = 0; i < symbol.length(); i++) material = (material ^ symbol.charAt(i)) * 0x100000001b3L;
         var random = new SplittableRandom(material);
         int key = random.nextInt();
-        var slotTags = new ArrayList<>(usedTags.distinct().sorted().boxed().toList());
+        var real = usedTags.distinct().sorted().boxed().toList();
+        // Decoy handlers for opcodes this method does not use. They get real labels, join the
+        // dispatch table and ride the per-call shuffle exactly like live handlers, but no program
+        // row ever carries their tag, so the swap invariant (each tag resolves to its own handler)
+        // keeps real dispatch unaffected while a static reader cannot tell which handlers are live.
+        var used = new HashSet<>(real);
+        var spare = new ArrayList<Integer>();
+        for (int tag = 0; tag < tagCount; tag++) if (!used.contains(tag)) spare.add(tag);
+        Collections.shuffle(spare, random);
+        int phantomCount = spare.isEmpty() ? 0 : Math.min(spare.size(), 2 + random.nextInt(3));
+        var phantoms = List.copyOf(spare.subList(0, phantomCount));
+        var slotTags = new ArrayList<>(real);
+        slotTags.addAll(phantoms);
         Collections.shuffle(slotTags, random);
-        return new VmDispatch(tagCount, key, List.copyOf(slotTags));
+        return new VmDispatch(tagCount, key, List.copyOf(slotTags), phantoms);
     }
 
     void appendIncludes(StringBuilder code) {

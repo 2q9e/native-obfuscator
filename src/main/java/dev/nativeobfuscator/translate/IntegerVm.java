@@ -1051,6 +1051,11 @@ public final class IntegerVm {
             code.append(registerDispatch(literal.getKey(), signature.result(), onFailure, "((rhs ^ 128U) - 128U)", mba))
                 .append('\n');
         }
+        for (int phantom : handlerDispatch.phantomTags()) {
+            handlerDispatch.appendHandler(code, phantom);
+            code.append("registers[destination] = vm_bar_i((uint32_t)registers[lhs] + UINT32_C(")
+                .append(phantomWord(mba, phantom)).append(")) ^ (uint32_t)registers[rhs]; break;\n");
+        }
         return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
             "registers[" + locals + "]", "", mba));
     }
@@ -1218,6 +1223,11 @@ public final class IntegerVm {
                     .append(dispatch(instruction.op(), word, signature.result(), onFailure, "operand", mba)).append(" } while (0);\n");
             }
             code.append("            break;\n        }\n");
+        }
+        for (int phantom : handlerDispatch.phantomTags()) {
+            handlerDispatch.appendHandler(code, phantom);
+            code.append("stack[sp & 0U] = vm_bar_i((uint32_t)stack[sp & 0U] + UINT32_C(")
+                .append(phantomWord(mba, phantom)).append(")); break;\n");
         }
         return finishInterpreter(code, handlerDispatch, uncaught,
             exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;", mba));
@@ -1521,6 +1531,11 @@ public final class IntegerVm {
                 ? "stack[sp - 1] = " + floatingExpression(op, "stack[sp - 1]", null) + "; break;"
                 : longBinary(floatingExpression(op, "left", "right"));
         };
+    }
+
+    // A per-phantom constant so the decoy handlers are not byte-identical to each other.
+    private static String phantomWord(long mba, int tag) {
+        return Integer.toUnsignedString((int)((mba * (tag * 2L + 1L)) ^ (mba >>> 29)));
     }
 
     // Integer narrowing without a readable mask or helper call: shift the low byte or

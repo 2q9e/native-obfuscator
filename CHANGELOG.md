@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add phantom dispatch handlers to the invocation-shuffled VM (`--native-vm-rotate-dispatch`).
+  Each method now emits a seed-determined handful of decoy handlers for opcodes it does not use.
+  They get real labels, join the computed-goto dispatch table and ride the per-call handler
+  shuffle exactly like live handlers, but no program row ever carries their tag, so a static
+  reader (or a decompiler) cannot tell which handlers are live without tracing execution. The
+  change is safe by construction: the shuffle moves each handler's target, tag and slot together,
+  so every real tag always resolves to its own handler regardless of the decoys, and the decoys
+  are unreachable because their tags are the complement of the program's tags. It applies only to
+  rotate-dispatch builds and leaves the fixed dispatch unchanged. Verified: the VM suites (which
+  run under rotate-dispatch) match the JVM across all three modes with phantoms active, an
+  end-to-end check matches across modes and seeds, the generated C carries the decoy handlers in
+  the table, and native-coverage, the native-build size budgets, the six targets and the broad
+  differential pass.
 - Obfuscate the virtualized floating-point comparisons (`fcmpl`, `fcmpg`, `dcmpl`, `dcmpg`,
   `--native-vm-seed`). The handler emitted a readable `a < b ? -1 : a > b ? 1 : a == b ? 0 : ...`
   ladder that names the three-way compare and its unordered fallback directly. The ordered

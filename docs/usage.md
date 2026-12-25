@@ -576,6 +576,11 @@ dispatcher swaps handler slots at entry and periodically as it runs. It checks
 the opcode and mapped slot before jumping to a compiler-generated handler label.
 The option works with stack, register, and dual modes and can be combined with
 `--native-vm-lazy-decrypt`. It adds per-call table setup and per-dispatch work.
+
+The table also carries a few decoy handlers for opcodes the method does not use. They have real
+labels and shuffle alongside the live handlers, but no instruction ever dispatches to them, so a
+static reader cannot tell which handlers are live without tracing. They never run, so they do not
+affect behaviour or per-dispatch cost.
 Repeat the option for `verify` and `apply`.
 
 Use `--native-vm-register-ratio 40` (`native.vmRegisterRatio` in JSON) to put
