@@ -1299,7 +1299,8 @@ public final class IntegerVm {
             case LOAD -> "registers[destination] = registers[lhs]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = immediate; break;";
             case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[immediate]; break;";
-            case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + immediate; break;";
+            case INCREMENT -> "{ uint32_t left = (uint32_t)registers[destination], right = immediate; "
+                + "registers[destination] = " + mbaExpr(Op.ADD, mba) + "; break; }";
             case ADD -> registerBinary("uint32_t", right, mbaExpr(Op.ADD, mba));
             case SUBTRACT -> registerBinary("uint32_t", right, mbaExpr(Op.SUBTRACT, mba));
             case MULTIPLY -> registerBinary("uint32_t", right, involve("left * right", false, mba, 1));
@@ -1417,7 +1418,8 @@ public final class IntegerVm {
             case LOAD, LONG_LOAD, FLOAT_LOAD, DOUBLE_LOAD -> "stack[sp++] = locals[operand]; break;";
             case STORE, LONG_STORE, FLOAT_STORE, DOUBLE_STORE -> "locals[operand] = stack[--sp]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "stack[sp++] = operand; break;";
-            case INCREMENT -> "locals[operand & 65535U] = (uint32_t)locals[operand & 65535U] + sar_i(operand, 16U); break;";
+            case INCREMENT -> "{ uint32_t left = (uint32_t)locals[operand & 65535U], right = sar_i(operand, 16U); "
+                + "locals[operand & 65535U] = " + mbaExpr(Op.ADD, mba) + "; break; }";
             case ADD -> binary(mbaExpr(Op.ADD, mba));
             case SUBTRACT -> binary(mbaExpr(Op.SUBTRACT, mba));
             case MULTIPLY -> binary(involve("left * right", false, mba, 1));

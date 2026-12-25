@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Deepen the virtualized-handler obfuscation further (`--native-vm-seed`): the increment
+  handler now uses the same exact MBA add identity in both VMs, the multiply and shift
+  wrappers gained two more forms (four in all, including the double complement `~(~x)`),
+  and the decoy sinks are spread over eight volatile slots so they no longer collapse to
+  one tell-tale symbol. Exact and verified across the VM suites, native-coverage and all
+  six targets.
 - Broaden the virtualized-handler obfuscation (`--native-vm-seed`) to the negate,
   multiply and shift handlers in both VMs. Negate becomes `~x + 1`, and multiply and
   the shifts are wrapped in a per-method barriered involution (`(x ^ K) ^ K` or
