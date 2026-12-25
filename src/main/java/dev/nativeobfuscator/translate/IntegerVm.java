@@ -1591,23 +1591,22 @@ public final class IntegerVm {
         return (int) ((h >>> 61) % 3);
     }
 
-    private static boolean mbaVariant(long mba, int salt) {
-        long h = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
-        return (h >>> 63) != 0;
-    }
-
     /**
-     * Wraps an exact result in a per-method barriered involution ({@code (x ^ K) ^ K} or
-     * {@code (x + K) - K}) so the operator stays hidden in handlers that have no cheap MBA identity
-     * (multiply and the shifts). The two barriers stop the native compiler from cancelling the pair.
+     * Wraps an exact result in a per-method barriered identity so the operator stays hidden in handlers
+     * that have no cheap MBA identity (multiply and the shifts). One of four forms is chosen from the key:
+     * {@code (x ^ K) ^ K}, {@code (x + K) - K}, {@code (x - K) + K} or the double complement
+     * {@code ~(~x)}. The barrier stops the native compiler from cancelling the wrapper back to {@code x}.
      */
     private static String involve(String expr, boolean wide, long mba, int salt) {
         String bar = wide ? "vm_bar_j" : "vm_bar_i";
         long k = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
         String kc = wide ? "UINT64_C(" + Long.toUnsignedString(k) + ")" : Integer.toUnsignedString((int) k) + "U";
-        return mbaVariant(mba, salt + 101)
-            ? bar + "((" + expr + ") + " + kc + ") - " + kc
-            : bar + "((" + expr + ") ^ " + kc + ") ^ " + kc;
+        return switch ((int) ((k >>> 61) & 3)) {
+            case 0 -> bar + "((" + expr + ") ^ " + kc + ") ^ " + kc;
+            case 1 -> bar + "((" + expr + ") + " + kc + ") - " + kc;
+            case 2 -> bar + "((" + expr + ") - " + kc + ") + " + kc;
+            default -> "~" + bar + "(~(" + expr + "))";
+        };
     }
 
     /**
