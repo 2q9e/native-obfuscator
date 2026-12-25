@@ -1004,12 +1004,7 @@ public final class IntegerVm {
         encoding.appendCipherState(code);
         emitSwitches(code, program.switches());
         code.append(exceptions.tables(program.instructions().size()));
-        if (!program.constants().isEmpty()) {
-            code.append("    static const volatile uint64_t constants[] = {\n");
-            for (long value : program.constants())
-                code.append("        UINT64_C(").append(Long.toUnsignedString(value)).append("),\n");
-            code.append("    };\n");
-        }
+        appendConstants(code, program.constants(), mba);
         code.append("    ").append(wide ? "uint64_t" : "uint32_t").append(" registers[").append(capacity).append("];\n");
         if (members.present()) code.append(members.setup(signature.instance()));
         code.append(arrays.setup(signature.arguments(), uncaught));
@@ -1159,12 +1154,7 @@ public final class IntegerVm {
         encoding.appendCipherState(code);
         emitSwitches(code, program.switches());
         code.append(exceptions.tables(program.instructions().size()));
-        if (!program.constants().isEmpty()) {
-            code.append("    static const volatile uint64_t constants[] = {\n");
-            for (long value : program.constants())
-                code.append("        UINT64_C(").append(Long.toUnsignedString(value)).append("),\n");
-            code.append("    };\n");
-        }
+        appendConstants(code, program.constants(), mba);
         code.append("    ").append(word).append(" stack[").append(Math.max(1, stack)).append("], locals[")
             .append(Math.max(1, locals)).append("];\n");
         if (members.present()) code.append(members.setup(signature.instance()));
@@ -1300,7 +1290,7 @@ public final class IntegerVm {
         return switch (op) {
             case LOAD -> "registers[destination] = registers[lhs]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = immediate; break;";
-            case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[immediate]; break;";
+            case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = " + constantLoad("immediate", mba) + "; break;";
             case INCREMENT -> "{ uint32_t left = (uint32_t)registers[destination], right = immediate; "
                 + "registers[destination] = " + mbaExpr(Op.ADD, mba) + "; break; }";
             case ADD -> registerBinary("uint32_t", right, mbaExpr(Op.ADD, mba));
@@ -1462,7 +1452,7 @@ public final class IntegerVm {
             case REF_EQ, REF_NE -> referenceBranch(op, "stack[sp - 2]", "stack[sp - 1]", target, "sp -= 2; ");
             case LOAD_PAIR -> "stack[sp++] = locals[operand & 255U]; stack[sp++] = locals[operand >> 8]; break;";
             case LOAD_PAIR_REVERSED -> "stack[sp++] = locals[operand >> 8]; stack[sp++] = locals[operand & 255U]; break;";
-            case LONG_CONSTANT, DOUBLE_CONSTANT -> "stack[sp++] = constants[operand]; break;";
+            case LONG_CONSTANT, DOUBLE_CONSTANT -> "stack[sp++] = " + constantLoad("operand", mba) + "; break;";
             case LONG_RETURN -> "return bits_j(stack[sp - 1]);";
             case FLOAT_RETURN -> "return bits_f(stack[sp - 1]);";
             case DOUBLE_RETURN -> "return bits_d(stack[sp - 1]);";
@@ -1679,6 +1669,35 @@ public final class IntegerVm {
     private static boolean decoyAt(long key, int index) {
         long h = (key ^ ((index + 1) * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
         return (h >>> 61) % 3 == 0;
+    }
+
+    // The long/double constant pool is stored masked, not in the clear: each slot is xored with a
+    // per-method keystream value so no literal is readable in the binary's data. The load handlers
+    // recompute the mask from the runtime slot index, which the compiler cannot fold away.
+    private static long constantK1(long mba) {
+        return (mba * 0x9e3779b97f4a7c15L) | 1L;
+    }
+
+    private static long constantK2(long mba) {
+        return (mba ^ 0xc2b2ae3d27d4eb4fL) * 0xff51afd7ed558ccdL;
+    }
+
+    private static void appendConstants(StringBuilder code, List<Long> constants, long mba) {
+        if (constants.isEmpty()) return;
+        long k1 = constantK1(mba), k2 = constantK2(mba);
+        code.append("    static const volatile uint64_t constants[] = {\n");
+        for (int i = 0; i < constants.size(); i++) {
+            long masked = constants.get(i) ^ (k1 * ((long) i + 1L) ^ k2);
+            code.append("        UINT64_C(").append(Long.toUnsignedString(masked)).append("),\n");
+        }
+        code.append("    };\n");
+    }
+
+    /** The decrypting load of a masked long/double constant at runtime slot {@code idx}. */
+    private static String constantLoad(String idx, long mba) {
+        String k1 = "UINT64_C(" + Long.toUnsignedString(constantK1(mba)) + ")";
+        String k2 = "UINT64_C(" + Long.toUnsignedString(constantK2(mba)) + ")";
+        return "constants[" + idx + "] ^ (" + k1 + " * ((uint64_t)" + idx + " + 1U) ^ " + k2 + ")";
     }
 
     private static String binary(String expression) {
