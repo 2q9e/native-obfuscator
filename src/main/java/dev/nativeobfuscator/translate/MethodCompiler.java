@@ -1717,8 +1717,9 @@ public final class MethodCompiler {
                mixed boolean-arithmetic handler rewrites back into their plain arithmetic operators. */
             static inline uint32_t vm_bar_i(uint32_t x) { __asm__ __volatile__("" : "+r"(x)); return x; }
             static inline uint64_t vm_bar_j(uint64_t x) { __asm__ __volatile__("" : "+r"(x)); return x; }
-            /* A volatile sink for opaque-predicate decoy code, so the never-taken branch is kept. */
-            static volatile uint32_t vm_decoy __attribute__((unused));
+            /* Volatile sink slots for opaque-predicate decoy code, so the never-taken branches are kept.
+               Spreading decoys over several slots keeps them from collapsing to one tell-tale symbol use. */
+            static volatile uint32_t vm_decoy[8] __attribute__((unused));
 
             static inline uint32_t rotl_i(uint32_t x, uint32_t n) {
                 return (x << (n & 31U)) | (x >> ((0U - n) & 31U));

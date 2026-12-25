@@ -1635,11 +1635,12 @@ public final class IntegerVm {
         };
         String d1 = Integer.toUnsignedString((int) (h * 0x9e3779b9L) | 1) + "U";
         String d2 = Integer.toUnsignedString((int) (h >>> 12) | 1) + "U";
+        String s = "vm_decoy[" + ((h >>> 8) & 7) + "]";
         String body = switch ((int) ((h >>> 2) & 3)) {
-            case 0 -> "vm_decoy += vm_bar_i(vm_decoy ^ " + d1 + ") * " + d2;
-            case 1 -> "vm_decoy ^= vm_bar_i(vm_decoy + " + d1 + ") - " + d2;
-            case 2 -> "vm_decoy = vm_bar_i(vm_decoy * " + d1 + ") ^ " + d2;
-            default -> "vm_decoy -= vm_bar_i(vm_decoy | " + d1 + ") + " + d2;
+            case 0 -> s + " += vm_bar_i(" + s + " ^ " + d1 + ") * " + d2;
+            case 1 -> s + " ^= vm_bar_i(" + s + " + " + d1 + ") - " + d2;
+            case 2 -> s + " = vm_bar_i(" + s + " * " + d1 + ") ^ " + d2;
+            default -> s + " -= vm_bar_i(" + s + " | " + d1 + ") + " + d2;
         };
         return "        if (" + pred + ") " + body + ";\n";
     }
