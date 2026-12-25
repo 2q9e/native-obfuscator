@@ -512,8 +512,23 @@ so concurrent calls do not share decoded state. The program table remains
 ciphertext throughout execution. Repeat the option for `verify` and `apply`.
 
 This option adds work on chunk transitions. Its key material ships in the
-native library, and the cipher covers the instruction words. Constants and
-switch tables use their existing representations.
+native library, and the cipher covers the instruction words.
+
+When `--native-anti-debug-seed` and `--native-string-seed` are also set, on
+Linux and Windows the VM program key material is placed in the same post-link
+section as the string key material (see `--native-string-seed` above): the seal
+XORs the anti-debug code hash into it and the program decrypter folds the hash
+back in. An intact build recovers the real key, while a patched detector or a
+dumped library has a different code hash and so decrypts the virtualized program
+to garbage, in addition to any anti-debug response.
+
+Independently of this option, whenever a method is virtualized its long and
+double constant pool, its switch tables (case keys, branch targets, and
+fallbacks), and its exception handler tables (handler targets, the try-region
+map, and the caught-type matchers) are stored masked with a per-method
+keystream, so those values are not directly readable in the output. Integer and
+long comparisons are compiled to barriered sign-bit tests rather than plain
+relational operators.
 
 The VM handles integer arithmetic, shifts, bitwise operations, local increments,
 integer narrowing, and all legal category-1 and category-2 stack permutations. Division and remainder
