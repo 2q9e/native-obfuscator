@@ -1720,22 +1720,23 @@ public final class IntegerVm {
      */
     private static String decoy(long key, int salt, boolean state) {
         long h = (key ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
-        String n = "vm_bar_i(" + Integer.toUnsignedString((int) (h >>> 40)) + "U)";
-        // Start shape varies per method; adding salt keeps successive decoys in one method on different shapes.
-        String pred = switch ((int) ((((key * 0xc2b2ae3d27d4eb4fL) >>> 5) + salt) % 10)) {
-            case 0 -> "(" + n + " * (" + n + " + 1U) & 1U) != 0U";
-            case 1 -> "(" + n + " * (" + n + " - 1U) & 1U) != 0U";
-            case 2 -> "((" + n + " ^ " + n + ") & 1U) != 0U";
-            case 3 -> "((" + n + " * " + n + " + " + n + ") & 1U) != 0U";
-            case 4 -> "((" + n + " * (" + n + " + 1U) * (" + n + " + 2U) * (" + n + " + 3U)) & 7U) != 0U";
-            case 5 -> "(" + n + " * (" + n + " + 1U) % 2U) != 0U";
-            case 6 -> "((" + n + " * (" + n + " + 1U) * (" + n + " + 1U)) & 1U) != 0U";
-            case 7 -> "((" + n + " * " + n + " - " + n + " * " + n + ") & 1U) != 0U";
-            case 8 -> "((" + n + " - " + n + ") & 1U) != 0U";
-            default -> "(((" + n + " * " + n + ") + (" + n + " * " + n + ")) & 1U) != 0U";
-        };
         String d1 = Integer.toUnsignedString((int) (h * 0x9e3779b9L) | 1) + "U";
         String d2 = Integer.toUnsignedString((int) (h >>> 12) | 1) + "U";
+        String d3 = Integer.toUnsignedString((int) (h >>> 20)) + "U";
+        String g = "vm_decoy[" + (h & 7) + "]";
+        // The predicate reads the running decoy state, which starts at zero and changes as earlier
+        // decoys fire, so it genuinely varies at run time instead of being a constant opaque
+        // predicate a solver folds to a dead branch. Either outcome only touches the isolated
+        // volatile sink the method result never reads, so the branch is behaviour-preserving
+        // whichever way it goes. The shape varies per method and per decoy by key and salt.
+        String pred = switch ((int) ((((key * 0xc2b2ae3d27d4eb4fL) >>> 5) + salt) % 6)) {
+            case 0 -> "(vm_bar_i(" + g + " * " + d1 + ") & 6U) >= 4U";
+            case 1 -> "((vm_bar_i(" + g + " + " + d2 + ") >> 3) & 5U) == 1U";
+            case 2 -> "(vm_bar_i((" + g + " ^ " + d3 + ") * " + d1 + ") & 12U) != 0U";
+            case 3 -> "((vm_bar_i(" + g + " * " + g + " + " + d2 + ") >> 2) & 3U) > 1U";
+            case 4 -> "(vm_bar_i(" + g + " - " + d1 + ") & 9U) == 8U";
+            default -> "((vm_bar_i(" + g + " | " + d3 + ") + " + d2 + ") & 7U) < 3U";
+        };
         String s = "vm_decoy[" + ((h >>> 8) & 7) + "]";
         String a = state ? "(" + s + " ^ (uint32_t)sp ^ (uint32_t)pc)" : s;
         String body = switch ((int) ((h >>> 2) & 3)) {

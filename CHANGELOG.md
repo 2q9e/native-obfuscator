@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Strengthen the interleaved VM decoy predicates. They were constant opaque predicates built from
+  textbook always-false parity identities (`n*(n+1) & 1`, `n ^ n`, products of consecutive
+  integers), on a barriered constant -- the exact shape a deobfuscator or SMT solver folds to a dead
+  branch on sight. Each predicate now reads the running decoy state (`vm_decoy`), which starts at
+  zero and changes as earlier decoys fire, so the branch genuinely varies at run time and does not
+  present as a constant predicate. The decoy sink stays isolated and write-only, so either branch
+  outcome is behaviour-preserving; the exact-match VM suite confirms output is unchanged across all
+  three modes, with and without rotated dispatch.
 - Decouple the anti-dump VM program key binding from string masking. The binding previously
   activated only when `--native-string-seed` was set alongside `--native-anti-debug-seed` and
   `--native-vm-lazy-decrypt`, because it piggybacked on the string key-fold path. It now activates
