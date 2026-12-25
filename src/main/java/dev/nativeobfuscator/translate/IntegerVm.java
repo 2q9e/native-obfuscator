@@ -1339,8 +1339,8 @@ public final class IntegerVm {
             case TO_BYTE -> "registers[destination] = " + toByteExpr("registers[lhs]") + "; break;";
             case TO_CHAR -> "registers[destination] = " + toCharExpr("registers[lhs]") + "; break;";
             case TO_SHORT -> "registers[destination] = " + toShortExpr("registers[lhs]") + "; break;";
-            case INT_TO_LONG -> "registers[destination] = (uint64_t)(int64_t)bits_i(registers[lhs]); break;";
-            case LONG_TO_INT -> "registers[destination] = (uint32_t)registers[lhs]; break;";
+            case INT_TO_LONG -> "registers[destination] = vm_bar_j((uint64_t)(int64_t)bits_i(registers[lhs])); break;";
+            case LONG_TO_INT -> "registers[destination] = vm_bar_i((uint32_t)registers[lhs]); break;";
             case RETURN -> returningInt(result, "registers[lhs]");
             case LONG_RETURN -> "return bits_j(registers[lhs]);";
             case FLOAT_RETURN -> "return bits_f(registers[lhs]);";
@@ -1524,8 +1524,8 @@ public final class IntegerVm {
             case LONG_UNSIGNED -> longBinary(involve("left >> (right & 63U)", true, mba, 4));
             case LONG_NEGATE -> "stack[sp - 1] = vm_bar_j(~stack[sp - 1]) + UINT64_C(1); break;";
             case LONG_COMPARE -> longBinary(longCompare());
-            case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
-            case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
+            case INT_TO_LONG -> "stack[sp - 1] = vm_bar_j((uint64_t)(int64_t)bits_i(stack[sp - 1])); break;";
+            case LONG_TO_INT -> "stack[sp - 1] = vm_bar_i((uint32_t)stack[sp - 1]); break;";
             case SWITCH -> switchDispatch("stack[--sp]", mba);
             default -> op.pops == 1
                 ? "stack[sp - 1] = " + floatingExpression(op, "stack[sp - 1]", null) + "; break;"

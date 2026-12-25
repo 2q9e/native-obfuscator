@@ -27,6 +27,11 @@
   over the full matrix of NaN, signalling NaN, `+0`/`-0`, denormals, `MIN`/`MAX` and both
   infinities matches the JVM across all three modes and multiple seeds; the VM suites,
   native-coverage, the six targets and the broad differential pass.
+- Route the virtualized widening and truncating conversions (`i2l`, `l2i`, `--native-vm-seed`)
+  through the same optimization barrier the other conversion and negate handlers already use, so
+  the sign-extend and truncation materialize as distinct operations instead of folding into
+  adjacent code. The transforms stay exact (the barrier is an identity); verified end-to-end over
+  `Long`/`int` edge values across all three modes and seeds alongside the VM suites.
 - Obfuscate the virtualized integer narrowing conversions (`i2b`, `i2c`, `i2s`,
   `--native-vm-seed`). The handlers emitted a readable `narrow_i(...)` helper call or a plain
   `& 65535` / `& 255` mask. They now shift the low byte or half-word to the top of the word
