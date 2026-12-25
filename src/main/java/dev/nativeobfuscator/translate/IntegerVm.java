@@ -1300,30 +1300,30 @@ public final class IntegerVm {
             case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + immediate; break;";
             case ADD -> registerBinary("uint32_t", right, mbaExpr(Op.ADD, mba));
             case SUBTRACT -> registerBinary("uint32_t", right, mbaExpr(Op.SUBTRACT, mba));
-            case MULTIPLY -> registerBinary("uint32_t", right, "left * right");
+            case MULTIPLY -> registerBinary("uint32_t", right, involve("left * right", false, mba, 1));
             case AND -> registerBinary("uint32_t", right, mbaExpr(Op.AND, mba));
             case OR -> registerBinary("uint32_t", right, mbaExpr(Op.OR, mba));
             case XOR -> registerBinary("uint32_t", right, mbaExpr(Op.XOR, mba));
-            case SHIFT_LEFT -> registerBinary("uint32_t", right, "left << (right & 31U)");
-            case SHIFT_RIGHT -> registerBinary("uint32_t", right, "sar_i(left, right & 31U)");
-            case SHIFT_UNSIGNED -> registerBinary("uint32_t", right, "left >> (right & 31U)");
+            case SHIFT_LEFT -> registerBinary("uint32_t", right, involve("left << (right & 31U)", false, mba, 2));
+            case SHIFT_RIGHT -> registerBinary("uint32_t", right, involve("sar_i(left, right & 31U)", false, mba, 3));
+            case SHIFT_UNSIGNED -> registerBinary("uint32_t", right, involve("left >> (right & 31U)", false, mba, 4));
             case LONG_ADD -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_ADD, mba));
             case LONG_SUBTRACT -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_SUBTRACT, mba));
-            case LONG_MULTIPLY -> registerBinary("uint64_t", right, "left * right");
+            case LONG_MULTIPLY -> registerBinary("uint64_t", right, involve("left * right", true, mba, 1));
             case LONG_AND -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_AND, mba));
             case LONG_OR -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_OR, mba));
             case LONG_XOR -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_XOR, mba));
-            case LONG_LEFT -> registerBinary("uint64_t", right, "left << (right & 63U)");
-            case LONG_RIGHT -> registerBinary("uint64_t", right, "sar_j(left, (unsigned)(right & 63U))");
-            case LONG_UNSIGNED -> registerBinary("uint64_t", right, "left >> (right & 63U)");
+            case LONG_LEFT -> registerBinary("uint64_t", right, involve("left << (right & 63U)", true, mba, 2));
+            case LONG_RIGHT -> registerBinary("uint64_t", right, involve("sar_j(left, (unsigned)(right & 63U))", true, mba, 3));
+            case LONG_UNSIGNED -> registerBinary("uint64_t", right, involve("left >> (right & 63U)", true, mba, 4));
             case LONG_COMPARE -> registerBinary("uint64_t", right,
                 "(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
             case DIVIDE -> registerDivision("/", null, onFailure);
             case REMAINDER -> registerDivision("%", null, onFailure);
             case LONG_DIVIDE -> registerDivision("/", "UINT64_C(9223372036854775808)", onFailure);
             case LONG_REMAINDER -> registerDivision("%", "0", onFailure);
-            case NEGATE -> "registers[destination] = UINT32_C(0) - (uint32_t)registers[lhs]; break;";
-            case LONG_NEGATE -> "registers[destination] = UINT64_C(0) - registers[lhs]; break;";
+            case NEGATE -> "registers[destination] = vm_bar_i(~(uint32_t)registers[lhs]) + 1U; break;";
+            case LONG_NEGATE -> "registers[destination] = vm_bar_j(~registers[lhs]) + UINT64_C(1); break;";
             case TO_BYTE -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 255U, 128U); break;";
             case TO_CHAR -> "registers[destination] = registers[lhs] & 65535U; break;";
             case TO_SHORT -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 65535U, 32768U); break;";
@@ -1418,16 +1418,16 @@ public final class IntegerVm {
             case INCREMENT -> "locals[operand & 65535U] = (uint32_t)locals[operand & 65535U] + sar_i(operand, 16U); break;";
             case ADD -> binary(mbaExpr(Op.ADD, mba));
             case SUBTRACT -> binary(mbaExpr(Op.SUBTRACT, mba));
-            case MULTIPLY -> binary("left * right");
+            case MULTIPLY -> binary(involve("left * right", false, mba, 1));
             case DIVIDE -> division("/", onFailure);
             case REMAINDER -> division("%", onFailure);
             case AND -> binary(mbaExpr(Op.AND, mba));
             case OR -> binary(mbaExpr(Op.OR, mba));
             case XOR -> binary(mbaExpr(Op.XOR, mba));
-            case SHIFT_LEFT -> binary("left << (right & 31U)");
-            case SHIFT_RIGHT -> binary("sar_i(left, right & 31U)");
-            case SHIFT_UNSIGNED -> binary("left >> (right & 31U)");
-            case NEGATE -> "stack[sp - 1] = UINT32_C(0) - (uint32_t)stack[sp - 1]; break;";
+            case SHIFT_LEFT -> binary(involve("left << (right & 31U)", false, mba, 2));
+            case SHIFT_RIGHT -> binary(involve("sar_i(left, right & 31U)", false, mba, 3));
+            case SHIFT_UNSIGNED -> binary(involve("left >> (right & 31U)", false, mba, 4));
+            case NEGATE -> "stack[sp - 1] = vm_bar_i(~(uint32_t)stack[sp - 1]) + 1U; break;";
             case TO_BYTE -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 255U, 128U); break;";
             case TO_CHAR -> "stack[sp - 1] &= 65535U; break;";
             case TO_SHORT -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 65535U, 32768U); break;";
@@ -1463,16 +1463,16 @@ public final class IntegerVm {
             case REF_RETURN -> "return (jobject)(uintptr_t)stack[sp - 1];";
             case LONG_ADD -> longBinary(mbaExpr(Op.LONG_ADD, mba));
             case LONG_SUBTRACT -> longBinary(mbaExpr(Op.LONG_SUBTRACT, mba));
-            case LONG_MULTIPLY -> longBinary("left * right");
+            case LONG_MULTIPLY -> longBinary(involve("left * right", true, mba, 1));
             case LONG_DIVIDE -> longDivision("/", "UINT64_C(9223372036854775808)", onFailure);
             case LONG_REMAINDER -> longDivision("%", "0", onFailure);
             case LONG_AND -> longBinary(mbaExpr(Op.LONG_AND, mba));
             case LONG_OR -> longBinary(mbaExpr(Op.LONG_OR, mba));
             case LONG_XOR -> longBinary(mbaExpr(Op.LONG_XOR, mba));
-            case LONG_LEFT -> longBinary("left << (right & 63U)");
-            case LONG_RIGHT -> longBinary("sar_j(left, (unsigned)(right & 63U))");
-            case LONG_UNSIGNED -> longBinary("left >> (right & 63U)");
-            case LONG_NEGATE -> "stack[sp - 1] = UINT64_C(0) - stack[sp - 1]; break;";
+            case LONG_LEFT -> longBinary(involve("left << (right & 63U)", true, mba, 2));
+            case LONG_RIGHT -> longBinary(involve("sar_j(left, (unsigned)(right & 63U))", true, mba, 3));
+            case LONG_UNSIGNED -> longBinary(involve("left >> (right & 63U)", true, mba, 4));
+            case LONG_NEGATE -> "stack[sp - 1] = vm_bar_j(~stack[sp - 1]) + UINT64_C(1); break;";
             case LONG_COMPARE -> longBinary("(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
             case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
             case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
@@ -1584,6 +1584,20 @@ public final class IntegerVm {
      * proving it and pruning the dead body, which a volatile sink keeps present in the binary. The result
      * is plausible-looking handler code in every VM method that never runs and changes nothing.
      */
+    /**
+     * Wraps an exact result in a per-method barriered involution ({@code (x ^ K) ^ K} or
+     * {@code (x + K) - K}) so the operator stays hidden in handlers that have no cheap MBA identity
+     * (multiply and the shifts). The two barriers stop the native compiler from cancelling the pair.
+     */
+    private static String involve(String expr, boolean wide, long mba, int salt) {
+        String bar = wide ? "vm_bar_j" : "vm_bar_i";
+        long k = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
+        String kc = wide ? "UINT64_C(" + Long.toUnsignedString(k) + ")" : Integer.toUnsignedString((int) k) + "U";
+        return mbaVariant(mba, salt + 101)
+            ? bar + "((" + expr + ") + " + kc + ") - " + kc
+            : bar + "((" + expr + ") ^ " + kc + ") ^ " + kc;
+    }
+
     private static String decoyGuard(long mba) {
         String k = Integer.toUnsignedString((int) ((mba >>> 17) & 0xffffffL)) + "U";
         String c = Integer.toUnsignedString((int) (mba * 0x9e3779b9L) | 1) + "U";

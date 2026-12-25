@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Broaden the virtualized-handler obfuscation (`--native-vm-seed`) to the negate,
+  multiply and shift handlers in both VMs. Negate becomes `~x + 1`, and multiply and
+  the shifts are wrapped in a per-method barriered involution (`(x ^ K) ^ K` or
+  `(x + K) - K`), so the handlers that have no cheap MBA identity also stop reading as
+  their operators. Exact and verified across the VM suites and all six targets.
 - Add an opaque-predicate decoy to every virtualized method (`--native-vm-seed`): an
   always-false `n * (n + 1)` guard, double-barriered so the native compiler cannot
   prove it and prune the branch, over dead work on a volatile sink. Each VM method
