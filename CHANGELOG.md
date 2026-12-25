@@ -22,8 +22,9 @@
   the branch instead of proving it dead. Shape, constants and dead body are all drawn
   from the key, and a decoy is attached to roughly one in three handlers as well as the
   method entry, so no two decoys share a signature and the class cannot be filtered by
-  one pattern or sink. Verified to survive `-O2` on all six targets and to leave the
-  VM output unchanged across the suites.
+  one pattern or sink. Decoys placed inside the dispatch loop also fold the live `sp` and
+  `pc` into their dead bodies, so they read like real handler work. Verified to survive
+  `-O2` on all six targets and to leave the VM output unchanged across the suites.
 - Harden the code-virtualization handlers (`--native-vm-seed`) with mixed
   boolean-arithmetic (MBA) rewriting. Each add, subtract and and/or/xor handler, in
   both the stack and register VMs, is emitted as an MBA identity that is exact over

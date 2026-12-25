@@ -1021,7 +1021,7 @@ public final class IntegerVm {
             local += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
-        code.append(decoy(mba, 0)).append(decoy(mba, 1));
+        code.append(decoy(mba, 0, false)).append(decoy(mba, 1, false));
         code.append("""
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
             """);
@@ -1044,7 +1044,7 @@ public final class IntegerVm {
                 default -> registerDispatch(op, signature.result(), onFailure, "registers[rhs]", mba);
             };
             handlerDispatch.appendHandler(code, tags[op.ordinal()]);
-            if (decoyAt(mba, op.ordinal())) code.append(decoy(mba, op.ordinal() + 7));
+            if (decoyAt(mba, op.ordinal())) code.append(decoy(mba, op.ordinal() + 7, false));
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
@@ -1176,7 +1176,7 @@ public final class IntegerVm {
             slot += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
-        code.append(decoy(mba, 0)).append(decoy(mba, 1));
+        code.append(decoy(mba, 0, false)).append(decoy(mba, 1, false));
         code.append("""
                 unsigned sp = 0;
                 for (unsigned pc = 0; pc < sizeof program / sizeof program[0];) {
@@ -1198,7 +1198,7 @@ public final class IntegerVm {
             Op op = ops[n];
             if (!used.contains(op)) continue;
             handlerDispatch.appendHandler(code, tags[n]);
-            if (decoyAt(mba, n)) code.append(decoy(mba, n + 7));
+            if (decoyAt(mba, n)) code.append(decoy(mba, n + 7, true));
             if (op.stackPermutation()) {
                 int maximum = stack - Math.max(0, op.pushes - op.pops);
                 if (maximum < op.pops) throw new IllegalStateException("Permutation exceeds verified VM stack");
@@ -1620,9 +1620,11 @@ public final class IntegerVm {
      * multiple of eight, a value xored with itself is zero -- all exact under 32-bit wraparound. The
      * guarded body writes a volatile sink so the branch is never pruned at link time. The predicate shape,
      * its constant and the body are all drawn from the key, so no two decoys share a shape and the class
-     * cannot be filtered by a single signature or sink expression.
+     * cannot be filtered by a single signature or sink expression. When {@code state} is set (decoys placed
+     * inside the dispatch loop) the dead body also folds in the live {@code sp} and {@code pc}, so it reads
+     * like real handler work; the branch still never runs, so those reads change nothing.
      */
-    private static String decoy(long key, int salt) {
+    private static String decoy(long key, int salt, boolean state) {
         long h = (key ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
         String n = "vm_bar_i(" + Integer.toUnsignedString((int) (h >>> 40)) + "U)";
         // Start shape varies per method; adding salt keeps successive decoys in one method on different shapes.
@@ -1637,11 +1639,12 @@ public final class IntegerVm {
         String d1 = Integer.toUnsignedString((int) (h * 0x9e3779b9L) | 1) + "U";
         String d2 = Integer.toUnsignedString((int) (h >>> 12) | 1) + "U";
         String s = "vm_decoy[" + ((h >>> 8) & 7) + "]";
+        String a = state ? "(" + s + " ^ (uint32_t)sp ^ (uint32_t)pc)" : s;
         String body = switch ((int) ((h >>> 2) & 3)) {
-            case 0 -> s + " += vm_bar_i(" + s + " ^ " + d1 + ") * " + d2;
-            case 1 -> s + " ^= vm_bar_i(" + s + " + " + d1 + ") - " + d2;
-            case 2 -> s + " = vm_bar_i(" + s + " * " + d1 + ") ^ " + d2;
-            default -> s + " -= vm_bar_i(" + s + " | " + d1 + ") + " + d2;
+            case 0 -> s + " += vm_bar_i(" + a + " ^ " + d1 + ") * " + d2;
+            case 1 -> s + " ^= vm_bar_i(" + a + " + " + d1 + ") - " + d2;
+            case 2 -> s + " = vm_bar_i(" + a + " * " + d1 + ") ^ " + d2;
+            default -> s + " -= vm_bar_i(" + a + " | " + d1 + ") + " + d2;
         };
         return "        if (" + pred + ") " + body + ";\n";
     }
