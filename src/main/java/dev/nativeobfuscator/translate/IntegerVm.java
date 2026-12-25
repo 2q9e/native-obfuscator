@@ -1628,13 +1628,17 @@ public final class IntegerVm {
         long h = (key ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
         String n = "vm_bar_i(" + Integer.toUnsignedString((int) (h >>> 40)) + "U)";
         // Start shape varies per method; adding salt keeps successive decoys in one method on different shapes.
-        String pred = switch ((int) ((((key * 0xc2b2ae3d27d4eb4fL) >>> 5) + salt) % 6)) {
+        String pred = switch ((int) ((((key * 0xc2b2ae3d27d4eb4fL) >>> 5) + salt) % 10)) {
             case 0 -> "(" + n + " * (" + n + " + 1U) & 1U) != 0U";
             case 1 -> "(" + n + " * (" + n + " - 1U) & 1U) != 0U";
             case 2 -> "((" + n + " ^ " + n + ") & 1U) != 0U";
             case 3 -> "((" + n + " * " + n + " + " + n + ") & 1U) != 0U";
             case 4 -> "((" + n + " * (" + n + " + 1U) * (" + n + " + 2U) * (" + n + " + 3U)) & 7U) != 0U";
-            default -> "(" + n + " * (" + n + " + 1U) % 2U) != 0U";
+            case 5 -> "(" + n + " * (" + n + " + 1U) % 2U) != 0U";
+            case 6 -> "((" + n + " * (" + n + " + 1U) * (" + n + " + 1U)) & 1U) != 0U";
+            case 7 -> "((" + n + " * " + n + " - " + n + " * " + n + ") & 1U) != 0U";
+            case 8 -> "((" + n + " - " + n + ") & 1U) != 0U";
+            default -> "(((" + n + " * " + n + ") + (" + n + " * " + n + ")) & 1U) != 0U";
         };
         String d1 = Integer.toUnsignedString((int) (h * 0x9e3779b9L) | 1) + "U";
         String d2 = Integer.toUnsignedString((int) (h >>> 12) | 1) + "U";
