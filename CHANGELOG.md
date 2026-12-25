@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Obfuscate the virtualized floating-point comparisons (`fcmpl`, `fcmpg`, `dcmpl`, `dcmpg`,
+  `--native-vm-seed`). The handler emitted a readable `a < b ? -1 : a > b ? 1 : a == b ? 0 : ...`
+  ladder that names the three-way compare and its unordered fallback directly. The ordered
+  result is now the barriered difference of the greater-than and less-than predicates
+  (`vm_bar_i((jint)(a > b) - (jint)(a < b))`), which is `-1`, `1` or `0` for every ordered pair
+  and `0` for `+0` vs `-0`; a NaN on either side is detected by self-inequality and overrides to
+  the unordered fallback. This keeps the exact IEEE semantics — including NaN ordering and signed
+  zero — without any sign-bit reinterpretation that would mishandle them, completing the
+  comparison hiding alongside the integer and long work. Verified: an exhaustive end-to-end check
+  over the full matrix of NaN, signalling NaN, `+0`/`-0`, denormals, `MIN`/`MAX` and both
+  infinities matches the JVM across all three modes and multiple seeds; the VM suites,
+  native-coverage, the six targets and the broad differential pass.
 - Obfuscate the virtualized integer narrowing conversions (`i2b`, `i2c`, `i2s`,
   `--native-vm-seed`). The handlers emitted a readable `narrow_i(...)` helper call or a plain
   `& 65535` / `& 255` mask. They now shift the low byte or half-word to the top of the word

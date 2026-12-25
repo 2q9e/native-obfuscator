@@ -1585,9 +1585,16 @@ public final class IntegerVm {
         };
     }
 
+    // fcmpl/fcmpg without the readable "< ? -1 : > ? 1 : == ? 0 : fallback" ladder. The ordered
+    // result is the barriered difference of the greater-than and less-than predicates, which is
+    // -1, 1 or 0 for every ordered pair and 0 for +0 vs -0 (IEEE equal); a NaN on either side is
+    // detected by self-inequality and overrides to the unordered fallback (+1 for g, -1 for l).
+    // This keeps the exact IEEE comparison semantics, including NaN and signed zero, without any
+    // sign-bit reinterpretation that would mishandle them.
     private static String floatingComparison(String left, String right, boolean unorderedGreat) {
-        return "(uint32_t)(" + left + " < " + right + " ? -1 : " + left + " > " + right + " ? 1 : "
-            + left + " == " + right + " ? 0 : " + (unorderedGreat ? "1" : "-1") + ")";
+        String ordered = "vm_bar_i((uint32_t)((jint)(" + left + " > " + right + ") - (jint)(" + left + " < " + right + ")))";
+        String unordered = "(" + left + " != " + left + ") | (" + right + " != " + right + ")";
+        return "(uint32_t)((" + unordered + ") ? " + (unorderedGreat ? "1" : "-1") + " : (jint)" + ordered + ")";
     }
 
     private static String branch(String operator, boolean pair, String target) {
