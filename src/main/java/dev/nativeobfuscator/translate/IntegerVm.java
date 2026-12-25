@@ -1706,17 +1706,17 @@ public final class IntegerVm {
     }
 
     /**
-     * Emits one opaque-predicate decoy: an {@code if} whose condition is false for every input, but whose
-     * falsity the native compiler cannot prove. Each predicate reads two or more independent
-     * {@code vm_bar_i} barriers that all return the same value at run time. The compiler sees unrelated
-     * opaque values and keeps the branch; at run time the equal values make the condition one of the
-     * always-false identities -- consecutive integers multiply to an even number, four consecutive to a
-     * multiple of eight, a value xored with itself is zero -- all exact under 32-bit wraparound. The
-     * guarded body writes a volatile sink so the branch is never pruned at link time. The predicate shape,
-     * its constant and the body are all drawn from the key, so no two decoys share a shape and the class
-     * cannot be filtered by a single signature or sink expression. When {@code state} is set (decoys placed
-     * inside the dispatch loop) the dead body also folds in the live {@code sp} and {@code pc}, so it reads
-     * like real handler work; the branch still never runs, so those reads change nothing.
+     * Emits one decoy: an {@code if} interleaved between handlers whose condition reads the running decoy
+     * state ({@code vm_decoy}), which starts at zero and changes as earlier decoys fire, so the branch
+     * genuinely varies at run time instead of being a constant opaque predicate a native compiler or an
+     * SMT solver folds to a dead branch on sight. Both the guarded body and the sink it writes live in
+     * {@code vm_decoy}, a volatile array declared {@code __attribute__((unused))} that the method result
+     * never reads: the volatile write stops link-time pruning, and because nothing observes the array
+     * either outcome of the branch is behaviour-preserving, which frees the predicate to be a real-looking
+     * condition rather than a disguised constant. The predicate shape, its constants and the body are all
+     * drawn from the key, so no two decoys share a shape and the class cannot be filtered by one signature.
+     * When {@code state} is set (decoys placed inside the dispatch loop) the body also folds in the live
+     * {@code sp} and {@code pc}, so it reads like real handler work; it still only touches the sink.
      */
     private static String decoy(long key, int salt, boolean state) {
         long h = (key ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
