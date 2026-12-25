@@ -22,8 +22,8 @@
   boolean-arithmetic (MBA) rewriting. Each add, subtract and and/or/xor handler, in
   both the stack and register VMs, is emitted as an MBA identity that is exact over
   fixed-width two's-complement integers but no longer reads as its operator (for
-  example `a + b` becomes `(a ^ b) + 2*(a & b)`), with the form chosen per method
-  from the seed so every build differs. Each intermediate passes through an inline
+  example `a + b` becomes `(a ^ b) + 2*(a & b)`), with one of three exact forms per
+  operator chosen per method from the seed so every build differs. Each intermediate passes through an inline
   `asm volatile` barrier so the native compiler cannot fold the identity back:
   verified at `-O2` that an add stays `eor`/`and`/`add` instead of a single `add`.
   Semantics are unchanged — the stack, register and dual VM numeric, array,
