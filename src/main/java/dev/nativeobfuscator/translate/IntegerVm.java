@@ -1003,7 +1003,7 @@ public final class IntegerVm {
         code.append("    };\n");
         encoding.appendCipherState(code);
         emitSwitches(code, program.switches(), mba);
-        code.append(exceptions.tables(program.instructions().size()));
+        code.append(exceptions.tables(program.instructions().size(), mba));
         appendConstants(code, program.constants(), mba);
         code.append("    ").append(wide ? "uint64_t" : "uint32_t").append(" registers[").append(capacity).append("];\n");
         if (members.present()) code.append(members.setup(signature.instance()));
@@ -1052,7 +1052,7 @@ public final class IntegerVm {
                 .append('\n');
         }
         return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
-            "registers[" + locals + "]", ""));
+            "registers[" + locals + "]", "", mba));
     }
 
     private static String emitDual(String symbol, String stack, String registers, Signature signature) {
@@ -1153,7 +1153,7 @@ public final class IntegerVm {
         code.append("    };\n");
         encoding.appendCipherState(code);
         emitSwitches(code, program.switches(), mba);
-        code.append(exceptions.tables(program.instructions().size()));
+        code.append(exceptions.tables(program.instructions().size(), mba));
         appendConstants(code, program.constants(), mba);
         code.append("    ").append(word).append(" stack[").append(Math.max(1, stack)).append("], locals[")
             .append(Math.max(1, locals)).append("];\n");
@@ -1220,7 +1220,7 @@ public final class IntegerVm {
             code.append("            break;\n        }\n");
         }
         return finishInterpreter(code, handlerDispatch, uncaught,
-            exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;"));
+            exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;", mba));
     }
 
     private static int stackTagIndex(Instruction instruction, int ordinaryTags) {

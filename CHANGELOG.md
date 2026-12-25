@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Mask the virtualized exception tables (`--native-vm-seed`): the handler target program
+  counters, the per-instruction try-region map and the caught-type matcher were emitted in
+  the clear, exposing the try/catch control-flow structure and which exception types each
+  region handles. Each is now stored xored with a per-method keystream and decrypted in the
+  exception dispatcher from the runtime program counter, table offset and route index; the
+  region map is emitted densely so a masked zero still reads as "no handler". Verified
+  across the VM suites (including the exception suite and nested/rethrow fixtures),
+  native-coverage, a virtualizable multi-catch fixture across all three modes and four
+  seeds, and all six targets.
+- Mask the virtualized switch tables (`--native-vm-seed`): the case keys, case targets
+  and per-table fallback targets are no longer emitted in the clear, so a virtualized
+  `tableswitch`/`lookupswitch` stops exposing the values it compares and its control-flow
+  structure. Each is stored xored with a per-method keystream and decrypted in the
+  dispatcher from the runtime row/table index; the binary search still orders by the
+  decrypted keys. Verified across the VM suites, native-coverage, a dense and sparse
+  switch fixture across all three modes and four seeds, and all six targets.
+- Mask the virtualized long and double constant pool (`--native-vm-seed`): the 64-bit
+  constant pool was emitted in the clear, so every `long`/`double` literal a virtualized
+  method used was readable in the binary. Each slot is now stored xored with a per-method
+  keystream value and decrypted at the load handlers from the runtime slot index, which
+  the native compiler cannot fold. Verified across the VM suites, native-coverage, a
+  long/double-constant fixture across five seeds in dual mode, and all six targets.
 - Give the MBA handler rewrites varying depth (`--native-vm-seed`): about half of the
   `&`/`|`/`^` leaf terms are expanded one identity level deeper (for example `a & b`
   becomes `(a | b) - (a ^ b)`), chosen from the key, so a handler is no longer a single

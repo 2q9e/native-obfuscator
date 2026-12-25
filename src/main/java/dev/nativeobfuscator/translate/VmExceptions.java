@@ -85,20 +85,44 @@ final class VmExceptions {
         return new VmExceptions(movedSites, movedRoutes);
     }
 
-    String tables(int programSize) {
+    // Per-method masks for the exception tables so handler targets, the try-region map and the
+    // caught-type matcher are not readable in the clear. The dispatcher decrypts with the runtime
+    // program counter, table offset and route index, which the native compiler cannot fold.
+    static int siteK(long mba)    { return (int) ((mba * 0x9e3779b1L) | 1L); }
+    static int siteC(long mba)    { return (int) (mba >>> 13); }
+    static int targetK(long mba)  { return (int) ((mba * 0x85ebca77L) | 1L); }
+    static int targetC(long mba)  { return (int) (mba >>> 29); }
+    static int matcherK(long mba) { return (int) ((mba * 0xc2b2ae3dL) | 1L); }
+    static int matcherC(long mba) { return (int) (mba >>> 17); }
+
+    static String maskExpr(int k, int c, String index) {
+        return "UINT32_C(" + Integer.toUnsignedString(k) + ") * " + index + " ^ UINT32_C(" + Integer.toUnsignedString(c) + ")";
+    }
+
+    String tables(int programSize, long mba) {
         if (!present()) return "";
+        int sk = siteK(mba), sc = siteC(mba), tk = targetK(mba), tc = targetC(mba), mk = matcherK(mba), mc = matcherC(mba);
         var code = new StringBuilder("    static const uint16_t exception_sites[").append(programSize).append("] = {\n");
-        sites.forEach((pc, route) -> code.append("        [").append(pc).append("] = ").append(route + 1).append(",\n"));
+        for (int pc = 0; pc < programSize; pc++) {
+            int route = sites.getOrDefault(pc, -1);
+            int value = route < 0 ? 0 : route + 1;
+            code.append("        ").append((value ^ (sk * (pc + 1) ^ sc)) & 0xFFFF).append(",\n");
+        }
         code.append("    };\n    static const uint32_t exception_routes[][3] = {\n");
-        int offset = 0;
+        int offset = 0, r = 0;
         for (var route : routes) {
-            code.append("        {").append(route.matcher()).append(", ").append(offset).append(", ")
-                .append(route.targets().length).append("},\n");
+            code.append("        {UINT32_C(").append(Integer.toUnsignedString(route.matcher() ^ (mk * (r + 1) ^ mc)))
+                .append("), ").append(offset).append(", ").append(route.targets().length).append("},\n");
             offset += route.targets().length;
+            r++;
         }
         code.append("    };\n    static const uint16_t exception_targets[] = {\n");
+        int row = 0;
         for (var route : routes)
-            for (int target : route.targets()) code.append("        ").append(target).append(",\n");
+            for (int target : route.targets()) {
+                code.append("        ").append((target ^ (tk * (row + 1) ^ tc)) & 0xFFFF).append(",\n");
+                row++;
+            }
         return code.append("    };\n").toString();
     }
 
@@ -106,18 +130,19 @@ final class VmExceptions {
         return present() ? "goto vm_exception;" : uncaught;
     }
 
-    String dispatch(VmMembers members, VmArrays arrays, String uncaught, String destination, String depth) {
+    String dispatch(VmMembers members, VmArrays arrays, String uncaught, String destination, String depth, long mba) {
         if (!present()) return "";
         return """
                     continue;
                 vm_exception: {
                     if (!(*env)->ExceptionCheck(env)) goto invalid_vm;
-                    unsigned binding = exception_sites[fault_pc];
+                    unsigned binding = (uint16_t)(exception_sites[fault_pc] ^ (%6$s));
                     if (binding == 0) { %1$s }
                     jthrowable caught = (*env)->ExceptionOccurred(env);
                     if (caught == NULL) { %1$s }
                     (*env)->ExceptionClear(env);
                     const uint32_t *route = exception_routes[binding - 1];
+                    uint32_t matcher = route[0] ^ (%7$s);
                     uint64_t match = (uint64_t)(uintptr_t)caught;
                     if (!%2$s) { %1$s }
                     jint handler = bits_i((uint32_t)match);
@@ -125,12 +150,16 @@ final class VmExceptions {
                         (*env)->Throw(env, caught);
                         %1$s
                     }
-                    pc = exception_targets[route[1] + (uint32_t)handler];
+                    uint32_t target_index = route[1] + (uint32_t)handler;
+                    pc = (uint16_t)(exception_targets[target_index] ^ (%8$s));
                     %3$s = (uint64_t)(uintptr_t)caught;
                     %4$s
                     %5$s
                 }
-            """.formatted(uncaught, members.catchCall("&match", "route[0]"), destination,
-            arrays.trackResult(destination), depth);
+            """.formatted(uncaught, members.catchCall("&match", "matcher"), destination,
+            arrays.trackResult(destination), depth,
+            maskExpr(siteK(mba), siteC(mba), "(fault_pc + 1U)"),
+            maskExpr(matcherK(mba), matcherC(mba), "binding"),
+            maskExpr(targetK(mba), targetC(mba), "(target_index + 1U)"));
     }
 }
