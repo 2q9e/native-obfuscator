@@ -149,6 +149,9 @@ final class ProtectionOptions {
         Long antiVmSeed = ConfigOptions.unsignedOption(options, "--native-anti-vm-seed");
         if (antiVmSeed != null && antiDebugSeed == null)
             throw new IllegalArgumentException("--native-anti-vm-seed requires --native-anti-debug-seed");
+        Long antiDumpSeed = ConfigOptions.unsignedOption(options, "--native-anti-dump-seed");
+        if (antiDumpSeed != null && antiDebugSeed == null)
+            throw new IllegalArgumentException("--native-anti-dump-seed requires --native-anti-debug-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
@@ -202,7 +205,7 @@ final class ProtectionOptions {
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
-            applicationProfile, antiDebugSeed, antiVmSeed);
+            applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

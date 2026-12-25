@@ -76,7 +76,7 @@ public final class AntiDebug {
     }
 
     /** Shared detection support appended to the generated C prelude. */
-    public static String support(long seed, String id, boolean foldStringKeys, Long antiVmSeed) {
+    public static String support(long seed, String id, boolean foldStringKeys, Long antiVmSeed, Long antiDumpSeed) {
         String name = probe(seed, id);
         String vmBlock = antiVmSeed == null
             ? "            NAME_GATED static int NAME_vm(void) { return 0; }\n"
@@ -176,6 +176,101 @@ public final class AntiDebug {
                 int verdict = score >= 3 ? 1 : 0;
                 atomic_store_explicit(&NAME_vm_cache, verdict, memory_order_relaxed);
                 return verdict;
+            }
+            """;
+        String dumpCall = antiDumpSeed == null ? "" : "NAME_antidump();";
+        String dumpBlock = antiDumpSeed == null ? "" : """
+            #if defined(__linux__)
+            #ifndef PROT_READ
+            #define PROT_READ 0x1
+            #endif
+            #ifndef PROT_WRITE
+            #define PROT_WRITE 0x2
+            #endif
+            extern int mprotect(void *, unsigned long, int);
+            struct NAME_phdr { uint32_t p_type; uint32_t p_flags; uint64_t p_offset; uint64_t p_vaddr;
+                               uint64_t p_paddr; uint64_t p_filesz; uint64_t p_memsz; uint64_t p_align; };
+            struct NAME_dlpi { uintptr_t dlpi_addr; const char *dlpi_name; const void *dlpi_phdr; uint16_t dlpi_phnum; };
+            struct NAME_baseq { uintptr_t target; uintptr_t base; uint32_t prot; int exec; };
+            extern int dl_iterate_phdr(int (*)(struct NAME_dlpi *, unsigned long, void *), void *);
+            static int NAME_base_cb(struct NAME_dlpi *info, unsigned long size, void *data) {
+                (void)size;
+                struct NAME_baseq *q = (struct NAME_baseq *)data;
+                const struct NAME_phdr *ph = (const struct NAME_phdr *)info->dlpi_phdr;
+                int mine = 0;
+                for (uint16_t i = 0; i < info->dlpi_phnum; i++)
+                    if (ph[i].p_type == 1u) {               /* PT_LOAD */
+                        uintptr_t start = info->dlpi_addr + ph[i].p_vaddr;
+                        if (q->target >= start && q->target < start + ph[i].p_memsz) { mine = 1; break; }
+                    }
+                if (!mine) return 0;
+                q->base = info->dlpi_addr;
+                /* Record the flags of the segment that maps the ELF header (file offset 0): restore
+                   them exactly after the edit, and leave the header untouched if that segment is
+                   executable, so we never drop execute permission on a page that also holds code. */
+                for (uint16_t i = 0; i < info->dlpi_phnum; i++)
+                    if (ph[i].p_type == 1u && ph[i].p_offset == 0u) {
+                        uint32_t f = ph[i].p_flags;         /* PF_X=1, PF_W=2, PF_R=4 */
+                        q->exec = (f & 1u) ? 1 : 0;
+                        q->prot = ((f & 4u) ? PROT_READ : 0) | ((f & 2u) ? PROT_WRITE : 0);
+                    }
+                return 1;
+            }
+            #endif
+            /* Anti-dump hardening, run once at start-up (enabled with --native-anti-dump-seed). It
+               denies the usual acquisition paths and spoils what a reconstructor would rebuild from,
+               while the payload it would recover is already native, virtualized and encrypted. It is
+               NAME_GATED, so the self-scan, the monitor and the seal protect it like the other checks. */
+            NAME_GATED static void NAME_antidump(void) {
+            #if defined(__linux__)
+                /* No usable core dump (prctl dumpable is already cleared by NAME_harden, which also
+                   gates /proc/self/mem and process_vm_readv for non-root); cap the core size too. */
+                uint64_t rlim[2] = { 0, 0 };
+                syscall(SYS_prlimit64, 0, 4, rlim, (void *)0);     /* RLIMIT_CORE = 0 */
+                /* Scramble runtime-unused fields of our own in-memory ELF header: the section-header
+                   table and e_ident padding are never read after loading, so a memory dump cannot be
+                   carved into a section-annotated image. Program headers and the dynamic segment are
+                   left intact, so the loader, dl_iterate_phdr and stack unwinding keep working. */
+                struct NAME_baseq q;
+                q.target = (uintptr_t)(const void *)&NAME_antidump;
+                q.base = 0;
+                q.prot = PROT_READ;
+                q.exec = 1;
+                dl_iterate_phdr(NAME_base_cb, &q);
+                if (q.base != 0 && !q.exec) {           /* only a non-executable header page is safe to edit */
+                    unsigned char *base = (unsigned char *)q.base;
+                    int prot = q.prot ? (int)q.prot : PROT_READ;
+                    if (base[0] == 0x7f && base[1] == 'E' && base[2] == 'L' && base[3] == 'F'
+                            && mprotect(base, 64, PROT_READ | PROT_WRITE) == 0) {
+                        memset(base + 9, 0, 7);        /* e_ident padding (EI_PAD) */
+                        memset(base + 0x28, 0, 8);     /* e_shoff */
+                        memset(base + 0x3a, 0, 6);     /* e_shentsize, e_shnum, e_shstrndx */
+                        mprotect(base, 64, prot);      /* restore the segment's original protection */
+                    }
+                }
+            #elif defined(_WIN32)
+                /* Erase the DOS stub of our own mapped image (e_lfanew at 0x3c is preserved, so the
+                   loaded module stays usable) to break MZ-signature carving of a memory dump. */
+                HMODULE self = NULL;
+                if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)(const void *)&NAME_antidump, &self) && self != NULL) {
+                    unsigned char *base = (unsigned char *)self;
+                    DWORD old;
+                    if (base[0] == 'M' && base[1] == 'Z'
+                            && VirtualProtect(base, 0x3c, PAGE_READWRITE, &old)) {
+                        memset(base, 0, 0x3c);
+                        VirtualProtect(base, 0x3c, old, &old);
+                    }
+                }
+            #elif defined(__APPLE__) && defined(__MACH__)
+                /* The Mach-O header is in a read-only, ad-hoc-signed __TEXT segment, so it cannot be
+                   scrambled without breaking the signature; deny the core dump instead. */
+                struct rlimit rl;
+                rl.rlim_cur = 0;
+                rl.rlim_max = 0;
+                setrlimit(RLIMIT_CORE, &rl);
+            #endif
             }
             """;
         return (("""
@@ -612,10 +707,12 @@ __NAME_VM_BLOCK__
             static void NAME_spawn(void) { }
             #endif
 
+__NAME_ANTIDUMP_BLOCK__
             static void NAME_start(void) {
                 int expected = 0;
                 if (atomic_compare_exchange_strong(&NAME_init, &expected, 1)) {
                     NAME_harden();
+                    __NAME_ANTIDUMP_CALL__
                     NAME_snapshot();
                     if (NAME_detect() || NAME_integrity()) atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
                     NAME_spawn();
@@ -678,7 +775,10 @@ __NAME_VM_BLOCK__
                 }
                 return NAME_fold[i & 7u];
             }
-            """)).replace("__NAME_VM_BLOCK__", vmBlock).replace("NAME", name);
+            """)).replace("__NAME_VM_BLOCK__", vmBlock)
+                .replace("__NAME_ANTIDUMP_BLOCK__", dumpBlock)
+                .replace("__NAME_ANTIDUMP_CALL__", dumpCall)
+                .replace("NAME", name);
     }
 
     /** Inserts the entry guard into the generated C for the registered entry {@code symbol}. */

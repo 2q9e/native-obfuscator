@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Add `--native-anti-dump-seed` to harden the protected native library against
+  memory dumping. It extends the anti-debug enforcer (and requires
+  `--native-anti-debug-seed`), running once at start-up through the shared, sealed,
+  self-scanned code path, so a static patch of the routine is caught by the
+  integrity check. It layers three defences. It denies acquisition: core dumps are
+  disabled (`RLIMIT_CORE`, plus the `PR_SET_DUMPABLE` clear anti-debug already
+  applies, which also blocks `/proc/self/mem` and `process_vm_readv` for non-root;
+  ptrace-based dumps are already caught by the tracer check). It spoils
+  reconstruction: the runtime-unused fields of the in-memory ELF header — the
+  section-header table and `e_ident` padding (on Windows the DOS stub, preserving
+  `e_lfanew`) — are scrambled, so a carved dump has no section map to rebuild from,
+  which is the step the dump-repair tools (Scylla, PE-sieve) depend on and never do
+  perfectly. And the payload a dump would recover is already native, virtualized and
+  string-encrypted, which per published analysis is never restored to its original
+  form. The ELF scramble restores the segment's exact original protection and only
+  touches a non-executable header page, so it never drops execute permission on
+  code; it is skipped where the header shares a page with code. macOS denies the
+  core dump only, since its Mach-O header is read-only and ad-hoc-signed. The x86/PE
+  and macOS paths are cross-compiled and statically verified on a Linux host; the
+  no-crash clean run and the header scramble itself are verified on aarch64 Linux.
 - Add `--native-anti-vm-seed` to abort when the protected program runs inside a
   virtual machine or sandbox. It extends the anti-debug enforcer (and requires
   `--native-anti-debug-seed`), so the detectors share its kill path, background

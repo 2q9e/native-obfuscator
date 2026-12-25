@@ -381,6 +381,23 @@ limited to 1 MiB and must omit document type declarations.
   for unusual hardware; like the integrity seal, the x86 and non-Linux paths are
   statically verified from a Linux host and should be validated on the real target.
   JSON key is `nativeAntiVmSeed`.
+- `--native-anti-dump-seed 42` hardens the native library against memory dumping and
+  requires `--native-anti-debug-seed`. It runs once at start-up through the shared
+  enforcer (so it is placed in the sealed code section and covered by the integrity
+  check) and layers three defences. It denies acquisition — core dumps are disabled
+  (`RLIMIT_CORE`, plus the `PR_SET_DUMPABLE` clear anti-debug already applies, which
+  also blocks `/proc/self/mem` and `process_vm_readv` for non-root; ptrace-based
+  dumps are caught by the tracer check). It spoils reconstruction — the runtime-unused
+  fields of the in-memory ELF header (the section-header table and `e_ident` padding;
+  on Windows the DOS stub, preserving `e_lfanew`) are scrambled, so a carved dump has
+  no section map to rebuild from, the step the dump-repair tools (Scylla, PE-sieve)
+  depend on. And the payload a dump would yield is already native, virtualized and
+  string-encrypted. The ELF scramble restores the segment's exact original protection
+  and only edits a non-executable header page, so it never drops execute permission on
+  code (it is skipped where the header shares a page with code). macOS denies the core
+  dump only, as its Mach-O header is read-only and ad-hoc-signed. Like the integrity
+  seal, the x86/PE and macOS paths are statically verified from a Linux host and
+  should be validated on the real target. JSON key is `nativeAntiDumpSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
   methods, including empty strings and any length representable in a class-file
   string constant. For Java 21 or newer class files, this also covers a

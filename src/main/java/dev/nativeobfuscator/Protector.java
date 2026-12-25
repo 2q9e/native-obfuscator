@@ -58,7 +58,8 @@ final class Protector {
                   boolean nativeVmLazyDecrypt, boolean nativeVmRotateDispatch,
                   boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
-                  ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed) {
+                  ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed,
+                  Long nativeAntiDumpSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -76,7 +77,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null);
+                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null);
         }
 
         Config withOutput(Path replacement) {
@@ -87,7 +88,8 @@ final class Protector {
                 nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
-                pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed);
+                pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
+                nativeAntiDumpSeed);
         }
 
         byte[] intrinsicPolicy() {
@@ -282,7 +284,8 @@ final class Protector {
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
         if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration));
         if (config.nativeAntiDebugSeed != null)
-            source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration, config.nativeAntiVmSeed));
+            source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration,
+                config.nativeAntiVmSeed, config.nativeAntiDumpSeed));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();
@@ -710,6 +713,8 @@ final class Protector {
             digest.update(("native anti-debug v2 " + config.nativeAntiDebugSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeAntiVmSeed != null)
             digest.update(("native anti-vm v1 " + config.nativeAntiVmSeed).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativeAntiDumpSeed != null)
+            digest.update(("native anti-dump v1 " + config.nativeAntiDumpSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)

@@ -91,6 +91,7 @@ public final class Main {
                 --native-flow-seed UINT64  Dispatch native branches through a seeded switch in generated C.
                 --native-anti-debug-seed UINT64  Abort converted method entries when a debugger is attached.
                 --native-anti-vm-seed UINT64  Also abort when running under a virtual machine (requires --native-anti-debug-seed).
+                --native-anti-dump-seed UINT64  Harden the native library against memory dumping (requires --native-anti-debug-seed).
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-lazy-decrypt    Encrypt VM words and decode only the current instruction chunk.

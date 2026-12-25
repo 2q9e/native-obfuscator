@@ -113,6 +113,7 @@ def main():
         # carries no x86 timing/CPUID code in that case.
         assert f"{probe}_vm(void) {{ return 0; }}" in source, "anti-vm stub missing without the seed"
         assert f"{probe}_rdtsc" not in source, "VM timing code emitted without the anti-vm seed"
+        assert f"{probe}_antidump" not in source, "anti-dump code emitted without the seed"
 
         # With string encryption the anti-debug code hash is folded into the ChaCha key (Linux and
         # Windows), so a static patch of a detector garbles decryption instead of a bypassable branch.
@@ -152,6 +153,29 @@ def main():
         run([tool, "protect", *select, "--native-anti-vm-seed", "7", "--emit-c", "--output", work / "reject.c"],
             expected=2)
 
+        # --native-anti-dump-seed hardens the native library against memory dumping, run once at
+        # start-up from the shared enforcer. It denies core dumps and scrambles the runtime-unused
+        # fields of the in-memory ELF/PE header (section-header table), leaving the program headers
+        # and dynamic segment intact so the loader and JVM keep working. It only touches a
+        # non-executable header page (p_offset == 0 segment), and is GATED into the sealed section.
+        dump = work / "antidump.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-anti-dump-seed", "9",
+             "--emit-c", "--output", dump])
+        dsrc = dump.read_text()
+        dprobes = set(re.findall(r"static void (antidbg_[0-9a-f]{16})_antidump\(void\)", dsrc))
+        assert len(dprobes) == 1, dprobes
+        dprobe = dprobes.pop()
+        assert f"{dprobe}_GATED static void {dprobe}_antidump(void)" in dsrc, "anti-dump not gated into the sealed section"
+        assert f"{dprobe}_antidump();" in dsrc, "anti-dump not invoked from start-up"
+        for technique in ("dl_iterate_phdr", "SYS_prlimit64", "e_shoff", "p_offset == 0u",
+                          "GetModuleHandleExA", "setrlimit", "0x7f"):
+            assert technique in dsrc, f"missing {technique} anti-dump marker"
+        assert "__NAME_ANTIDUMP" not in dsrc, "unsubstituted anti-dump token leaked"
+
+        # Anti-dump requires anti-debug too (shared enforcer and seal).
+        run([tool, "protect", *select, "--native-anti-dump-seed", "9", "--emit-c", "--output", work / "reject2.c"],
+            expected=2)
+
         # Without the seed the probe is absent.
         plain = work / "plain.c"
         run([tool, "protect", *select, "--emit-c", "--output", plain])
@@ -185,6 +209,15 @@ def main():
         else:
             assert got_vm.stdout.strip() != expected.strip(), "anti-vm aborted but leaked output"
             print("Anti-vm end-to-end: virtualization detected on this host; abort path exercised")
+
+        # An anti-dump build hardens at start-up (it does not abort), so it must run clean on any
+        # host with matching output: a crash here would mean the header scramble broke the library.
+        protected_dump = work / "protected-dump.jar"
+        run([tool, "protect", *select, "--padding", "off", "--native-anti-debug-seed", "42",
+             "--native-anti-dump-seed", "9", "--output", protected_dump])
+        got_dump = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected_dump])
+        assert got_dump.stdout == expected, "anti-dump build changed output or aborted a clean run"
+        assert not got_dump.stderr, got_dump.stderr
 
         # Under a tracer the guarded entry aborts before producing output.
         if sys.platform.startswith("linux"):
