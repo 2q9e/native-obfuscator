@@ -1377,9 +1377,30 @@ public final class IntegerVm {
             + limit + "(" + result + ")(left " + operator + " right); break; }";
     }
 
+    // A barriered 64-bit signed difference of the two operands. Sign-extending to 64 bits means the
+    // subtraction never overflows, so the sign bit is an exact signed comparison for every input, and
+    // the volatile barrier stops the compiler from folding it back into a plain relational operator.
+    private static String cmpDiff(String a, String b) {
+        return "vm_bar_j((uint64_t)((int64_t)(" + a + ") - (int64_t)(" + b + ")))";
+    }
+
+    /** An integer branch condition expressed through the sign bit of a barriered difference. */
+    private static String cmpCondition(String operator, String left, String right) {
+        String forward = cmpDiff(left, right), reverse = cmpDiff(right, left);
+        return switch (operator) {
+            case "<"  -> "(" + forward + " >> 63)";
+            case ">=" -> "((" + forward + " >> 63) ^ UINT64_C(1))";
+            case ">"  -> "(" + reverse + " >> 63)";
+            case "<=" -> "((" + reverse + " >> 63) ^ UINT64_C(1))";
+            case "!=" -> "((" + forward + " | (UINT64_C(0) - " + forward + ")) >> 63)";
+            case "==" -> "(((" + forward + " | (UINT64_C(0) - " + forward + ")) >> 63) ^ UINT64_C(1))";
+            default -> throw new IllegalStateException("Unexpected comparison operator: " + operator);
+        };
+    }
+
     private static String registerBranch(String operator, boolean pair) {
-        return "if (bits_i(registers[lhs]) " + operator + " " + (pair ? "bits_i(registers[rhs])" : "0")
-            + ") pc = immediate; break;";
+        String right = pair ? "bits_i(registers[rhs])" : "0";
+        return "if (" + cmpCondition(operator, "bits_i(registers[lhs])", right) + ") pc = immediate; break;";
     }
 
     private static String referenceBranch(Op op, String left, String right, String target, String drop) {
@@ -1547,9 +1568,10 @@ public final class IntegerVm {
     }
 
     private static String branch(String operator, boolean pair, String target) {
-        if (!pair) return "if (bits_i(stack[--sp]) " + operator + " 0) pc = " + target + "; break;";
+        if (!pair) return "{ jint value = bits_i(stack[--sp]); "
+            + "if (" + cmpCondition(operator, "value", "0") + ") pc = " + target + "; break; }";
         return "{ jint right = bits_i(stack[--sp]); jint left = bits_i(stack[--sp]); "
-            + "if (left " + operator + " right) pc = " + target + "; break; }";
+            + "if (" + cmpCondition(operator, "left", "right") + ") pc = " + target + "; break; }";
     }
 
     /**

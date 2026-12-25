@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Obfuscate the virtualized integer branch comparisons (`--native-vm-seed`): the branch
+  handlers emitted their relational operators (`<`, `<=`, `==`, ...) in the clear. Each
+  comparison is now computed from the sign bit of a barriered 64-bit signed difference of
+  the operands, so the operator no longer appears and the compiler cannot fold it back.
+  Sign-extending to 64 bits means the subtraction never overflows, so the transform is
+  exact for every input, boundary values included. Verified across the VM suites,
+  native-coverage, a fixture exercising all six comparisons (and the compare-to-zero
+  forms) at `INT_MIN`/`INT_MAX` boundaries across all three modes and five seeds, the
+  twelve-seed end-to-end, and all six targets.
 - Mask the virtualized exception tables (`--native-vm-seed`): the handler target program
   counters, the per-instruction try-region map and the caught-type matcher were emitted in
   the clear, exposing the try/catch control-flow structure and which exception types each
