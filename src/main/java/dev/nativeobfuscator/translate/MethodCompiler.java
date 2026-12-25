@@ -1713,6 +1713,11 @@ public final class MethodCompiler {
             static inline uint32_t raw_f_bits(jfloat value) { uint32_t bits; memcpy(&bits, &value, sizeof bits); return bits; }
             static inline uint64_t raw_d_bits(jdouble value) { uint64_t bits; memcpy(&bits, &value, sizeof bits); return bits; }
 
+            /* Optimization barrier: forces a value through a register so the compiler cannot fold the
+               mixed boolean-arithmetic handler rewrites back into their plain arithmetic operators. */
+            static inline uint32_t vm_bar_i(uint32_t x) { __asm__ __volatile__("" : "+r"(x)); return x; }
+            static inline uint64_t vm_bar_j(uint64_t x) { __asm__ __volatile__("" : "+r"(x)); return x; }
+
             static inline uint32_t rotl_i(uint32_t x, uint32_t n) {
                 return (x << (n & 31U)) | (x >> ((0U - n) & 31U));
             }

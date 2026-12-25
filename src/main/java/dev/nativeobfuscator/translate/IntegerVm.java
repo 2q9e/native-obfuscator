@@ -976,6 +976,7 @@ public final class IntegerVm {
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
         int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking());
+        long mba = seed ^ ((long) symbol.hashCode() * 0x9e3779b97f4a7c15L);
         var literalTags = new EnumMap<Op, Integer>(Op.class);
         var used = EnumSet.noneOf(Op.class);
         for (var instruction : program.instructions()) {
@@ -1039,7 +1040,7 @@ public final class IntegerVm {
                 case ARRAY_ACCESS -> arrays.registerDispatch(capacity, onFailure);
                 case RECLAIM_REFERENCES -> arrays.reclaim("registers", "registers + " + locals, "immediate",
                     members.present());
-                default -> registerDispatch(op, signature.result(), onFailure, "registers[rhs]");
+                default -> registerDispatch(op, signature.result(), onFailure, "registers[rhs]", mba);
             };
             handlerDispatch.appendHandler(code, tags[op.ordinal()]);
             if (op.jumps() || usesDataOperand(op))
@@ -1049,7 +1050,7 @@ public final class IntegerVm {
         for (var literal : literalTags.entrySet()) {
             handlerDispatch.appendHandler(code, tags[literal.getValue()]);
             // Sign-extend the byte as uint32_t so arithmetic still wraps at JVM int width.
-            code.append(registerDispatch(literal.getKey(), signature.result(), onFailure, "((rhs ^ 128U) - 128U)"))
+            code.append(registerDispatch(literal.getKey(), signature.result(), onFailure, "((rhs ^ 128U) - 128U)", mba))
                 .append('\n');
         }
         return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
@@ -1123,6 +1124,7 @@ public final class IntegerVm {
     private static String emit(String symbol, long seed, Signature signature, int locals, int stack, boolean wide, boolean floating,
                                StackProgram lowered, VmMembers members, VmArrays arrays, boolean lazyDecrypt,
                                boolean rotateDispatch) {
+        long mba = seed ^ ((long) symbol.hashCode() * 0x9e3779b97f4a7c15L);
         Program program = lowered.program();
         var superinstructions = lowered.superinstructions();
         VmExceptions exceptions = program.exceptions();
@@ -1204,7 +1206,7 @@ public final class IntegerVm {
                     arrays.trackResult("stack[sp]"));
                 case ARRAY_ACCESS -> arrays.stackDispatch(stack, onFailure);
                 case RECLAIM_REFERENCES -> arrays.reclaim("locals", "stack", "operand", members.present());
-                default -> dispatch(op, word, signature.result(), onFailure, decodeOperand);
+                default -> dispatch(op, word, signature.result(), onFailure, decodeOperand, mba);
             };
             if (!eagerOperand && stackUsesDataOperand(op))
                 code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
@@ -1217,7 +1219,7 @@ public final class IntegerVm {
                 // The same nonthrowing handler bodies serve both standalone and combined instructions.
                 code.append("            do { const uint32_t operand = UINT32_C(")
                     .append(Integer.toUnsignedString(instruction.operand())).append("); (void)operand; ")
-                    .append(dispatch(instruction.op(), word, signature.result(), onFailure, "operand")).append(" } while (0);\n");
+                    .append(dispatch(instruction.op(), word, signature.result(), onFailure, "operand", mba)).append(" } while (0);\n");
             }
             code.append("            break;\n        }\n");
         }
@@ -1288,27 +1290,27 @@ public final class IntegerVm {
             || op == Op.LOAD_PAIR || op == Op.LOAD_PAIR_REVERSED;
     }
 
-    private static String registerDispatch(Op op, char result, String onFailure, String right) {
+    private static String registerDispatch(Op op, char result, String onFailure, String right, long mba) {
         return switch (op) {
             case LOAD -> "registers[destination] = registers[lhs]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "registers[destination] = immediate; break;";
             case LONG_CONSTANT, DOUBLE_CONSTANT -> "registers[destination] = constants[immediate]; break;";
             case INCREMENT -> "registers[destination] = (uint32_t)registers[destination] + immediate; break;";
-            case ADD -> registerBinary("uint32_t", right, "left + right");
-            case SUBTRACT -> registerBinary("uint32_t", right, "left - right");
+            case ADD -> registerBinary("uint32_t", right, mbaExpr(Op.ADD, mba));
+            case SUBTRACT -> registerBinary("uint32_t", right, mbaExpr(Op.SUBTRACT, mba));
             case MULTIPLY -> registerBinary("uint32_t", right, "left * right");
-            case AND -> registerBinary("uint32_t", right, "left & right");
-            case OR -> registerBinary("uint32_t", right, "left | right");
-            case XOR -> registerBinary("uint32_t", right, "left ^ right");
+            case AND -> registerBinary("uint32_t", right, mbaExpr(Op.AND, mba));
+            case OR -> registerBinary("uint32_t", right, mbaExpr(Op.OR, mba));
+            case XOR -> registerBinary("uint32_t", right, mbaExpr(Op.XOR, mba));
             case SHIFT_LEFT -> registerBinary("uint32_t", right, "left << (right & 31U)");
             case SHIFT_RIGHT -> registerBinary("uint32_t", right, "sar_i(left, right & 31U)");
             case SHIFT_UNSIGNED -> registerBinary("uint32_t", right, "left >> (right & 31U)");
-            case LONG_ADD -> registerBinary("uint64_t", right, "left + right");
-            case LONG_SUBTRACT -> registerBinary("uint64_t", right, "left - right");
+            case LONG_ADD -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_ADD, mba));
+            case LONG_SUBTRACT -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_SUBTRACT, mba));
             case LONG_MULTIPLY -> registerBinary("uint64_t", right, "left * right");
-            case LONG_AND -> registerBinary("uint64_t", right, "left & right");
-            case LONG_OR -> registerBinary("uint64_t", right, "left | right");
-            case LONG_XOR -> registerBinary("uint64_t", right, "left ^ right");
+            case LONG_AND -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_AND, mba));
+            case LONG_OR -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_OR, mba));
+            case LONG_XOR -> registerBinary("uint64_t", right, mbaExpr(Op.LONG_XOR, mba));
             case LONG_LEFT -> registerBinary("uint64_t", right, "left << (right & 63U)");
             case LONG_RIGHT -> registerBinary("uint64_t", right, "sar_j(left, (unsigned)(right & 63U))");
             case LONG_UNSIGNED -> registerBinary("uint64_t", right, "left >> (right & 63U)");
@@ -1406,20 +1408,20 @@ public final class IntegerVm {
             }""".formatted(key);
     }
 
-    private static String dispatch(Op op, String word, char result, String onFailure, String target) {
+    private static String dispatch(Op op, String word, char result, String onFailure, String target, long mba) {
         return switch (op) {
             case LOAD, LONG_LOAD, FLOAT_LOAD, DOUBLE_LOAD -> "stack[sp++] = locals[operand]; break;";
             case STORE, LONG_STORE, FLOAT_STORE, DOUBLE_STORE -> "locals[operand] = stack[--sp]; break;";
             case CONSTANT, FLOAT_CONSTANT -> "stack[sp++] = operand; break;";
             case INCREMENT -> "locals[operand & 65535U] = (uint32_t)locals[operand & 65535U] + sar_i(operand, 16U); break;";
-            case ADD -> binary("left + right");
-            case SUBTRACT -> binary("left - right");
+            case ADD -> binary(mbaExpr(Op.ADD, mba));
+            case SUBTRACT -> binary(mbaExpr(Op.SUBTRACT, mba));
             case MULTIPLY -> binary("left * right");
             case DIVIDE -> division("/", onFailure);
             case REMAINDER -> division("%", onFailure);
-            case AND -> binary("left & right");
-            case OR -> binary("left | right");
-            case XOR -> binary("left ^ right");
+            case AND -> binary(mbaExpr(Op.AND, mba));
+            case OR -> binary(mbaExpr(Op.OR, mba));
+            case XOR -> binary(mbaExpr(Op.XOR, mba));
             case SHIFT_LEFT -> binary("left << (right & 31U)");
             case SHIFT_RIGHT -> binary("sar_i(left, right & 31U)");
             case SHIFT_UNSIGNED -> binary("left >> (right & 31U)");
@@ -1457,14 +1459,14 @@ public final class IntegerVm {
             case FLOAT_RETURN -> "return bits_f(stack[sp - 1]);";
             case DOUBLE_RETURN -> "return bits_d(stack[sp - 1]);";
             case REF_RETURN -> "return (jobject)(uintptr_t)stack[sp - 1];";
-            case LONG_ADD -> longBinary("left + right");
-            case LONG_SUBTRACT -> longBinary("left - right");
+            case LONG_ADD -> longBinary(mbaExpr(Op.LONG_ADD, mba));
+            case LONG_SUBTRACT -> longBinary(mbaExpr(Op.LONG_SUBTRACT, mba));
             case LONG_MULTIPLY -> longBinary("left * right");
             case LONG_DIVIDE -> longDivision("/", "UINT64_C(9223372036854775808)", onFailure);
             case LONG_REMAINDER -> longDivision("%", "0", onFailure);
-            case LONG_AND -> longBinary("left & right");
-            case LONG_OR -> longBinary("left | right");
-            case LONG_XOR -> longBinary("left ^ right");
+            case LONG_AND -> longBinary(mbaExpr(Op.LONG_AND, mba));
+            case LONG_OR -> longBinary(mbaExpr(Op.LONG_OR, mba));
+            case LONG_XOR -> longBinary(mbaExpr(Op.LONG_XOR, mba));
             case LONG_LEFT -> longBinary("left << (right & 63U)");
             case LONG_RIGHT -> longBinary("sar_j(left, (unsigned)(right & 63U))");
             case LONG_UNSIGNED -> longBinary("left >> (right & 63U)");
@@ -1535,6 +1537,43 @@ public final class IntegerVm {
         if (!pair) return "if (bits_i(stack[--sp]) " + operator + " 0) pc = " + target + "; break;";
         return "{ jint right = bits_i(stack[--sp]); jint left = bits_i(stack[--sp]); "
             + "if (left " + operator + " right) pc = " + target + "; break; }";
+    }
+
+    /**
+     * Rewrites an add/subtract/bitwise handler as a mixed boolean-arithmetic (MBA) identity that is
+     * exact over fixed-width two's-complement integers but no longer reads as its plain operator. Each
+     * intermediate is passed through {@code vm_bar_i}/{@code vm_bar_j} so the native compiler cannot fold
+     * the identity back. The form is chosen per method from the seed, so every build differs. Non-MBA
+     * operators never reach this method.
+     */
+    private static String mbaExpr(Op op, long mba) {
+        boolean wide = op.wide();
+        String bar = wide ? "vm_bar_j" : "vm_bar_i";
+        String two = wide ? "UINT64_C(2)" : "2U";
+        boolean alt = mbaVariant(mba, op.ordinal());
+        return switch (op) {
+            case ADD, LONG_ADD -> alt
+                ? bar + "(left | right) + " + bar + "(left & right)"
+                : bar + "(left ^ right) + " + two + " * " + bar + "(left & right)";
+            case SUBTRACT, LONG_SUBTRACT -> alt
+                ? bar + "(left & ~right) - " + bar + "(~left & right)"
+                : bar + "(left ^ right) - " + two + " * " + bar + "(~left & right)";
+            case AND, LONG_AND -> alt
+                ? "~" + bar + "(~left | ~right)"
+                : bar + "(left | right) - " + bar + "(left ^ right)";
+            case OR, LONG_OR -> alt
+                ? "~" + bar + "(~left & ~right)"
+                : bar + "(left & right) + " + bar + "(left ^ right)";
+            case XOR, LONG_XOR -> alt
+                ? bar + "(left & ~right) | " + bar + "(~left & right)"
+                : bar + "(left | right) - " + bar + "(left & right)";
+            default -> throw new IllegalStateException("No MBA rewrite for VM operation: " + op);
+        };
+    }
+
+    private static boolean mbaVariant(long mba, int salt) {
+        long h = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
+        return (h >>> 63) != 0;
     }
 
     private static String binary(String expression) {

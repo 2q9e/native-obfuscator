@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Harden the code-virtualization handlers (`--native-vm-seed`) with mixed
+  boolean-arithmetic (MBA) rewriting. Each add, subtract and and/or/xor handler, in
+  both the stack and register VMs, is emitted as an MBA identity that is exact over
+  fixed-width two's-complement integers but no longer reads as its operator (for
+  example `a + b` becomes `(a ^ b) + 2*(a & b)`), with the form chosen per method
+  from the seed so every build differs. Each intermediate passes through an inline
+  `asm volatile` barrier so the native compiler cannot fold the identity back:
+  verified at `-O2` that an add stays `eor`/`and`/`add` instead of a single `add`.
+  Semantics are unchanged — the stack, register and dual VM numeric, array,
+  exception and member suites pass, native-coverage compares 360 outcomes clean, and
+  all six targets cross-compile.
+
 - Harden the anti-debug detection with two less-generic vectors that the usermode
   anti-anti-debug hooks (ScyllaHide and the like) do not address, since they fake the
   OS's answers about a debugger rather than its effect on the target. A timing vector
