@@ -1021,6 +1021,7 @@ public final class IntegerVm {
             local += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
+        code.append(decoyGuard(mba));
         code.append("""
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
             """);
@@ -1174,6 +1175,7 @@ public final class IntegerVm {
             slot += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
+        code.append(decoyGuard(mba));
         code.append("""
                 unsigned sp = 0;
                 for (unsigned pc = 0; pc < sizeof program / sizeof program[0];) {
@@ -1574,6 +1576,19 @@ public final class IntegerVm {
     private static boolean mbaVariant(long mba, int salt) {
         long h = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
         return (h >>> 63) != 0;
+    }
+
+    /**
+     * An opaque-predicate decoy emitted once per VM method. {@code n * (n + 1)} is always even, so the
+     * guard never holds, but the two independent {@code vm_bar_i} barriers stop the native compiler from
+     * proving it and pruning the dead body, which a volatile sink keeps present in the binary. The result
+     * is plausible-looking handler code in every VM method that never runs and changes nothing.
+     */
+    private static String decoyGuard(long mba) {
+        String k = Integer.toUnsignedString((int) ((mba >>> 17) & 0xffffffL)) + "U";
+        String c = Integer.toUnsignedString((int) (mba * 0x9e3779b9L) | 1) + "U";
+        return "    if ((vm_bar_i(" + k + ") * (vm_bar_i(" + k + ") + 1U) & 1U) != 0U)\n"
+             + "        vm_decoy += " + c + " ^ (vm_decoy >> 3);\n";
     }
 
     private static String binary(String expression) {

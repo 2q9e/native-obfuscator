@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add an opaque-predicate decoy to every virtualized method (`--native-vm-seed`): an
+  always-false `n * (n + 1)` guard, double-barriered so the native compiler cannot
+  prove it and prune the branch, over dead work on a volatile sink. Each VM method
+  now carries plausible handler code that never runs and changes nothing, so a reader
+  or LLM cannot assume every handler body it sees is live. Verified across the VM
+  suites and all six targets.
 - Harden the code-virtualization handlers (`--native-vm-seed`) with mixed
   boolean-arithmetic (MBA) rewriting. Each add, subtract and and/or/xor handler, in
   both the stack and register VMs, is emitted as an MBA identity that is exact over
