@@ -1041,10 +1041,23 @@ exchange the primitive literal arms. This covers simple ternaries and matching d
 The pass keeps the existing branch targets and stack effects. It runs before integer masking
 and can be used with the high-noise profile.
 
-Use `--jvm-all-seed 42` (JSON `jvmAllSeed`) to select every optional JVM pass in one build:
-layout changes, integer and string masking, private method and static field renaming, and
-branch inversion. Each pass still checks class eligibility. This profile accepts keep rules,
-a class map, and a release watermark. Repeat the seed and other options during verification.
+Set `--jvm-flatten-seed 42` (JSON `jvmFlattenSeed`) to flatten eligible method bodies into a
+dispatch loop: the method is split into basic blocks driven by a randomized state variable through
+a single `lookupswitch`, so the linear order a decompiler reconstructs into loops and conditionals
+is destroyed. The pass is deliberately conservative. A method is flattened only when it can be
+proven verifiable -- every block boundary must sit at an empty operand stack and every local must
+have one consistent type -- and every flattened method is re-checked with a full bytecode verifier
+before it is kept; anything that cannot be proven falls back to the original, so the pass never
+emits unverifiable bytecode. Methods with try/catch blocks, `jsr`/`ret`, or existing switch
+instructions are left unchanged. This pass recomputes stack-map frames for the classes it flattens,
+so it is off by default and opt-in; test the protected JAR on its target loader before release.
+
+Use `--jvm-all-seed 42` (JSON `jvmAllSeed`) to select the frame-preserving JVM passes in one build:
+layout changes, integer and string masking, private method and static field renaming, and branch
+inversion. Control-flow flattening stays opt-in through its own `--jvm-flatten-seed`, since it
+recomputes frames; add that flag alongside `--jvm-all-seed` to enable it too. Each pass still checks
+class eligibility. This profile accepts keep rules, a class map, and a release watermark. Repeat the
+seed and other options during verification.
 
 ## Optional metadata decoys
 

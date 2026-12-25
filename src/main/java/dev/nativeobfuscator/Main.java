@@ -156,6 +156,7 @@ public final class Main {
                 --jvm-private-method-seed UINT64  Rename eligible private JVM methods.
                 --jvm-private-field-seed UINT64   Rename eligible private static JVM fields.
                 --jvm-branch-seed UINT64  Invert equivalent conditional branches with primitive literal arms.
+                --jvm-flatten-seed UINT64 Flatten eligible method bodies into a dispatch loop (opt-in, verified).
                 --metadata-decoy-seed UINT64  Add synthetic source labels, class metadata and inert resources.
                 --metadata-decoy-count N  Add 0-1000 decoy resources when using the seed (default 128).
                 --watermark ID           Embed an application or build ID in the output JAR.

@@ -148,7 +148,7 @@ final class ConfigOptions {
         options("llvm", Kind.LIST, Scope.BUILD, "llvm-include", "llvm-exclude");
 
         value("jvm", Scope.JVM, "jvm-layout-seed", "jvm-integer-seed", "jvm-string-seed", "jvm-noise-seed", "jvm-keep",
-            "jvm-private-method-seed", "jvm-private-field-seed", "jvm-branch-seed", "jvm-all-seed");
+            "jvm-private-method-seed", "jvm-private-field-seed", "jvm-branch-seed", "jvm-flatten-seed", "jvm-all-seed");
 
         value("analysis", Scope.COVERAGE, "analysis-resistance", "analysis-seed", "analysis-resource-budget",
             "analysis-entry-budget", "analysis-helper-methods", "analysis-helpers-per-method",

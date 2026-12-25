@@ -329,6 +329,7 @@ test "$(grep -c 'jboolean intrinsic_ready_' "$work/integer-intrinsics.c")" -eq 1
 # without a separate workflow edit.
 bash "$root/src/test/native-strings/verify.sh" "$tool"
 bash "$root/src/test/private-names/verify.sh" "$tool"
+bash "$root/src/test/jvm-flatten/verify.sh" "$tool"
 bash "$root/src/test/chacha/verify.sh" "$tool"
 if (( $# == 0 )) && [[ $(uname -s) == Linux ]]; then
     python3 "$root/src/test/config/verify.py" "$tool"

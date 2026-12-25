@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add opt-in control-flow flattening for ordinary (non-virtualized) methods, behind
+  `--jvm-flatten-seed`. It is off by default and unaffected by the existing flags, including
+  `--jvm-all-seed`, since unlike the frame-preserving passes it recomputes stack-map frames; pass
+  `--jvm-flatten-seed` alongside `--jvm-all-seed` to enable it in that profile. Each eligible method
+  is split into basic blocks driven by a randomized state variable through a single `lookupswitch`
+  dispatch, destroying the linear structure a decompiler reconstructs into loops and conditionals. The pass is conservative
+  by construction: a method is flattened only when every block boundary sits at an empty operand
+  stack and every local has one consistent type (so the dispatch head is verifiable), each used
+  non-parameter local is pre-initialized at entry to keep its slot defined, and every flattened
+  method is re-checked with ASM's `SimpleVerifier` before it is kept -- anything that cannot be
+  proven verifiable falls back to the original method, and a whole class falls back if frame
+  computation fails, so unverifiable bytecode is never emitted. Methods with try/catch blocks,
+  `jsr`/`ret`, or existing switches are skipped. Verified: a control-flow fixture flattens and runs
+  identically under `-Xverify:all`; flattening gson (51 classes) and the Kotlin standard library
+  (114 classes) and force-linking every class under `-Xverify:all` across two seeds produced zero
+  verify errors with linkage identical to the originals.
 - Obfuscate the divisor zero-test in the virtualized division and remainder handlers. The handlers
   guarded division with a plain `if (right == 0)`, the one recognizable comparison left among the
   MBA-obfuscated arithmetic handlers and a clean landmark that let an analyst locate and identify

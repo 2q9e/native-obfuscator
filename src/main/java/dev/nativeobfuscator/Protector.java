@@ -584,6 +584,7 @@ final class Protector {
             reportJvmPass(report, "jvm-private-methods", jvmReport.privateMethodClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-private-fields", jvmReport.privateFieldClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "jvm-branches", jvmReport.branchClasses(), jvmReport.candidateClasses());
+            reportJvmPass(report, "jvm-flatten", jvmReport.flattenClasses(), jvmReport.candidateClasses());
             reportJvmPass(report, "metadata-decoy-classes", jvmReport.metadataDecoyClasses(), jvmReport.candidateClasses());
             if (jvmReport.metadataDecoyResources() != null)
                 report.accept(new Decision(null, "metadata-decoy-resources", "Added " + metadataDecoys.size() + " entries"));

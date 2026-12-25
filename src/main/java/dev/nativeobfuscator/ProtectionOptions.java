@@ -298,6 +298,7 @@ final class ProtectionOptions {
         Long privateMethods = ConfigOptions.unsignedOption(options, "--jvm-private-method-seed");
         Long privateFields = ConfigOptions.unsignedOption(options, "--jvm-private-field-seed");
         Long branches = ConfigOptions.unsignedOption(options, "--jvm-branch-seed");
+        Long flatten = ConfigOptions.unsignedOption(options, "--jvm-flatten-seed");
         Long noiseSeed = ConfigOptions.unsignedOption(options, "--jvm-noise-seed");
         Long allSeed = ConfigOptions.unsignedOption(options, "--jvm-all-seed");
         if (allSeed != null && (noiseSeed != null || layout != null || integers != null || strings != null
@@ -316,12 +317,12 @@ final class ProtectionOptions {
         int decoyCount = metadataSeed == null ? 0 : resourceCount == null ? JvmTransforms.DEFAULT_METADATA_DECOYS
             : Integer.parseInt(resourceCount);
         if (allSeed != null)
-            return new JvmTransforms(allSeed, allSeed, allSeed, allSeed, allSeed, allSeed, keep, watermark,
+            return new JvmTransforms(allSeed, allSeed, allSeed, allSeed, allSeed, allSeed, flatten, keep, watermark,
                 metadataSeed, decoyCount);
         return noiseSeed == null
-            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, keep, watermark,
+            ? new JvmTransforms(layout, integers, strings, privateMethods, privateFields, branches, flatten, keep, watermark,
                 metadataSeed, decoyCount)
-            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, keep, watermark,
+            : new JvmTransforms(noiseSeed, noiseSeed, noiseSeed, privateMethods, privateFields, branches, flatten, keep, watermark,
                 metadataSeed, decoyCount);
     }
 

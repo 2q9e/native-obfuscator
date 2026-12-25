@@ -10,9 +10,9 @@ import java.util.Map;
 import java.util.Set;
 
 record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long privateMethodSeed,
-                     Long privateFieldSeed, Long branchSeed, Set<String> keep, String watermark,
+                     Long privateFieldSeed, Long branchSeed, Long flattenSeed, Set<String> keep, String watermark,
                      Long metadataDecoySeed, int metadataDecoyCount) {
-    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, null, null, Set.of(), null, null, 0);
+    static final JvmTransforms OFF = new JvmTransforms(null, null, null, null, null, null, null, Set.of(), null, null, 0);
     static final int DEFAULT_METADATA_DECOYS = 128;
     private static final int KEEP_FILE_LIMIT = 64 * 1024;
 
@@ -20,7 +20,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         keep = Set.copyOf(keep);
         if (!keep.isEmpty() && layoutSeed == null && integerSeed == null && stringSeed == null
                 && privateMethodSeed == null && privateFieldSeed == null && branchSeed == null
-                && metadataDecoySeed == null)
+                && flattenSeed == null && metadataDecoySeed == null)
             throw new IllegalArgumentException("--jvm-keep requires a JVM transformation seed");
         if (metadataDecoyCount < 0 || metadataDecoyCount > DecoyResources.MAX_COUNT)
             throw new IllegalArgumentException("--metadata-decoy-count must be between 0 and " + DecoyResources.MAX_COUNT);
@@ -63,15 +63,16 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
     }
 
     record Applied(byte[] bytes, boolean layout, boolean integers, boolean strings, boolean privateMethods,
-                   boolean privateFields, boolean branches, boolean metadataDecoys) {}
+                   boolean privateFields, boolean branches, boolean flattened, boolean metadataDecoys) {}
 
     record Report(int candidateClasses, Integer layoutClasses, Integer integerClasses, Integer stringClasses,
                   Integer privateMethodClasses, Integer privateFieldClasses, Integer branchClasses,
-                  Integer metadataDecoyClasses, Integer metadataDecoyResources) {}
+                  Integer flattenClasses, Integer metadataDecoyClasses, Integer metadataDecoyResources) {}
 
     boolean enabled() {
         return layoutSeed != null || integerSeed != null || stringSeed != null
-            || privateMethodSeed != null || privateFieldSeed != null || branchSeed != null || metadataDecoySeed != null;
+            || privateMethodSeed != null || privateFieldSeed != null || branchSeed != null
+            || flattenSeed != null || metadataDecoySeed != null;
     }
 
     Map<String, byte[]> decoyResources(Set<String> occupied) throws IOException {
@@ -106,12 +107,13 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         byte[] named = privateMethodSeed == null ? bytes : JvmPrivateNames.apply(entry, bytes, privateMethodSeed, archiveNames);
         byte[] fields = privateFieldSeed == null ? named : JvmPrivateNames.applyFields(entry, named, privateFieldSeed, archiveNames);
         byte[] branches = branchSeed == null ? fields : JvmBranchLayout.apply(entry, fields, branchSeed);
-        byte[] masked = integerSeed == null ? branches : JvmConstantMask.apply(entry, branches, integerSeed);
+        byte[] flat = flattenSeed == null ? branches : JvmControlFlow.apply(entry, branches, flattenSeed);
+        byte[] masked = integerSeed == null ? flat : JvmConstantMask.apply(entry, flat, integerSeed);
         byte[] strings = stringSeed == null ? masked : JvmStringMask.apply(entry, masked, stringSeed);
         byte[] presented = layoutSeed == null ? strings : MetadataPresentation.presentClass(entry, strings, layoutSeed);
         byte[] decoys = metadataDecoySeed == null ? presented : MetadataDecoys.apply(entry, presented, metadataDecoySeed);
-        return new Applied(decoys, presented != strings, masked != branches, strings != masked, named != bytes,
-            fields != named, branches != fields, decoys != presented);
+        return new Applied(decoys, presented != strings, masked != flat, strings != masked, named != bytes,
+            fields != named, branches != fields, flat != branches, decoys != presented);
     }
 
     Report applyTo(Map<String, byte[]> packaged, Candidates candidates) throws IOException {
@@ -121,6 +123,7 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
         int privateMethods = 0;
         int privateFields = 0;
         int branches = 0;
+        int flattened = 0;
         int metadataDecoys = 0;
         for (String entry : candidates.entries()) {
             byte[] bytes = packaged.get(entry);
@@ -132,12 +135,13 @@ record JvmTransforms(Long layoutSeed, Long integerSeed, Long stringSeed, Long pr
             if (applied.privateMethods()) privateMethods++;
             if (applied.privateFields()) privateFields++;
             if (applied.branches()) branches++;
+            if (applied.flattened()) flattened++;
             if (applied.metadataDecoys()) metadataDecoys++;
         }
         return new Report(candidates.entries().size(), layoutSeed == null ? null : layout,
             integerSeed == null ? null : integers, stringSeed == null ? null : strings,
             privateMethodSeed == null ? null : privateMethods, privateFieldSeed == null ? null : privateFields,
-            branchSeed == null ? null : branches, metadataDecoySeed == null ? null : metadataDecoys,
-            metadataDecoySeed == null ? null : metadataDecoyCount);
+            branchSeed == null ? null : branches, flattenSeed == null ? null : flattened,
+            metadataDecoySeed == null ? null : metadataDecoys, metadataDecoySeed == null ? null : metadataDecoyCount);
     }
 }
