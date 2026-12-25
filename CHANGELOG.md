@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Give the MBA handler rewrites varying depth (`--native-vm-seed`): about half of the
+  `&`/`|`/`^` leaf terms are expanded one identity level deeper (for example `a & b`
+  becomes `(a | b) - (a ^ b)`), chosen from the key, so a handler is no longer a single
+  recognizable MBA layer. Both layers are exact and barriered; verified across the VM
+  suites, twelve-seed end-to-end and all six targets.
 - Deepen the virtualized-handler obfuscation further (`--native-vm-seed`): the increment
   handler now uses the same exact MBA add identity in both VMs, the multiply and shift
   wrappers gained two more forms (four in all, including the double complement `~(~x)`),

@@ -1557,34 +1557,54 @@ public final class IntegerVm {
         String bar = wide ? "vm_bar_j" : "vm_bar_i";
         String two = wide ? "UINT64_C(2)" : "2U";
         String one = wide ? "UINT64_C(1)" : "1U";
+        int base = op.ordinal() * 4;
+        String and = mbaLeaf('&', wide, mba, base + 1);
+        String or = mbaLeaf('|', wide, mba, base + 2);
+        String xor = mbaLeaf('^', wide, mba, base + 3);
         int v = mbaPick3(mba, op.ordinal());
         return switch (op) {
             case ADD, LONG_ADD -> switch (v) {
-                case 0 -> bar + "(left ^ right) + " + two + " * " + bar + "(left & right)";
-                case 1 -> bar + "(left | right) + " + bar + "(left & right)";
-                default -> two + " * " + bar + "(left | right) - " + bar + "(left ^ right)";
+                case 0 -> xor + " + " + two + " * " + and;
+                case 1 -> or + " + " + and;
+                default -> two + " * " + or + " - " + xor;
             };
             case SUBTRACT, LONG_SUBTRACT -> switch (v) {
-                case 0 -> bar + "(left ^ right) - " + two + " * " + bar + "(~left & right)";
+                case 0 -> xor + " - " + two + " * " + bar + "(~left & right)";
                 case 1 -> bar + "(left & ~right) - " + bar + "(~left & right)";
                 default -> bar + "(left ^ ~right) + " + two + " * " + bar + "(left & ~right) + " + one;
             };
             case AND, LONG_AND -> switch (v) {
-                case 0 -> bar + "(left | right) - " + bar + "(left ^ right)";
+                case 0 -> or + " - " + xor;
                 case 1 -> "~" + bar + "(~left | ~right)";
                 default -> "right - " + bar + "(~left & right)";
             };
             case OR, LONG_OR -> switch (v) {
-                case 0 -> bar + "(left & right) + " + bar + "(left ^ right)";
+                case 0 -> and + " + " + xor;
                 case 1 -> "~" + bar + "(~left & ~right)";
                 default -> "left + " + bar + "(~left & right)";
             };
             case XOR, LONG_XOR -> switch (v) {
-                case 0 -> bar + "(left | right) - " + bar + "(left & right)";
+                case 0 -> or + " - " + and;
                 case 1 -> bar + "(left & ~right) | " + bar + "(~left & right)";
-                default -> "left + right - " + two + " * " + bar + "(left & right)";
+                default -> "left + right - " + two + " * " + and;
             };
             default -> throw new IllegalStateException("No MBA rewrite for VM operation: " + op);
+        };
+    }
+
+    /**
+     * A barriered {@code left & right} / {@code left | right} / {@code left ^ right} leaf, expanded one MBA
+     * level deeper about half the time (chosen from the key) so the handler's mixed boolean-arithmetic has
+     * varying depth instead of a single recognizable layer. Both layers are exact and barriered.
+     */
+    private static String mbaLeaf(char opc, boolean wide, long mba, int salt) {
+        String bar = wide ? "vm_bar_j" : "vm_bar_i";
+        long h = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
+        if ((h >>> 63) == 0) return bar + "(left " + opc + " right)";
+        return switch (opc) {
+            case '&' -> bar + "(" + bar + "(left | right) - " + bar + "(left ^ right))";
+            case '|' -> bar + "(" + bar + "(left & right) + " + bar + "(left ^ right))";
+            default -> bar + "(" + bar + "(left | right) - " + bar + "(left & right))";
         };
     }
 
