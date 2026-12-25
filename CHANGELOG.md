@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Obfuscate the virtualized integer narrowing conversions (`i2b`, `i2c`, `i2s`,
+  `--native-vm-seed`). The handlers emitted a readable `narrow_i(...)` helper call or a plain
+  `& 65535` / `& 255` mask. They now shift the low byte or half-word to the top of the word
+  and back through an optimization barrier (`sar_i(vm_bar_i(x << 24), 24)` and the half-word
+  and zero-extending variants), which is the exact sign- or zero-extended value but which
+  clang cannot fold back to a recognizable `and`/`movsx`. The result cast on byte, char, and
+  short returns uses the same forms. The shared `narrow_i` helper on the ordinary JNI path is
+  unchanged. Verified: the VM suites exercise `i2b`/`i2c`/`i2s` and byte/char/short returns
+  across the sign and zero-extension boundaries (`Integer.MIN_VALUE`, `-32769`, `-1`, values
+  above `127`, `32767` and `65535`) in all three modes, and an end-to-end check matches the
+  JVM across modes and seeds; native-coverage, the six targets and the broad differential pass.
 - Bind the virtualized VM program key to the anti-tamper hash (anti-dump). When anti-debug
   and string masking are both on, the per-method ChaCha key material (`vm_cipher`) now lives
   in the `ndbgsk` section the post-link seal folds the integrity hash into, and the program

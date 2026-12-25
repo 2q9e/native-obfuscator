@@ -1326,9 +1326,9 @@ public final class IntegerVm {
             case LONG_REMAINDER -> registerDivision("%", "0", onFailure);
             case NEGATE -> "registers[destination] = vm_bar_i(~(uint32_t)registers[lhs]) + 1U; break;";
             case LONG_NEGATE -> "registers[destination] = vm_bar_j(~registers[lhs]) + UINT64_C(1); break;";
-            case TO_BYTE -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 255U, 128U); break;";
-            case TO_CHAR -> "registers[destination] = registers[lhs] & 65535U; break;";
-            case TO_SHORT -> "registers[destination] = (uint32_t)narrow_i(bits_i(registers[lhs]), 65535U, 32768U); break;";
+            case TO_BYTE -> "registers[destination] = " + toByteExpr("registers[lhs]") + "; break;";
+            case TO_CHAR -> "registers[destination] = " + toCharExpr("registers[lhs]") + "; break;";
+            case TO_SHORT -> "registers[destination] = " + toShortExpr("registers[lhs]") + "; break;";
             case INT_TO_LONG -> "registers[destination] = (uint64_t)(int64_t)bits_i(registers[lhs]); break;";
             case LONG_TO_INT -> "registers[destination] = (uint32_t)registers[lhs]; break;";
             case RETURN -> returningInt(result, "registers[lhs]");
@@ -1468,9 +1468,9 @@ public final class IntegerVm {
             case SHIFT_RIGHT -> binary(involve("sar_i(left, right & 31U)", false, mba, 3));
             case SHIFT_UNSIGNED -> binary(involve("left >> (right & 31U)", false, mba, 4));
             case NEGATE -> "stack[sp - 1] = vm_bar_i(~(uint32_t)stack[sp - 1]) + 1U; break;";
-            case TO_BYTE -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 255U, 128U); break;";
-            case TO_CHAR -> "stack[sp - 1] &= 65535U; break;";
-            case TO_SHORT -> "stack[sp - 1] = (uint32_t)narrow_i(bits_i(stack[sp - 1]), 65535U, 32768U); break;";
+            case TO_BYTE -> "stack[sp - 1] = " + toByteExpr("stack[sp - 1]") + "; break;";
+            case TO_CHAR -> "stack[sp - 1] = " + toCharExpr("stack[sp - 1]") + "; break;";
+            case TO_SHORT -> "stack[sp - 1] = " + toShortExpr("stack[sp - 1]") + "; break;";
             case NOP -> "break;";
             case POP -> "sp--; break;";
             case POP2 -> "sp -= 2; break;";
@@ -1523,13 +1523,28 @@ public final class IntegerVm {
         };
     }
 
+    // Integer narrowing without a readable mask or helper call: shift the low byte or
+    // half-word to the top and back through an optimization barrier, so the result is the
+    // exact sign- or zero-extended value but clang cannot fold it to a plain and/movsx.
+    private static String toByteExpr(String word) {
+        return "sar_i(vm_bar_i((uint32_t)" + word + " << 24U), 24U)";
+    }
+
+    private static String toShortExpr(String word) {
+        return "sar_i(vm_bar_i((uint32_t)" + word + " << 16U), 16U)";
+    }
+
+    private static String toCharExpr(String word) {
+        return "(vm_bar_i((uint32_t)" + word + " << 16U) >> 16U)";
+    }
+
     private static String returningInt(char descriptor, String value) {
         String interpreted = "bits_i(" + value + ")";
         String narrowed = switch (descriptor) {
             case 'Z' -> "(jboolean)((uint32_t)" + value + " & 1U)";
-            case 'B' -> "(jbyte)narrow_i(" + interpreted + ", 255U, 128U)";
-            case 'C' -> "(jchar)((uint32_t)" + value + " & 65535U)";
-            case 'S' -> "(jshort)narrow_i(" + interpreted + ", 65535U, 32768U)";
+            case 'B' -> "(jbyte)" + toByteExpr(value);
+            case 'C' -> "(jchar)" + toCharExpr(value);
+            case 'S' -> "(jshort)" + toShortExpr(value);
             default -> interpreted;
         };
         return "return " + narrowed + ";";
