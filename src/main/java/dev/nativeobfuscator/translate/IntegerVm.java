@@ -1002,7 +1002,7 @@ public final class IntegerVm {
         }
         code.append("    };\n");
         encoding.appendCipherState(code);
-        emitSwitches(code, program.switches());
+        emitSwitches(code, program.switches(), mba);
         code.append(exceptions.tables(program.instructions().size()));
         appendConstants(code, program.constants(), mba);
         code.append("    ").append(wide ? "uint64_t" : "uint32_t").append(" registers[").append(capacity).append("];\n");
@@ -1152,7 +1152,7 @@ public final class IntegerVm {
         }
         code.append("    };\n");
         encoding.appendCipherState(code);
-        emitSwitches(code, program.switches());
+        emitSwitches(code, program.switches(), mba);
         code.append(exceptions.tables(program.instructions().size()));
         appendConstants(code, program.constants(), mba);
         code.append("    ").append(word).append(" stack[").append(Math.max(1, stack)).append("], locals[")
@@ -1253,23 +1253,31 @@ public final class IntegerVm {
         };
     }
 
-    private static void emitSwitches(StringBuilder code, List<SwitchTable> switches) {
+    private static void emitSwitches(StringBuilder code, List<SwitchTable> switches, long mba) {
         if (switches.isEmpty()) return;
+        int kk = swKk(mba), kc = swKc(mba), tk = swTk(mba), tc = swTc(mba), fk = swFk(mba), fc = swFc(mba);
         code.append("    static const volatile uint32_t switches[][4] = {\n");
-        int offset = 0;
+        int offset = 0, s = 0;
         for (var table : switches) {
             int count = table.keys().length;
             boolean dense = count != 0 && (long)table.keys()[count - 1] - table.keys()[0] + 1 == count;
-            code.append("        {").append(offset).append(", ").append(table.keys().length)
-                .append(", ").append(table.fallback()).append(", ").append(dense ? 1 : 0).append("},\n");
+            int fallback = table.fallback() ^ (fk * (s + 1) ^ fc);
+            code.append("        {").append(offset).append(", ").append(count)
+                .append(", UINT32_C(").append(Integer.toUnsignedString(fallback)).append("), ").append(dense ? 1 : 0).append("},\n");
             offset += count;
+            s++;
         }
         code.append("    };\n    static const volatile uint32_t cases[][2] = {\n");
         if (offset == 0) code.append("        {0, 0},\n");
+        int row = 0;
         for (var table : switches)
-            for (int i = 0; i < table.keys().length; i++)
-                code.append("        {UINT32_C(").append(Integer.toUnsignedString(table.keys()[i]))
-                    .append("), ").append(table.targets()[i]).append("},\n");
+            for (int i = 0; i < table.keys().length; i++) {
+                int key = table.keys()[i] ^ (kk * (row + 1) ^ kc);
+                int target = table.targets()[i] ^ (tk * (row + 1) ^ tc);
+                code.append("        {UINT32_C(").append(Integer.toUnsignedString(key))
+                    .append("), UINT32_C(").append(Integer.toUnsignedString(target)).append(")},\n");
+                row++;
+            }
         code.append("    };\n");
     }
 
@@ -1345,7 +1353,7 @@ public final class IntegerVm {
             case LE -> registerBranch("<=", true);
             case REF_NULL, REF_NON_NULL -> referenceBranch(op, "registers[lhs]", null, "immediate", "");
             case REF_EQ, REF_NE -> referenceBranch(op, "registers[lhs]", "registers[rhs]", "immediate", "");
-            case SWITCH -> "{ uint32_t operand = immediate; " + switchDispatch("registers[lhs]") + " }";
+            case SWITCH -> "{ uint32_t operand = immediate; " + switchDispatch("registers[lhs]", mba) + " }";
             default -> {
                 if (!op.floating()) throw new IllegalStateException("Stack instruction remained after register lowering: " + op);
                 yield "registers[destination] = " + floatingExpression(op, "registers[lhs]", "registers[rhs]") + "; break;";
@@ -1381,28 +1389,35 @@ public final class IntegerVm {
         return "{ if (" + condition + ") pc = " + target + "; " + drop + "break; }";
     }
 
-    private static String switchDispatch(String key) {
+    private static String switchDispatch(String key, long mba) {
+        int kk = swKk(mba), kc = swKc(mba), tk = swTk(mba), tc = swTc(mba), fk = swFk(mba), fc = swFc(mba);
         return """
             {
                 jint key = bits_i(%s);
                 unsigned low = switches[operand][0];
                 unsigned count = switches[operand][1];
-                pc = switches[operand][2];
+                pc = switches[operand][2] ^ (%FALLBACK%);
                 if (switches[operand][3]) {
-                    uint32_t index = (uint32_t)key - cases[low][0];
-                    if (index < count) pc = cases[low + index][1];
+                    uint32_t index = (uint32_t)key - (cases[low][0] ^ (%KEY_LOW%));
+                    if (index < count) pc = cases[low + index][1] ^ (%TARGET_DENSE%);
                     break;
                 }
                 unsigned high = low + count;
                 while (low < high) {
                     unsigned mid = low + (high - low) / 2;
-                    jint candidate = bits_i(cases[mid][0]);
-                    if (candidate == key) { pc = cases[mid][1]; break; }
+                    jint candidate = bits_i(cases[mid][0] ^ (%KEY_MID%));
+                    if (candidate == key) { pc = cases[mid][1] ^ (%TARGET_MID%); break; }
                     if (candidate < key) low = mid + 1;
                     else high = mid;
                 }
                 break;
-            }""".formatted(key);
+            }"""
+            .replace("%s", key)
+            .replace("%FALLBACK%", swMask(fk, fc, "operand"))
+            .replace("%KEY_LOW%", swMask(kk, kc, "low"))
+            .replace("%KEY_MID%", swMask(kk, kc, "mid"))
+            .replace("%TARGET_DENSE%", swMask(tk, tc, "(low + index)"))
+            .replace("%TARGET_MID%", swMask(tk, tc, "mid"));
     }
 
     private static String dispatch(Op op, String word, char result, String onFailure, String target, long mba) {
@@ -1472,7 +1487,7 @@ public final class IntegerVm {
             case LONG_COMPARE -> longBinary("(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
             case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
             case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
-            case SWITCH -> switchDispatch("stack[--sp]");
+            case SWITCH -> switchDispatch("stack[--sp]", mba);
             default -> op.pops == 1
                 ? "stack[sp - 1] = " + floatingExpression(op, "stack[sp - 1]", null) + "; break;"
                 : longBinary(floatingExpression(op, "left", "right"));
@@ -1698,6 +1713,21 @@ public final class IntegerVm {
         String k1 = "UINT64_C(" + Long.toUnsignedString(constantK1(mba)) + ")";
         String k2 = "UINT64_C(" + Long.toUnsignedString(constantK2(mba)) + ")";
         return "constants[" + idx + "] ^ (" + k1 + " * ((uint64_t)" + idx + " + 1U) ^ " + k2 + ")";
+    }
+
+    // Per-method masks for the switch tables: case keys, case targets and the per-table fallback target
+    // are each stored xored with K*(row+1)^C so neither the switched values nor the control-flow targets
+    // appear in the clear. The dispatcher decrypts with the runtime row/table index, which cannot fold.
+    private static int swKk(long mba) { return (int) ((mba * 0x9e3779b1L) | 1L); }
+    private static int swKc(long mba) { return (int) (mba >>> 11); }
+    private static int swTk(long mba) { return (int) ((mba * 0x85ebca77L) | 1L); }
+    private static int swTc(long mba) { return (int) (mba >>> 23); }
+    private static int swFk(long mba) { return (int) ((mba * 0xc2b2ae3dL) | 1L); }
+    private static int swFc(long mba) { return (int) (mba >>> 5); }
+
+    /** C expression {@code K * (idx + 1U) ^ C} for a switch-table mask, with baked unsigned constants. */
+    private static String swMask(int k, int c, String idx) {
+        return "UINT32_C(" + Integer.toUnsignedString(k) + ") * (" + idx + " + 1U) ^ UINT32_C(" + Integer.toUnsignedString(c) + ")";
     }
 
     private static String binary(String expression) {
