@@ -12,7 +12,10 @@
   dispatch recovers it with the modular inverse, so the control-flow edges do not fold out under
   plain constant propagation. `odd * inverse == 1` is an arithmetic identity asserted at build time
   (int arithmetic is mod 2^32), not a hand-proven invariant that could miscompile; if the inverse
-  were ever wrong the encoding degrades to the identity. The pass is conservative by construction: a
+  were ever wrong the encoding degrades to the identity. A bounded island of decoy dispatch states
+  is also added that no real transition ever targets, so the decoys never execute and cannot change
+  behaviour, but they enlarge and tangle the state machine a person or decompiler has to read. The
+  pass is conservative by construction: a
   method is flattened only when every block boundary sits at an empty operand stack and every local
   has one consistent type (so the dispatch head is verifiable), each used non-parameter local is
   pre-initialized at entry to keep its slot defined, and every flattened method is re-checked with

@@ -1045,10 +1045,11 @@ Set `--jvm-flatten-seed 42` (JSON `jvmFlattenSeed`) to flatten eligible method b
 dispatch loop: the method is split into basic blocks driven by a randomized state variable through
 a single `lookupswitch`, so the linear order a decompiler reconstructs into loops and conditionals
 is destroyed. The successor state is stored under a modular bijection and decoded at the dispatch,
-so the control-flow edges are not plain constants that fold out under constant propagation. The
-pass is deliberately conservative. A method is flattened only when it can be proven verifiable --
-every block boundary must sit at an empty operand stack and every local must
-have one consistent type -- and every flattened method is re-checked with a full bytecode verifier
+so the control-flow edges are not plain constants that fold out under constant propagation. A
+bounded set of decoy dispatch states that never execute is added to enlarge and tangle the state
+machine. The pass is deliberately conservative. A method is flattened only when it can be proven
+verifiable -- every block boundary must sit at an empty operand stack and every local must have one
+consistent type -- and every flattened method is re-checked with a full bytecode verifier
 before it is kept; anything that cannot be proven falls back to the original, so the pass never
 emits unverifiable bytecode. Methods with try/catch blocks, `jsr`/`ret`, or existing switch
 instructions are left unchanged. This pass recomputes stack-map frames for the classes it flattens,

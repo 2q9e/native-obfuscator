@@ -42,6 +42,11 @@ import org.objectweb.asm.tree.analysis.SimpleVerifier;
 final class JvmControlFlow {
     private static final int MIN_BLOCKS = 4;
     private static final int MAX_BLOCKS = 2048;
+    private static final int MAX_DECOY_BLOCKS = 24;
+    private static final int[] DECOY_OPS = {
+        Opcodes.IADD, Opcodes.ISUB, Opcodes.IMUL, Opcodes.IOR,
+        Opcodes.IAND, Opcodes.IXOR, Opcodes.ISHL, Opcodes.IUSHR,
+    };
     private static final Map<LabelNode, LabelNode> EMPTY_LABELS = Map.of();
 
     private JvmControlFlow() {}
@@ -184,6 +189,20 @@ final class JvmControlFlow {
             blocks.get(i).state = value;
         }
 
+        // Decoy dispatch states: a bounded island of extra blocks no real transition ever targets,
+        // so they never execute and cannot change behaviour, but they enlarge and tangle the state
+        // machine a person or decompiler has to read. Each decoy transitions only to another decoy.
+        int bogusCount = Math.min(blocks.size(), MAX_DECOY_BLOCKS);
+        if (blocks.size() + bogusCount > MAX_BLOCKS) bogusCount = 0;
+        int[] bogus = new int[bogusCount];
+        for (int i = 0; i < bogusCount; i++) {
+            int value;
+            do { value = random.nextInt(); } while (!used.add(value));
+            bogus[i] = value;
+        }
+        int[] allStates = java.util.Arrays.copyOf(states, states.length + bogusCount);
+        System.arraycopy(bogus, 0, allStates, states.length, bogusCount);
+
         // Store the state through a modular bijection: the slot holds state*odd (mod 2^32) and the
         // dispatch recovers it with the modular inverse. odd*inv == 1 is an arithmetic identity we
         // assert here (int arithmetic is mod 2^32), so there is no hand-proven invariant that could
@@ -209,7 +228,7 @@ final class JvmControlFlow {
         out.add(new VarInsnNode(Opcodes.ILOAD, stateVar));
         pushInt(out, inv);
         out.add(new InsnNode(Opcodes.IMUL));
-        LookupSwitchInsnNode sw = buildSwitch(blocks, states);
+        LookupSwitchInsnNode sw = buildSwitch(allStates);
         out.add(sw);
 
         for (int i = 0; i < blocks.size(); i++) {
@@ -217,6 +236,11 @@ final class JvmControlFlow {
             LabelNode blockLabel = new LabelNode();
             block.entry = blockLabel;
             sw.labels.set(switchIndexOf(sw, block.state), blockLabel);
+        }
+        LabelNode[] bogusLabels = new LabelNode[bogusCount];
+        for (int i = 0; i < bogusCount; i++) {
+            bogusLabels[i] = new LabelNode();
+            sw.labels.set(switchIndexOf(sw, bogus[i]), bogusLabels[i]);
         }
         if (sw.dflt == null) sw.dflt = blocks.get(0).entry;
 
@@ -250,6 +274,17 @@ final class JvmControlFlow {
             }
         }
 
+        // Emit the decoy blocks: self-contained, stack-neutral filler (no dependency on method
+        // locals or their types, so it always verifies) that transitions to the next decoy state.
+        for (int i = 0; i < bogusCount; i++) {
+            out.add(bogusLabels[i]);
+            pushInt(out, random.nextInt());
+            pushInt(out, random.nextInt());
+            out.add(new InsnNode(DECOY_OPS[Math.floorMod(random.nextInt(), DECOY_OPS.length)]));
+            out.add(new InsnNode(Opcodes.POP));
+            setStateAndDispatch(out, bogus[(i + 1) % bogusCount], odd, stateVar, dispatch);
+        }
+
         method.instructions = out;
         method.maxLocals = stateVar + 1;
         method.maxStack = Math.max(method.maxStack, 2);
@@ -262,7 +297,7 @@ final class JvmControlFlow {
         out.add(new JumpInsnNode(Opcodes.GOTO, dispatch));
     }
 
-    private static LookupSwitchInsnNode buildSwitch(List<Block> blocks, int[] states) {
+    private static LookupSwitchInsnNode buildSwitch(int[] states) {
         int[] keys = states.clone();
         java.util.Arrays.sort(keys);
         LabelNode[] labels = new LabelNode[keys.length];
