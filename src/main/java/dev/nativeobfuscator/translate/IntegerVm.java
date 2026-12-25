@@ -1382,7 +1382,7 @@ public final class IntegerVm {
         String limit = wide ? "left == INT64_MIN && right == -1 ? " + overflow + " : " : "";
         String result = wide ? "uint64_t" : "uint32_t";
         return "{ " + type + " left = " + bits + "(registers[lhs]), right = " + bits + "(registers[rhs]); "
-            + "if (right == 0) { arithmetic_error(env); " + onFailure + " } registers[destination] = "
+            + "if (" + divisorZero("right") + ") { arithmetic_error(env); " + onFailure + " } registers[destination] = "
             + limit + "(" + result + ")(left " + operator + " right); break; }";
     }
 
@@ -1803,10 +1803,18 @@ public final class IntegerVm {
             + expression + "; break; }";
     }
 
+    // The divisor zero-test, expressed through the sign bit of (right | -right), which is set for every
+    // value but zero. Barriered so the native compiler cannot fold it back to a plain right == 0, which
+    // would re-expose the division handlers as a clean, recognizable landmark among the obfuscated ones.
+    // Unsigned negation keeps it exact and defined for every operand, INT64_MIN included.
+    private static String divisorZero(String var) {
+        return "(vm_bar_j((uint64_t)(" + var + ") | (UINT64_C(0) - (uint64_t)(" + var + "))) >> 63) == 0U";
+    }
+
     private static String division(String operator, String onFailure) {
         // Widen signed operands before division so Integer.MIN_VALUE / -1 can wrap in uint32_t.
         return "{ int64_t right = bits_i(stack[--sp]); int64_t left = bits_i(stack[sp - 1]); "
-            + "if (right == 0) { arithmetic_error(env); " + onFailure + " } "
+            + "if (" + divisorZero("right") + ") { arithmetic_error(env); " + onFailure + " } "
             + "stack[sp - 1] = (uint32_t)(left " + operator + " right); break; }";
     }
 
@@ -1817,7 +1825,7 @@ public final class IntegerVm {
 
     private static String longDivision(String operator, String overflow, String onFailure) {
         return "{ jlong right = bits_j(stack[--sp]); jlong left = bits_j(stack[sp - 1]); "
-            + "if (right == 0) { arithmetic_error(env); " + onFailure + " } "
+            + "if (" + divisorZero("right") + ") { arithmetic_error(env); " + onFailure + " } "
             + "stack[sp - 1] = left == INT64_MIN && right == -1 ? " + overflow
             + " : (uint64_t)(left " + operator + " right); break; }";
     }

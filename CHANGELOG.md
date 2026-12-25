@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Obfuscate the divisor zero-test in the virtualized division and remainder handlers. The handlers
+  guarded division with a plain `if (right == 0)`, the one recognizable comparison left among the
+  MBA-obfuscated arithmetic handlers and a clean landmark that let an analyst locate and identify
+  them at a glance. The test now runs through the sign bit of `right | -right` (set for every value
+  but zero), barriered so the native compiler cannot fold it back to a relational operator, using
+  unsigned negation so it stays exact and defined for every operand including `INT64_MIN`. Applied to
+  all three emitters (stack int, stack long, register int and long). Verified: the exception suite
+  confirms division by zero still throws `ArithmeticException`, the exact-match VM suite matches the
+  JVM across all three modes, the emitted C carries no plain `right == 0`, and the six targets and
+  the broad differential pass.
 - Strengthen the interleaved VM decoy predicates. They were constant opaque predicates built from
   textbook always-false parity identities (`n*(n+1) & 1`, `n ^ n`, products of consecutive
   integers), on a barriered constant -- the exact shape a deobfuscator or SMT solver folds to a dead
