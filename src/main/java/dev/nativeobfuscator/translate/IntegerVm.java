@@ -1021,7 +1021,7 @@ public final class IntegerVm {
             local += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
-        code.append(decoyGuard(mba));
+        code.append(decoy(mba, 0)).append(decoy(mba, 1));
         code.append("""
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
             """);
@@ -1044,6 +1044,7 @@ public final class IntegerVm {
                 default -> registerDispatch(op, signature.result(), onFailure, "registers[rhs]", mba);
             };
             handlerDispatch.appendHandler(code, tags[op.ordinal()]);
+            if (decoyAt(mba, op.ordinal())) code.append(decoy(mba, op.ordinal() + 7));
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
@@ -1175,7 +1176,7 @@ public final class IntegerVm {
             slot += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
-        code.append(decoyGuard(mba));
+        code.append(decoy(mba, 0)).append(decoy(mba, 1));
         code.append("""
                 unsigned sp = 0;
                 for (unsigned pc = 0; pc < sizeof program / sizeof program[0];) {
@@ -1197,6 +1198,7 @@ public final class IntegerVm {
             Op op = ops[n];
             if (!used.contains(op)) continue;
             handlerDispatch.appendHandler(code, tags[n]);
+            if (decoyAt(mba, n)) code.append(decoy(mba, n + 7));
             if (op.stackPermutation()) {
                 int maximum = stack - Math.max(0, op.pushes - op.pops);
                 if (maximum < op.pops) throw new IllegalStateException("Permutation exceeds verified VM stack");
@@ -1579,12 +1581,6 @@ public final class IntegerVm {
     }
 
     /**
-     * An opaque-predicate decoy emitted once per VM method. {@code n * (n + 1)} is always even, so the
-     * guard never holds, but the two independent {@code vm_bar_i} barriers stop the native compiler from
-     * proving it and pruning the dead body, which a volatile sink keeps present in the binary. The result
-     * is plausible-looking handler code in every VM method that never runs and changes nothing.
-     */
-    /**
      * Wraps an exact result in a per-method barriered involution ({@code (x ^ K) ^ K} or
      * {@code (x + K) - K}) so the operator stays hidden in handlers that have no cheap MBA identity
      * (multiply and the shifts). The two barriers stop the native compiler from cancelling the pair.
@@ -1598,11 +1594,44 @@ public final class IntegerVm {
             : bar + "((" + expr + ") ^ " + kc + ") ^ " + kc;
     }
 
-    private static String decoyGuard(long mba) {
-        String k = Integer.toUnsignedString((int) ((mba >>> 17) & 0xffffffL)) + "U";
-        String c = Integer.toUnsignedString((int) (mba * 0x9e3779b9L) | 1) + "U";
-        return "    if ((vm_bar_i(" + k + ") * (vm_bar_i(" + k + ") + 1U) & 1U) != 0U)\n"
-             + "        vm_decoy += " + c + " ^ (vm_decoy >> 3);\n";
+    /**
+     * Emits one opaque-predicate decoy: an {@code if} whose condition is false for every input, but whose
+     * falsity the native compiler cannot prove. Each predicate reads two or more independent
+     * {@code vm_bar_i} barriers that all return the same value at run time. The compiler sees unrelated
+     * opaque values and keeps the branch; at run time the equal values make the condition one of the
+     * always-false identities -- consecutive integers multiply to an even number, four consecutive to a
+     * multiple of eight, a value xored with itself is zero -- all exact under 32-bit wraparound. The
+     * guarded body writes a volatile sink so the branch is never pruned at link time. The predicate shape,
+     * its constant and the body are all drawn from the key, so no two decoys share a shape and the class
+     * cannot be filtered by a single signature or sink expression.
+     */
+    private static String decoy(long key, int salt) {
+        long h = (key ^ (salt * 0x9e3779b97f4a7c15L)) * 0xff51afd7ed558ccdL;
+        String n = "vm_bar_i(" + Integer.toUnsignedString((int) (h >>> 40)) + "U)";
+        // Start shape varies per method; adding salt keeps successive decoys in one method on different shapes.
+        String pred = switch ((int) ((((key * 0xc2b2ae3d27d4eb4fL) >>> 5) + salt) % 6)) {
+            case 0 -> "(" + n + " * (" + n + " + 1U) & 1U) != 0U";
+            case 1 -> "(" + n + " * (" + n + " - 1U) & 1U) != 0U";
+            case 2 -> "((" + n + " ^ " + n + ") & 1U) != 0U";
+            case 3 -> "((" + n + " * " + n + " + " + n + ") & 1U) != 0U";
+            case 4 -> "((" + n + " * (" + n + " + 1U) * (" + n + " + 2U) * (" + n + " + 3U)) & 7U) != 0U";
+            default -> "(" + n + " * (" + n + " + 1U) % 2U) != 0U";
+        };
+        String d1 = Integer.toUnsignedString((int) (h * 0x9e3779b9L) | 1) + "U";
+        String d2 = Integer.toUnsignedString((int) (h >>> 12) | 1) + "U";
+        String body = switch ((int) ((h >>> 2) & 3)) {
+            case 0 -> "vm_decoy += vm_bar_i(vm_decoy ^ " + d1 + ") * " + d2;
+            case 1 -> "vm_decoy ^= vm_bar_i(vm_decoy + " + d1 + ") - " + d2;
+            case 2 -> "vm_decoy = vm_bar_i(vm_decoy * " + d1 + ") ^ " + d2;
+            default -> "vm_decoy -= vm_bar_i(vm_decoy | " + d1 + ") + " + d2;
+        };
+        return "        if (" + pred + ") " + body + ";\n";
+    }
+
+    /** True for the roughly one-in-three handlers (by key and opcode index) that receive an interleaved decoy. */
+    private static boolean decoyAt(long key, int index) {
+        long h = (key ^ ((index + 1) * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
+        return (h >>> 61) % 3 == 0;
     }
 
     private static String binary(String expression) {
