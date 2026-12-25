@@ -1051,6 +1051,7 @@ public final class IntegerVm {
         }
         for (var literal : literalTags.entrySet()) {
             handlerDispatch.appendHandler(code, tags[literal.getValue()]);
+            if (decoyAt(mba, literal.getValue())) code.append(decoy(mba, literal.getValue() + 61, false));
             // Sign-extend the byte as uint32_t so arithmetic still wraps at JVM int width.
             code.append(registerDispatch(literal.getKey(), signature.result(), onFailure, "((rhs ^ 128U) - 128U)", mba))
                 .append('\n');
@@ -1218,6 +1219,7 @@ public final class IntegerVm {
         }
         for (int index = 0; index < superinstructions.size(); index++) {
             handlerDispatch.appendHandler(code, tags[ordinaryTags + index]);
+            if (decoyAt(mba, ordinaryTags + index)) code.append(decoy(mba, ordinaryTags + index + 61, true));
             code.append("{\n");
             for (var instruction : superinstructions.get(index)) {
                 // The same nonthrowing handler bodies serve both standalone and combined instructions.
