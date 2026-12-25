@@ -312,6 +312,16 @@ limited to 1 MiB and must omit document type declarations.
     thread with `ThreadHideFromDebugger`.
   - **macOS** reads the `P_TRACED` flag and the parent process name
     (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
+  - **All platforms** also time a tiny deterministic block: under single-step or
+    heavy instrumentation every instruction traps, so the minimum over several
+    runs balloons past a high floor, while taking the minimum filters scheduler
+    preemption so a clean (even loaded) process never trips it (`CLOCK_MONOTONIC`
+    on Linux and macOS, `QueryPerformanceCounter` on Windows). This vector targets
+    the debugger's effect on the target rather than an OS flag, so the usermode
+    anti-anti-debug hooks (which fake `TracerPid`, the PEB and
+    `NtQueryInformationProcess`) do not address it. On **Linux** a personality
+    check additionally catches the common "disable ASLR to debug" setup (gdb and
+    `setarch -R` run the target with `ADDR_NO_RANDOMIZE`).
   - **All platforms** also run a self-integrity (anti-tamper) scan: at start-up
     it snapshots a window at the entry of each detection, enforcement, and
     termination routine and later re-compares them, so a software breakpoint or

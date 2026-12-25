@@ -32,6 +32,13 @@ import java.util.HexFormat;
  *       with {@code TerminateProcess}.
  *   <li><b>macOS</b> reads the {@code P_TRACED} flag and the parent process name through
  *       {@code sysctl} and sets {@code PT_DENY_ATTACH}.
+ *   <li><b>All platforms</b> also time a tiny deterministic block ({@code CLOCK_MONOTONIC}, or
+ *       {@code QueryPerformanceCounter} on Windows): single-step or heavy instrumentation inflates
+ *       the minimum over several runs past a high floor, while the minimum filters preemption so a
+ *       clean run never trips it. On <b>Linux</b> a {@code personality} check additionally catches
+ *       the {@code ADDR_NO_RANDOMIZE} (disabled-ASLR) setup that gdb and {@code setarch -R} use.
+ *       Both target the debugger's effect rather than an OS flag, so the usermode anti-anti-debug
+ *       hooks do not address them.
  * </ul>
  * On every platform it also runs a self-integrity (anti-tamper) scan: at start-up it snapshots a
  * window at the entry of each detection, enforcement, and termination routine, and later re-compares
@@ -472,6 +479,53 @@ public final class AntiDebug {
                 return *a == *b;
             }
 
+            /* Timing vector: a tiny deterministic block runs in well under a microsecond, but under
+               single-step or heavy instrumentation every instruction traps to the debugger, so the
+               minimum over several runs balloons past a high floor. Taking the minimum filters
+               scheduler preemption, so a clean (even loaded) process never trips it. This is the one
+               vector the usermode anti-anti-debug hooks do not address: they fake the OS's answers
+               about a debugger (TracerPid, PEB, NtQueryInformationProcess), not execution latency. */
+            #ifndef CLOCK_MONOTONIC
+            #define CLOCK_MONOTONIC 1
+            #endif
+            #if defined(__linux__)
+            /* -std=c11 hides this POSIX declaration on Linux; macOS/BSD headers declare it with a
+               clockid_t argument, so redeclaring there would conflict. */
+            extern int clock_gettime(int, struct timespec *);
+            #endif
+            NAME_GATED static int NAME_timing(void) {
+            #if defined(__linux__) || (defined(__APPLE__) && defined(__MACH__))
+                uint64_t best = (uint64_t)-1;
+                for (int r = 0; r < 8; r++) {
+                    struct timespec a, b;
+                    volatile unsigned acc = 0;
+                    clock_gettime(CLOCK_MONOTONIC, &a);
+                    for (int i = 0; i < 256; i++) acc += (unsigned)i * 2654435761u;
+                    clock_gettime(CLOCK_MONOTONIC, &b);
+                    long long d = (long long)(b.tv_sec - a.tv_sec) * 1000000000ll
+                                + (long long)(b.tv_nsec - a.tv_nsec);
+                    if (d >= 0 && (uint64_t)d < best) best = (uint64_t)d;
+                }
+                return best > 2000000ull;              /* 2 ms for 256 trivial ops */
+            #elif defined(_WIN32)
+                LARGE_INTEGER freq;
+                if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) return 0;
+                uint64_t best = (uint64_t)-1;
+                for (int r = 0; r < 8; r++) {
+                    LARGE_INTEGER a, b;
+                    volatile unsigned acc = 0;
+                    QueryPerformanceCounter(&a);
+                    for (int i = 0; i < 256; i++) acc += (unsigned)i * 2654435761u;
+                    QueryPerformanceCounter(&b);
+                    uint64_t d = (uint64_t)(b.QuadPart - a.QuadPart);
+                    if (d < best) best = d;
+                }
+                return best > (uint64_t)freq.QuadPart / 500ull;   /* ~2 ms worth of ticks */
+            #else
+                return 0;
+            #endif
+            }
+
             #if defined(__linux__)
             static long NAME_raw_open(const char *path) {
                 return syscall(SYS_openat, AT_FDCWD, path, O_RDONLY, 0);
@@ -560,7 +614,17 @@ public final class AntiDebug {
                 syscall(SYS_close, fd);
                 return found;
             }
-            NAME_GATED static int NAME_probe(void) { return NAME_tracer() || NAME_parent() || NAME_instrumented(); }
+            /* gdb (and setarch -R) run the target with ADDR_NO_RANDOMIZE; a normal launch does not.
+               personality(0xffffffff) queries the current persona without changing it. This catches
+               the common "disable ASLR to debug" setup, which the OS-answer hooks do not touch. */
+            NAME_GATED static int NAME_persona(void) {
+                long p = syscall(SYS_personality, 0xffffffffUL);
+                return p >= 0 && (p & 0x0040000L) != 0;      /* ADDR_NO_RANDOMIZE */
+            }
+            NAME_GATED static int NAME_probe(void) {
+                return NAME_tracer() || NAME_parent() || NAME_instrumented()
+                    || NAME_persona() || NAME_timing();
+            }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
             static void NAME_nap(void) {
                 struct timespec nap;
@@ -588,6 +652,7 @@ public final class AntiDebug {
                 };
                 for (unsigned i = 0; i < sizeof debuggers / sizeof debuggers[0]; i++)
                     if (NAME_streq(info.kp_proc.p_comm, debuggers[i])) return 1;
+                if (NAME_timing()) return 1;
                 return 0;
             }
             static void NAME_harden(void) { ptrace(PT_DENY_ATTACH, 0, (char *)0, 0); }
@@ -640,6 +705,7 @@ public final class AntiDebug {
                         }
                     }
                 }
+                if (NAME_timing()) return 1;
                 return 0;
             }
             static void NAME_harden(void) { }

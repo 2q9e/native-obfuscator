@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Harden the anti-debug detection with two less-generic vectors that the usermode
+  anti-anti-debug hooks (ScyllaHide and the like) do not address, since they fake the
+  OS's answers about a debugger rather than its effect on the target. A timing vector
+  times a tiny deterministic block: under single-step or heavy instrumentation every
+  instruction traps, so the minimum over several runs balloons past a high floor,
+  while taking the minimum filters scheduler preemption so a clean (even loaded)
+  process never trips it (`CLOCK_MONOTONIC` on Linux and macOS, `QueryPerformanceCounter`
+  on Windows). On Linux a personality check catches the common "disable ASLR to debug"
+  setup (gdb and `setarch -R` run the target with `ADDR_NO_RANDOMIZE`). Both run through
+  the existing probe on every platform, so they share the termination path, the monitor
+  thread, the entry-window self-scan and the post-link integrity seal; no new flag, they
+  come with the anti-debug seed.
 - Add `--native-anti-dump-seed` to harden the protected native library against
   memory dumping. It extends the anti-debug enforcer (and requires
   `--native-anti-debug-seed`), running once at start-up through the shared, sealed,

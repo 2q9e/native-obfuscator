@@ -106,8 +106,13 @@ def main():
                           "/proc/self/maps", "gum-js-loop", "frida",
                           "P_TRACED", "PT_DENY_ATTACH", "debugserver",
                           "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
-                          "GetThreadContext"):
+                          "GetThreadContext",
+                          # Less-generic vectors the usermode anti-anti-debug hooks do not address:
+                          # single-step/instrumentation timing and the gdb ADDR_NO_RANDOMIZE persona.
+                          "SYS_personality", "ADDR_NO_RANDOMIZE", "clock_gettime", "QueryPerformanceCounter"):
             assert technique in source, f"missing {technique} detection"
+        assert f"{probe}_persona" in source and f"{probe}_timing" in source, "hardened detection vectors missing"
+        assert f"|| {probe}_timing()" in source, "timing vector not wired into the probe"
 
         # The virtualization detector is a no-op stub until --native-anti-vm-seed is set, and
         # carries no x86 timing/CPUID code in that case.
