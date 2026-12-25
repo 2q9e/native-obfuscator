@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Add `--native-anti-vm-seed` to abort when the protected program runs inside a
+  virtual machine or sandbox. It extends the anti-debug enforcer (and requires
+  `--native-anti-debug-seed`), so the detectors share its kill path, background
+  monitor, entry-window self-scan, post-link integrity seal and ChaCha key-fold:
+  a static patch of a VM detector is caught by the integrity check and garbles
+  string decryption, not merely a branch an attacker can neutralise. Detection
+  combines independent signals into a conservative weighted score, so a clean
+  bare-metal host scores 0 and is never aborted. On x86-64 it reads the CPUID
+  hypervisor-present bit, the hypervisor vendor leaf (VMware, KVM, VirtualBox, Xen,
+  Hyper-V, QEMU/TCG, bhyve, Parallels), the CPU brand string, and — the centrepiece
+  — CPUID VM-exit timing: CPUID always traps under hardware virtualization, so its
+  latency dwarfs a non-trapping RDTSC baseline. That timing signal is the one the
+  VM-hiding tools (VBoxHardenedLoader, VMwareCloak) state they cannot scrub, since
+  they spoof static artifacts and not instruction latency. On Linux (any
+  architecture) it also reads the `/sys/class/dmi/id` vendor strings and guest-tool
+  device nodes through raw syscalls. The timing test compares minima (a floor plus
+  a large multiple of the measurement overhead) to stay hardware-portable and avoid
+  false positives on a slow bare-metal core. Anti-VM is aggressive by nature — it
+  also aborts in legitimate VMs and most cloud hosts — so it is opt-in and separate
+  from anti-debug. The x86 timing threshold may need per-hardware calibration; the
+  x86 and non-Linux paths are cross-compiled and statically verified on a Linux
+  host, the no-false-positive bare-metal run is verified on aarch64, and the x86
+  timing path should be validated on the real target before you rely on it.
 - Add `--native-anti-debug-seed` to guard converted method entries and run a
   background monitor thread that aborts when a debugger is attached, at start-up
   or later. It combines independent per-platform techniques and resists the

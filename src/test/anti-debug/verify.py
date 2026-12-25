@@ -109,6 +109,11 @@ def main():
                           "GetThreadContext"):
             assert technique in source, f"missing {technique} detection"
 
+        # The virtualization detector is a no-op stub until --native-anti-vm-seed is set, and
+        # carries no x86 timing/CPUID code in that case.
+        assert f"{probe}_vm(void) {{ return 0; }}" in source, "anti-vm stub missing without the seed"
+        assert f"{probe}_rdtsc" not in source, "VM timing code emitted without the anti-vm seed"
+
         # With string encryption the anti-debug code hash is folded into the ChaCha key (Linux and
         # Windows), so a static patch of a detector garbles decryption instead of a bypassable branch.
         folded = work / "folded.c"
@@ -120,6 +125,32 @@ def main():
         assert "_keyfold(unsigned i)" in fsrc, "string key-fold accessor missing"
         assert "_keyfold(i)" in fsrc, "code hash not folded into the ChaCha key"
         assert "NAME_fold" not in fsrc, "unsubstituted NAME token leaked into the key fold"
+
+        # --native-anti-vm-seed adds a virtualization detector to the same enforcer. It is GATED
+        # into the hashed code section and routed through _detect(), so the entry guard, the monitor
+        # thread, the static integrity check and the key-fold all cover it like the debugger checks.
+        # The centrepiece is CPUID VM-exit timing (rdtsc/cpuid) — the signal the VM-hiding tools
+        # cannot scrub — backed by the hypervisor CPUID leaves and Linux DMI/device artifacts.
+        vm = work / "antivm.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-anti-vm-seed", "7",
+             "--emit-c", "--output", vm])
+        vsrc = vm.read_text()
+        # The anti-vm seed changes the build config, so its symbol token differs from the
+        # anti-debug-only emit above; derive it from this source.
+        vprobes = set(re.findall(r"static int (antidbg_[0-9a-f]{16})_vm\(void\)", vsrc))
+        assert len(vprobes) == 1, vprobes
+        vprobe = vprobes.pop()
+        assert f"{vprobe}_GATED static int {vprobe}_vm(void)" in vsrc, "VM detector not gated into the sealed section"
+        assert f"|| {vprobe}_vm()" in vsrc, "VM detector not routed through _detect()"
+        assert f"{vprobe}_rdtsc" in vsrc and f"{vprobe}_cpuid" in vsrc, "VM-exit timing primitives missing"
+        for technique in ("1u << 31", "0x40000000u", "VMwareVMware", "KVMKVMKVM", "XenVMMXenVMM",
+                          "/sys/class/dmi/id/sys_vendor", "Virtual Machine", "/dev/vboxguest"):
+            assert technique in vsrc, f"missing {technique} VM detection"
+        assert "__NAME_VM_BLOCK__" not in vsrc and "NAME_vm" not in vsrc, "unsubstituted token leaked into the VM block"
+
+        # Anti-vm requires anti-debug: it shares the enforcer, the kill path and the seal.
+        run([tool, "protect", *select, "--native-anti-vm-seed", "7", "--emit-c", "--output", work / "reject.c"],
+            expected=2)
 
         # Without the seed the probe is absent.
         plain = work / "plain.c"
@@ -137,6 +168,23 @@ def main():
         first = protected.read_bytes()
         run(build)
         assert protected.read_bytes() == first, "anti-debug build is not reproducible"
+
+        # An anti-vm build must not false-positive on bare metal, and must abort cleanly in a VM.
+        # On bare metal (score 0) it reproduces the output; in a VM (e.g. CI) the shared kill path
+        # fires before the guarded entry runs, so output is suppressed, not corrupted. Either is a
+        # pass; a native crash or leaked wrong output is not.
+        protected_vm = work / "protected-vm.jar"
+        run([tool, "protect", *select, "--padding", "off", "--native-anti-debug-seed", "42",
+             "--native-anti-vm-seed", "7", "--output", protected_vm])
+        got_vm = subprocess.run(
+            [str(java_bin / "java"), "--enable-native-access=ALL-UNNAMED", "-jar", str(protected_vm)],
+            capture_output=True, text=True, timeout=120)
+        if got_vm.returncode == 0:
+            assert got_vm.stdout == expected, "anti-vm build changed output on bare metal"
+            assert not got_vm.stderr, got_vm.stderr
+        else:
+            assert got_vm.stdout.strip() != expected.strip(), "anti-vm aborted but leaked output"
+            print("Anti-vm end-to-end: virtualization detected on this host; abort path exercised")
 
         # Under a tracer the guarded entry aborts before producing output.
         if sys.platform.startswith("linux"):

@@ -359,6 +359,28 @@ limited to 1 MiB and must omit document type declarations.
   from the original library, not a one-line patch. Works with the default C pipeline and
   `--emit-c`, and fold the same seed into `verify` and `apply`. JSON key is
   `nativeAntiDebugSeed`.
+- `--native-anti-vm-seed 42` adds virtualization detection to the anti-debug
+  enforcer and so requires `--native-anti-debug-seed`. The VM detectors run through
+  the same detection path as the debugger checks, so the entry guard, the
+  background monitor, the static integrity seal and the ChaCha key-fold all cover
+  them: a static patch of a detector is caught (and, with `--native-string-seed`,
+  corrupts decryption) exactly as for the debugger probes. Detection sums
+  independent signals into a conservative score; a clean bare-metal host scores
+  zero and is never aborted. On x86-64 it checks the CPUID hypervisor-present bit
+  (leaf 1), the hypervisor vendor leaf `0x40000000` (VMware, KVM, VirtualBox, Xen,
+  Hyper-V, QEMU/TCG, bhyve, Parallels), the CPU brand string, and CPUID VM-exit
+  timing — CPUID always traps under hardware virtualization, so its latency far
+  exceeds a non-trapping RDTSC baseline. The timing check is the signal the
+  VM-hiding tools cannot remove, because they rewrite static artifacts (registry,
+  DMI, firmware) and not instruction latency; it compares minima against a floor
+  and a large multiple of the measurement overhead to stay portable across
+  hardware. On Linux (any architecture) it also reads the `/sys/class/dmi/id`
+  vendor fields and guest-tool device nodes through raw syscalls. Because it aborts
+  in every VM — legitimate cloud hosts and analysis sandboxes alike — it is opt-in
+  and separate from anti-debug. The x86-64 timing threshold may need calibration
+  for unusual hardware; like the integrity seal, the x86 and non-Linux paths are
+  statically verified from a Linux host and should be validated on the real target.
+  JSON key is `nativeAntiVmSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
   methods, including empty strings and any length representable in a class-file
   string constant. For Java 21 or newer class files, this also covers a

@@ -76,8 +76,108 @@ public final class AntiDebug {
     }
 
     /** Shared detection support appended to the generated C prelude. */
-    public static String support(long seed, String id, boolean foldStringKeys) {
+    public static String support(long seed, String id, boolean foldStringKeys, Long antiVmSeed) {
         String name = probe(seed, id);
+        String vmBlock = antiVmSeed == null
+            ? "            NAME_GATED static int NAME_vm(void) { return 0; }\n"
+            : """
+            #if defined(__x86_64__)
+            static inline uint64_t NAME_rdtsc(void) {
+                uint32_t lo, hi;
+                __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+                return ((uint64_t)hi << 32) | lo;
+            }
+            static inline void NAME_cpuid(uint32_t leaf, uint32_t sub, uint32_t out[4]) {
+                __asm__ __volatile__("cpuid"
+                    : "=a"(out[0]), "=b"(out[1]), "=c"(out[2]), "=d"(out[3])
+                    : "a"(leaf), "c"(sub));
+            }
+            #endif
+            /* Virtualization detection (enabled with --native-anti-vm-seed). Independent weak
+               signals are summed into a conservative score; a clean bare-metal host scores 0,
+               and the verdict is cached. It is NAME_GATED, so it shares the entry-window
+               self-scan, the monitor thread and the post-link seal with the debugger checks:
+               a static patch of a detector is caught by NAME_integrity and corrupts the folded
+               string key, not merely a branch an attacker can neutralise. */
+            static _Atomic int NAME_vm_cache = -1;
+            NAME_GATED static int NAME_vm(void) {
+                int cached = atomic_load_explicit(&NAME_vm_cache, memory_order_relaxed);
+                if (cached >= 0) return cached;
+                int score = 0;
+            #if defined(__x86_64__)
+                {
+                    uint32_t r[4];
+                    NAME_cpuid(1u, 0u, r);
+                    if (r[2] & (1u << 31)) score += 2;            /* hypervisor-present bit */
+                    NAME_cpuid(0x40000000u, 0u, r);               /* hypervisor vendor leaf */
+                    char vendor[13];
+                    memcpy(vendor + 0, &r[1], 4);
+                    memcpy(vendor + 4, &r[2], 4);
+                    memcpy(vendor + 8, &r[3], 4);
+                    vendor[12] = '\\0';
+                    static const char *const sigs[] = {
+                        "VMwareVMware", "KVMKVMKVM", "VBoxVBoxVBox", "XenVMMXenVMM",
+                        "Microsoft Hv", "TCGTCGTCGTCG", "prl hyperv", "bhyve bhyve",
+                        "ACRNACRNACRN" };
+                    for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+                        if (NAME_find(vendor, sigs[i])) { score += 3; break; }
+                    char brand[49];
+                    for (unsigned i = 0; i < 3u; i++) {
+                        NAME_cpuid(0x80000002u + i, 0u, r);
+                        memcpy(brand + i * 16 + 0,  &r[0], 4);
+                        memcpy(brand + i * 16 + 4,  &r[1], 4);
+                        memcpy(brand + i * 16 + 8,  &r[2], 4);
+                        memcpy(brand + i * 16 + 12, &r[3], 4);
+                    }
+                    brand[48] = '\\0';
+                    if (NAME_find(brand, "QEMU") || NAME_find(brand, "Virtual")) score += 2;
+                    /* VM-exit timing: CPUID always traps under hardware virtualization, so its
+                       latency dwarfs a non-trapping RDTSC baseline. Comparing minima stays
+                       hardware-portable; flag only when CPUID is far above a floor AND a large
+                       multiple of the measurement overhead, so a slow bare-metal core is safe. */
+                    uint64_t base = (uint64_t)-1, trap = (uint64_t)-1;
+                    for (unsigned i = 0; i < 64u; i++) {
+                        uint64_t a = NAME_rdtsc();
+                        uint64_t b = NAME_rdtsc();
+                        if (b - a < base) base = b - a;
+                    }
+                    for (unsigned i = 0; i < 64u; i++) {
+                        uint32_t t[4];
+                        uint64_t a = NAME_rdtsc();
+                        NAME_cpuid(0u, 0u, t);
+                        uint64_t b = NAME_rdtsc();
+                        if (b - a < trap) trap = b - a;
+                    }
+                    if (trap > 1000u && base != 0u && trap > base * 50u) score += 3;
+                }
+            #endif
+            #if defined(__linux__)
+                {
+                    char buf[256];
+                    static const char *const dmi[] = {
+                        "/sys/class/dmi/id/sys_vendor", "/sys/class/dmi/id/product_name",
+                        "/sys/class/dmi/id/board_vendor", "/sys/class/dmi/id/bios_vendor" };
+                    static const char *const marks[] = {
+                        "QEMU", "VirtualBox", "innotek", "VMware", "Xen", "Bochs",
+                        "Parallels", "Virtual Machine", "KVM", "BHYVE" };
+                    for (unsigned f = 0; f < sizeof dmi / sizeof dmi[0]; f++) {
+                        if (NAME_slurp(dmi[f], buf, sizeof buf) <= 0) continue;
+                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                            if (NAME_find(buf, marks[m])) { score += 2; break; }
+                    }
+                    static const char *const nodes[] = {
+                        "/dev/vboxguest", "/dev/vboxuser", "/dev/vmci" };
+                    for (unsigned d = 0; d < sizeof nodes / sizeof nodes[0]; d++) {
+                        long fd = NAME_raw_open(nodes[d]);
+                        if (fd >= 0) { syscall(SYS_close, fd); score += 2; break; }
+                    }
+                }
+            #endif
+                int verdict = score >= 3 ? 1 : 0;
+                atomic_store_explicit(&NAME_vm_cache, verdict, memory_order_relaxed);
+                return verdict;
+            }
+            """;
         return (("""
             #include <stdatomic.h>
             #include <stdint.h>
@@ -471,7 +571,8 @@ public final class AntiDebug {
                 __builtin_trap();
             }
 
-            NAME_GATED static int NAME_detect(void) { return NAME_probe() || NAME_scan(); }
+__NAME_VM_BLOCK__
+            NAME_GATED static int NAME_detect(void) { return NAME_probe() || NAME_scan() || NAME_vm(); }
 
             #if defined(_WIN32)
             static DWORD WINAPI NAME_monitor(LPVOID argument) {
@@ -577,7 +678,7 @@ public final class AntiDebug {
                 }
                 return NAME_fold[i & 7u];
             }
-            """)).replace("NAME", name);
+            """)).replace("__NAME_VM_BLOCK__", vmBlock).replace("NAME", name);
     }
 
     /** Inserts the entry guard into the generated C for the registered entry {@code symbol}. */
