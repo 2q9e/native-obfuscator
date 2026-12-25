@@ -322,29 +322,36 @@ limited to 1 MiB and must omit document type declarations.
     code. This live scan catches a debugger patching the loaded process in
     memory; on Linux a separate static check (below) also catches an on-disk
     patch.
-  - **Linux** additionally resists a *static* on-disk patch of the detector
-    code. The detector functions are compiled into a dedicated section whose
-    FNV-1a hash is computed from the linked library and baked into it after
-    stripping; at run time the integrity routine recomputes the hash over the
-    loaded section and compares. Patching any detector on disk — for example
-    rewriting a check to always report "no debugger" — changes the section, so
-    the hash no longer matches and the process terminates through the same path
-    as a live detection. This closes the gap the live scan leaves for the
-    detector code; patching the enforcer or terminator routines themselves
+  - **Linux (ELF) and Windows (PE)** additionally resist a *static* on-disk patch
+    of the detector code. The detector functions are compiled into a dedicated
+    section whose FNV-1a hash is computed from the linked library and baked into it
+    after stripping; at run time the integrity routine locates the loaded section
+    per format (Linux `__start`/`__stop` symbols, a Windows `__ImageBase` header
+    walk) and recomputes the hash. Patching any detector on disk — for example
+    rewriting a check to always report "no debugger" — changes the section, so the
+    hash no longer matches and the process terminates through the same path as a
+    live detection. The detector code carries no load-time relocations, so its
+    bytes match on disk and in memory. This closes the gap the live scan leaves for
+    the detector code; patching the enforcer or terminator routines themselves
     remains the accepted limit of any in-process check. It needs no new flag — it
-    is enabled whenever the anti-debug seed is set — and fails open (never aborts
-    a clean build) if the post-link bake is skipped. Windows and macOS keep the
-    live scan only.
+    is enabled whenever the anti-debug seed is set — and fails open (never aborts a
+    clean build) if the post-link bake is skipped or the section cannot be located.
+    **macOS** is wired through the same path (reading its `__TEXT` section via
+    `getsectiondata`) but is currently inert: the Mach-O linker folds the named code
+    section into `__text`, and arm64 dylibs are ad-hoc-signed, which the post-link
+    seal must not invalidate — so macOS keeps the live scan only. The Windows and
+    macOS paths are cross-compiled and statically verified on a Linux host; validate
+    the sealed output on real hardware before relying on it.
 
   Both the entry enforcer and the monitor thread terminate on detection, so
   neutralising one call site is not enough. The seed only diversifies the
   generated symbol names, so a build carries no fixed detection symbol; the
   detection logic is the same for every seed. It raises the bar against live
-  debugging and the common anti-anti-debug bypasses. On Linux the static
-  integrity check above extends that to an attacker who patches the detector code
-  in the shipped library; on Windows and macOS, and for the enforcer and
-  terminator routines everywhere, a determined static patch of the native library
-  is still the limit. When combined with `--native-string-seed` on Linux, the
+  debugging and the common anti-anti-debug bypasses. On Linux and Windows the
+  static integrity check above extends that to an attacker who patches the detector
+  code in the shipped library; on macOS, and for the enforcer and terminator
+  routines everywhere, a determined static patch of the native library is still the
+  limit. When combined with `--native-string-seed` on Linux and Windows, the
   detector code hash is also folded into the ChaCha key that decrypts strings and
   the JNI registration table (see below), so patching a detector corrupts
   decryption rather than leaving only a branch to neutralise — there is no stored
@@ -369,10 +376,10 @@ limited to 1 MiB and must omit document type declarations.
   buffer, and keeps the successful field or method ID when the site uses an
   invocation-local cache.
   Java declarations still carry the names and descriptors required by the JVM.
-  When `--native-anti-debug-seed` is also set, on Linux the key material is placed
-  in a section whose words the post-link seal XORs with the anti-debug code hash,
-  which the decoder folds back in at run time; an intact build cancels to the real
-  key, and a patched detector yields garbage (see the anti-debug option above).
+  When `--native-anti-debug-seed` is also set, on Linux and Windows the key material
+  is placed in a section whose words the post-link seal XORs with the anti-debug code
+  hash, which the decoder folds back in at run time; an intact build cancels to the
+  real key, and a patched detector yields garbage (see the anti-debug option above).
   Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce

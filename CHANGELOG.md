@@ -24,22 +24,32 @@
   enforcement, and termination routines, instead of the probe function alone, so
   a software breakpoint or inline patch on any of those entries is caught — the
   one vector no usermode, kernel, or hypervisor stealth tool hides.
-- Resist a static on-disk patch of the Linux anti-debug detectors. The detector
-  functions are compiled into a dedicated section whose FNV-1a hash is baked into
-  the stripped library after linking; the runtime recomputes it over the loaded
-  section and terminates on a mismatch, so neutralising a detector on disk (for
-  example forcing it to report "no debugger") is caught. Enabled with the
-  anti-debug seed, no new flag, and fails open on a clean build. Windows and
-  macOS keep the in-memory self-scan only.
-- Fold the anti-debug code hash into the ChaCha string key on Linux when both
-  `--native-anti-debug-seed` and `--native-string-seed` are set. The post-link
+- Resist a static on-disk patch of the anti-debug detectors on Linux (ELF) and
+  Windows (PE). The detector functions are compiled into a dedicated section whose
+  FNV-1a hash is baked into the stripped library after linking; the runtime locates
+  the loaded section per format (Linux `__start`/`__stop` symbols, a Windows
+  `__ImageBase` header walk, macOS `getsectiondata`), recomputes the hash and
+  terminates on a mismatch, so neutralising a detector on disk (for example forcing
+  it to report "no debugger") is caught. The detector code carries no load-time
+  relocations on either format, so its bytes match on disk and in memory. Enabled
+  with the anti-debug seed, no new flag, and fails open on a clean build or where
+  the section cannot be located. macOS is wired but currently inert — its linker
+  folds the named code section into `__text`, and arm64 dylibs are ad-hoc-signed
+  (which the post-link seal must not invalidate) — so macOS keeps the in-memory
+  self-scan only. (Windows and macOS are compiled and statically verified on a
+  Linux host; validate the sealed output on real Windows/macOS before relying on it.)
+- Fold the anti-debug code hash into the ChaCha string key on Linux and Windows when
+  both `--native-anti-debug-seed` and `--native-string-seed` are set. The post-link
   seal XORs the detector-section hash into the key material; the decoder folds the
   same hash back in at run time, so an intact build recovers the real key and a
   patched detector decrypts strings and the JNI registration table to garbage.
   Unlike the integrity check, there is no stored expected hash to update, so this
   cannot be bypassed by patching out a branch — only by reconstructing the key
-  binding from the original library. The seal is now a hard build error (rather
-  than a warning) on these builds, since a skipped fold would ship broken strings.
+  binding from the original library. The 64-bit hash uses `uint64_t`, not
+  `unsigned long` (which is 32-bit on Windows). The seal is a hard build error if
+  the sections are malformed, since a skipped fold would ship broken strings; a
+  build whose named sections the linker folded away, or a code-signed Mach-O, is
+  reported and left to the in-memory scan.
 - Import JNIC XML method and annotation rules with `--jnic-selection` or `selection.jnicSelection`.
 - Reject a missing `--llvm-plugin` file during option parsing instead of failing inside `opt`.
 - Stage custom and preset LLVM function lists once for parallel target builds.

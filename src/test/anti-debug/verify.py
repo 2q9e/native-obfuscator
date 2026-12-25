@@ -92,6 +92,14 @@ def main():
         assert f"{probe}_integrity" in source, "static integrity check missing"
         assert "ndbgcode" in source and "ndbgkey" in source, "integrity code/key sections missing"
         assert "__start_ndbgcode" in source and "__stop_ndbgcode" in source, "integrity section bounds missing"
+        # The integrity check covers all three formats through one per-format locator: Linux
+        # __start/__stop, Windows __ImageBase header walk, macOS getsectiondata. The hash is 64-bit
+        # (uint64_t, since unsigned long is 32-bit on Windows) and the baked slot is uint64_t.
+        assert f"{probe}_code_region" in source, "per-format section locator missing"
+        assert 'section("__TEXT,ndbgcode")' in source, "macOS detector section missing"
+        assert "getsectiondata" in source and "_mh_dylib_header" in source, "macOS section bounds missing"
+        assert "__ImageBase" in source and "IMAGE_FIRST_SECTION" in source, "Windows section bounds missing"
+        assert f"uint64_t {probe}_expected" in source, "integrity slot must be uint64_t (unsigned long is 32-bit on Windows)"
         # Detection vectors across all three platforms, and the bypass-resistant Linux path
         # (raw syscalls for the /proc reads so an LD_PRELOAD file/ptrace hook cannot hide a tracer).
         for technique in ("TracerPid:", "PPid:", "SYS_openat", "PR_SET_DUMPABLE",
@@ -101,13 +109,14 @@ def main():
                           "GetThreadContext"):
             assert technique in source, f"missing {technique} detection"
 
-        # With string encryption the anti-debug code hash is folded into the ChaCha key (Linux), so a
-        # static patch of a detector garbles decryption instead of leaving a bypassable branch.
+        # With string encryption the anti-debug code hash is folded into the ChaCha key (Linux and
+        # Windows), so a static patch of a detector garbles decryption instead of a bypassable branch.
         folded = work / "folded.c"
         run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-string-seed", "42",
              "--emit-c", "--output", folded])
         fsrc = folded.read_text()
         assert 'section("ndbgsk")' in fsrc, "key-material section missing"
+        assert 'section("__TEXT,ndbgsk")' in fsrc, "macOS key-material section missing"
         assert "_keyfold(unsigned i)" in fsrc, "string key-fold accessor missing"
         assert "_keyfold(i)" in fsrc, "code hash not folded into the ChaCha key"
         assert "NAME_fold" not in fsrc, "unsubstituted NAME token leaked into the key fold"

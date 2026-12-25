@@ -284,14 +284,16 @@ enum NativeTarget {
             protectedBodies.forEach((name, body) -> lengthBySymbol.put(name, body.bytes()));
             sizes.accept(lengthBySymbol);
         }
-        if (linux && config.nativeAntiDebugSeed() != null) {
+        if (config.nativeAntiDebugSeed() != null) {
             // Bake the static anti-tamper hash of the detector code section into the linked library,
-            // and (when string encryption is on) fold it into the ChaCha key material. The fold makes
-            // the seal load-bearing: a skipped or wrong seal would ship garbage-decrypting strings, so
-            // a genuine failure aborts the build rather than shipping a broken or unprotected library.
+            // and (when string encryption is on) fold it into the ChaCha key material. Covers ELF
+            // (Linux), PE (Windows) and Mach-O (macOS); the fold makes the seal load-bearing, so a
+            // genuine failure aborts the build rather than shipping a broken or unprotected library.
+            // A build whose named sections the linker folded away, or a code-signed Mach-O (which the
+            // seal must not edit), is reported and left to the in-memory self-scan.
             try {
                 if (!TamperSeal.seal(output))
-                    System.err.println(key + ": anti-tamper seal found no integrity sections");
+                    System.err.println(key + ": anti-tamper static seal not applied (sections absent or image signed)");
             } catch (IOException sealFailure) {
                 throw new IOException("Anti-tamper seal failed for " + key + ": " + sealFailure.getMessage(),
                     sealFailure);

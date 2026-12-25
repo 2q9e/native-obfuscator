@@ -106,6 +106,12 @@ public final class AntiDebug {
             #include <sys/sysctl.h>
             #include <pthread.h>
             #include <time.h>
+            /* zig's bundled macOS headers omit <mach-o/getsect.h>; declare the two libSystem entry
+               points used to locate the detector section in the loaded image at run time. */
+            struct mach_header_64;
+            extern const struct mach_header_64 _mh_dylib_header;
+            extern const unsigned char *getsectiondata(const struct mach_header_64 *mhp,
+                const char *segname, const char *sectname, unsigned long *size);
             extern int nanosleep(const struct timespec *, struct timespec *);
             extern int ptrace(int, int, char *, int);
             extern void _exit(int);
@@ -123,37 +129,92 @@ public final class AntiDebug {
             static _Atomic int NAME_init = 0;
             static _Atomic unsigned NAME_ticks = 0;
 
-            /* Static anti-tamper (Linux). The detector functions are placed in a dedicated code
-               section; at build time the tool computes the FNV-1a of that section from the linked
-               library and bakes it into NAME_expected (a slot in its own data section). At run time
-               NAME_integrity recomputes the hash over the loaded section and compares. A static
-               on-disk patch of any detector changes the section, so the hash no longer matches and
-               the process is terminated through the same path as a live-debugger detection. Under
-               -fPIC the section's bytes are identical on disk and in memory, so a clean process
-               matches exactly. If the tool did not bake a value (NAME_expected still holds the
-               placeholder) the check fails open and never kills a clean process. This closes the
-               static-patch gap the live self-scan (NAME_scan) cannot, for the detector code; patching
-               the enforcer or terminator themselves remains the accepted limit of any in-process check. */
+            /* Static anti-tamper. The detector functions are placed in a dedicated code section; at
+               build time the tool computes the FNV-1a of that section from the linked library and
+               bakes it into NAME_expected (a slot in its own data section). At run time NAME_integrity
+               recomputes the hash over the loaded section and compares. A static on-disk patch of any
+               detector changes the section, so the hash no longer matches and the process is
+               terminated through the same path as a live-debugger detection. NAME_code_region locates
+               the loaded section per format: Linux (ELF) uses the linker's __start/__stop symbols;
+               Windows (PE) walks its own image headers from __ImageBase; macOS reads the __TEXT
+               section through getsectiondata. Linux (-fPIC) and Windows both place the detector code's
+               bytes identically on disk and in memory (it carries no load-time relocations), and macOS
+               keeps it in read-only __TEXT, which the loader never rewrites, so a clean build matches
+               exactly. If the tool did not bake a value (NAME_expected still holds the placeholder) or
+               the section cannot be located, the check fails open and never kills a clean process.
+               This closes the static-patch gap the live self-scan (NAME_scan) cannot, for the detector
+               code; patching the enforcer or terminator themselves remains the accepted limit of any
+               in-process check. */
+            /* uint64_t (not unsigned long) throughout: unsigned long is 32-bit on Windows (LLP64),
+               which would shrink the hash and the baked slot; TamperSeal always writes an 8-byte
+               little-endian value. */
             #if defined(__linux__)
             #define NAME_GATED __attribute__((section("ndbgcode"), used))
             extern const unsigned char __start_ndbgcode[];
             extern const unsigned char __stop_ndbgcode[];
-            static volatile unsigned long NAME_expected
-                __attribute__((section("ndbgkey"), used)) = 0xD15AB1ED1A9DEBA6UL;
-            static int NAME_integrity(void) {
-                unsigned long want = NAME_expected;
-                if (want == 0xD15AB1ED1A9DEBA6UL) return 0;
-                unsigned long h = 0xcbf29ce484222325UL;        /* FNV-1a 64 basis; must match TamperSeal */
-                for (const unsigned char *p = __start_ndbgcode; p < __stop_ndbgcode; p++) {
-                    h ^= *p;
-                    h *= 0x00000100000001b3UL;
+            static volatile uint64_t NAME_expected
+                __attribute__((section("ndbgkey"), used)) = UINT64_C(0xD15AB1ED1A9DEBA6);
+            static int NAME_code_region(const unsigned char **start, size_t *length) {
+                *start = __start_ndbgcode;
+                *length = (size_t)(__stop_ndbgcode - __start_ndbgcode);
+                return *length != 0;
+            }
+            #elif defined(__APPLE__) && defined(__MACH__)
+            #define NAME_GATED __attribute__((section("__TEXT,ndbgcode"), used))
+            static volatile uint64_t NAME_expected
+                __attribute__((section("__DATA,ndbgkey"), used)) = UINT64_C(0xD15AB1ED1A9DEBA6);
+            static int NAME_code_region(const unsigned char **start, size_t *length) {
+                unsigned long size = 0;
+                const unsigned char *data =
+                    getsectiondata(&_mh_dylib_header, "__TEXT", "ndbgcode", &size);
+                if (data == NULL || size == 0) return 0;
+                *start = data;
+                *length = (size_t)size;
+                return 1;
+            }
+            #elif defined(_WIN32)
+            #define NAME_GATED __attribute__((section("ndbgcode"), used))
+            extern IMAGE_DOS_HEADER __ImageBase;
+            static volatile uint64_t NAME_expected
+                __attribute__((section("ndbgkey"), used)) = UINT64_C(0xD15AB1ED1A9DEBA6);
+            static int NAME_code_region(const unsigned char **start, size_t *length) {
+                const unsigned char *base = (const unsigned char *)&__ImageBase;
+                const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+                if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+                const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+                if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+                const IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(nt);
+                for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+                    const char *n = (const char *)section[i].Name;
+                    if (n[0] == 'n' && n[1] == 'd' && n[2] == 'b' && n[3] == 'g'
+                            && n[4] == 'c' && n[5] == 'o' && n[6] == 'd' && n[7] == 'e') {
+                        *start = base + section[i].VirtualAddress;
+                        *length = section[i].Misc.VirtualSize;
+                        return *length != 0;
+                    }
                 }
-                return h != want;
+                return 0;
             }
             #else
             #define NAME_GATED
-            static int NAME_integrity(void) { return 0; }
+            static volatile uint64_t NAME_expected = UINT64_C(0xD15AB1ED1A9DEBA6);
+            static int NAME_code_region(const unsigned char **start, size_t *length) {
+                (void)start; (void)length; return 0;
+            }
             #endif
+            static int NAME_integrity(void) {
+                uint64_t want = NAME_expected;
+                if (want == UINT64_C(0xD15AB1ED1A9DEBA6)) return 0;
+                const unsigned char *p;
+                size_t n;
+                if (!NAME_code_region(&p, &n)) return 0;
+                uint64_t h = UINT64_C(0xcbf29ce484222325);     /* FNV-1a 64 basis; must match TamperSeal */
+                for (size_t i = 0; i < n; i++) {
+                    h ^= p[i];
+                    h *= UINT64_C(0x00000100000001b3);
+                }
+                return h != want;
+            }
 
             static int NAME_probe(void);
             static int NAME_detect(void);
@@ -314,12 +375,12 @@ public final class AntiDebug {
             }
 
             #elif defined(__APPLE__) && defined(__MACH__)
-            static int NAME_query(int pid, struct kinfo_proc *info) {
+            NAME_GATED static int NAME_query(int pid, struct kinfo_proc *info) {
                 int request[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
                 size_t length = sizeof *info;
                 return sysctl(request, 4, info, &length, NULL, 0) == 0;
             }
-            static int NAME_probe(void) {
+            NAME_GATED static int NAME_probe(void) {
                 struct kinfo_proc info;
                 info.kp_proc.p_flag = 0;
                 if (!NAME_query(getpid(), &info)) return 0;
@@ -343,7 +404,7 @@ public final class AntiDebug {
             }
 
             #elif defined(_WIN32)
-            static int NAME_probe(void) {
+            NAME_GATED static int NAME_probe(void) {
                 if (IsDebuggerPresent()) return 1;
                 BOOL remote = FALSE;
                 if (CheckRemoteDebuggerPresent(GetCurrentProcess(), &remote) && remote) return 1;
@@ -475,23 +536,30 @@ public final class AntiDebug {
 
             /* Key-fold accessor for the string decryptor. Folds the detector code hash into the
                ChaCha key so a static patch of the detector section yields garbage plaintext, not a
-               branch an attacker can patch out. Returns 0 when the tool did not bake a hash (so a
-               hand-compiled --emit-c build still decrypts), and on non-Linux targets. The value is
-               computed once and cached; the hash matches the one the post-link seal XORs into the
-               key material, so an intact build cancels to the real key. */
-            #if defined(__linux__)
+               branch an attacker can patch out. Returns 0 (no fold) when the tool did not bake a hash
+               — a hand-compiled --emit-c build, or a target where the section could not be located —
+               so decryption is unchanged. The value is computed once and cached; the hash matches the
+               one the post-link seal XORs into the key material, so an intact build cancels to the
+               real key. NAME_code_region supplies the same bytes NAME_integrity hashes, per format. */
             static _Atomic int NAME_fold_state = 0;             /* 0 none, 1 claimed, 2 ready */
             static uint32_t NAME_fold[8];
             static void NAME_fold_words(uint32_t out[8]) {
-                if (NAME_expected == 0xD15AB1ED1A9DEBA6UL) { for (int i = 0; i < 8; i++) out[i] = 0; return; }
-                unsigned long h = 0xcbf29ce484222325UL;         /* FNV-1a 64; matches NAME_integrity + TamperSeal */
-                for (const unsigned char *p = __start_ndbgcode; p < __stop_ndbgcode; p++) {
-                    h ^= *p;
-                    h *= 0x00000100000001b3UL;
+                const unsigned char *p;
+                size_t n;
+                if (NAME_expected == UINT64_C(0xD15AB1ED1A9DEBA6) || !NAME_code_region(&p, &n)) {
+                    for (int i = 0; i < 8; i++) out[i] = 0;
+                    return;
                 }
-                static const unsigned long NAME_fold_mul[8] = {
-                    0x9E3779B97F4A7C15UL, 0xC2B2AE3D27D4EB4FUL, 0x165667B19E3779F9UL, 0xD6E8FEB86659FD93UL,
-                    0xA0761D6478BD642FUL, 0xE7037ED1A0B428DBUL, 0x8EBC6AF09C88C6E3UL, 0x589965CC75374CC3UL };
+                uint64_t h = UINT64_C(0xcbf29ce484222325);      /* FNV-1a 64; matches NAME_integrity + TamperSeal */
+                for (size_t i = 0; i < n; i++) {
+                    h ^= p[i];
+                    h *= UINT64_C(0x00000100000001b3);
+                }
+                static const uint64_t NAME_fold_mul[8] = {
+                    UINT64_C(0x9E3779B97F4A7C15), UINT64_C(0xC2B2AE3D27D4EB4F),
+                    UINT64_C(0x165667B19E3779F9), UINT64_C(0xD6E8FEB86659FD93),
+                    UINT64_C(0xA0761D6478BD642F), UINT64_C(0xE7037ED1A0B428DB),
+                    UINT64_C(0x8EBC6AF09C88C6E3), UINT64_C(0x589965CC75374CC3) };
                 for (int i = 0; i < 8; i++) out[i] = (uint32_t)((h * NAME_fold_mul[i]) >> 32);
             }
             static uint32_t NAME_keyfold(unsigned i) {
@@ -509,9 +577,6 @@ public final class AntiDebug {
                 }
                 return NAME_fold[i & 7u];
             }
-            #else
-            static uint32_t NAME_keyfold(unsigned i) { (void)i; return 0; }
-            #endif
             """)).replace("NAME", name);
     }
 

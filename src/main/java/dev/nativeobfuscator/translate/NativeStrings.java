@@ -252,10 +252,14 @@ public final class NativeStrings {
     static String support(String keyfoldFn) {
         // When anti-debug is active its code hash is folded into the ChaCha key here, so a static
         // patch of the detector code yields garbage plaintext instead of a bypassable branch. The
-        // key-material arrays go in a section the post-link seal locates and XORs the hash into; the
-        // macro compiles to nothing off Linux (and when anti-debug is absent) so strings are unchanged.
+        // key-material arrays go in a section the post-link seal locates and XORs the hash into: a
+        // read-only __TEXT section on macOS (the loader never rewrites it), a named section on Linux
+        // and Windows. The macro compiles to nothing when anti-debug is absent, so strings are then
+        // unchanged. aligned(4) gives a reliable 44-byte stride (8 key + 3 nonce words) the seal walks.
         String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n"
-            : "#if defined(__linux__)\n"
+            : "#if defined(__APPLE__) && defined(__MACH__)\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"__TEXT,ndbgsk\"), used))\n"
+            + "#elif defined(__linux__) || defined(_WIN32)\n"
             + "#define NDBG_SK __attribute__((aligned(4), section(\"ndbgsk\"), used))\n"
             + "#else\n#define NDBG_SK\n#endif\n";
         String foldDeclaration = keyfoldFn == null ? "" : "static uint32_t " + keyfoldFn + "(unsigned);\n";
