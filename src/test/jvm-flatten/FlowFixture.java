@@ -47,6 +47,42 @@ public class FlowFixture {
         return acc + (tag == null ? "_" : "!");
     }
 
+    public static double doubleStats(double[] xs) {
+        if (xs == null || xs.length == 0) return 0.0;
+        double sum = 0.0;
+        double max = xs[0];
+        int i = 0;
+        while (i < xs.length) {
+            double v = xs[i];
+            if (v > max) max = v;
+            sum += v;
+            i++;
+        }
+        return sum + max;
+    }
+
+    public static float floatScale(int n) {
+        float acc = 1.0f;
+        int i = 0;
+        while (i < n) {
+            if ((i & 1) == 0) acc *= 1.5f; else acc -= 0.25f;
+            i++;
+        }
+        return acc;
+    }
+
+    public static int arrayFill(int k) {
+        int[] buf = new int[8];
+        int s = 0;
+        int i = 0;
+        while (i < k) {
+            buf[i & 7] = i * 2;
+            if (buf[i & 7] > s) s += buf[i & 7];
+            i++;
+        }
+        return s;
+    }
+
     public static int withTry(int a) {
         try { return 100 / a; } catch (ArithmeticException e) { return -7; }
     }
