@@ -39,6 +39,22 @@ if (( flattened < 1 )); then
     exit 1
 fi
 
+# Flattening must compose with --jvm-all-seed (opt-in, added alongside the frame-preserving passes)
+# and still produce identical output.
+"$tool" protect-jvm --input "$work/flow.jar" --output "$work/flow-all.jar" \
+    --jvm-all-seed 7 --jvm-flatten-seed 42 > "$work/report-all.jsonl"
+"$java_home/bin/java" -Xverify:all -jar "$work/flow-all.jar" > "$work/got-all.txt"
+if ! diff -q "$work/expected.txt" "$work/got-all.txt" >/dev/null; then
+    echo "Output under --jvm-all-seed + --jvm-flatten-seed differs from the original" >&2
+    diff "$work/expected.txt" "$work/got-all.txt" >&2 || true
+    exit 1
+fi
+flattened_all=$(grep -oE '"flattenClasses":[0-9]+' "$work/report-all.jsonl" | head -1 | grep -oE '[0-9]+' || echo 0)
+if (( flattened_all < 1 )); then
+    echo "Expected --jvm-all-seed + --jvm-flatten-seed to still flatten, report said flattenClasses=$flattened_all" >&2
+    exit 1
+fi
+
 mkdir "$work/unpack" && (cd "$work/unpack" && "$java_home/bin/jar" --extract --file "$work/flow-flat.jar")
 switches=$("$java_home/bin/javap" -c -p -classpath "$work/unpack" FlowFixture \
     | awk '/int loops\(/{f=1} f&&/^$/{f=0} f' | grep -c lookupswitch || true)
