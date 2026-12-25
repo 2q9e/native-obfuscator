@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Obfuscate the virtualized long comparison (`lcmp`, `--native-vm-seed`): the handler
+  emitted `bits_j(left) > bits_j(right)` and `< ` directly. It is now computed from two
+  barriered 128-bit sign bits that encode the greater-than and less-than results, so the
+  operators do not appear; widening to 128 bits keeps the subtraction exact for every
+  int64 input. (Float and double comparisons are left as-is to preserve their NaN
+  ordering semantics.) Verified across the VM suites, native-coverage, an `lcmp` fixture
+  at `Long.MIN_VALUE`/`Long.MAX_VALUE` boundaries across all three modes and four seeds,
+  and all six targets.
 - Obfuscate the virtualized integer branch comparisons (`--native-vm-seed`): the branch
   handlers emitted their relational operators (`<`, `<=`, `==`, ...) in the clear. Each
   comparison is now computed from the sign bit of a barriered 64-bit signed difference of

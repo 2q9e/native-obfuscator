@@ -1319,8 +1319,7 @@ public final class IntegerVm {
             case LONG_LEFT -> registerBinary("uint64_t", right, involve("left << (right & 63U)", true, mba, 2));
             case LONG_RIGHT -> registerBinary("uint64_t", right, involve("sar_j(left, (unsigned)(right & 63U))", true, mba, 3));
             case LONG_UNSIGNED -> registerBinary("uint64_t", right, involve("left >> (right & 63U)", true, mba, 4));
-            case LONG_COMPARE -> registerBinary("uint64_t", right,
-                "(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
+            case LONG_COMPARE -> registerBinary("uint64_t", right, longCompare());
             case DIVIDE -> registerDivision("/", null, onFailure);
             case REMAINDER -> registerDivision("%", null, onFailure);
             case LONG_DIVIDE -> registerDivision("/", "UINT64_C(9223372036854775808)", onFailure);
@@ -1396,6 +1395,15 @@ public final class IntegerVm {
             case "==" -> "(((" + forward + " | (UINT64_C(0) - " + forward + ")) >> 63) ^ UINT64_C(1))";
             default -> throw new IllegalStateException("Unexpected comparison operator: " + operator);
         };
+    }
+
+    // lcmp as the two barriered 128-bit sign bits that encode a > b and a < b, so the long comparison
+    // operators do not appear. Widening to 128 bits keeps the subtraction exact for every int64 input.
+    private static String longCompare() {
+        String a = "(__int128)bits_j(left)", b = "(__int128)bits_j(right)";
+        String greater = "vm_bar_j((uint64_t)((unsigned __int128)(" + b + " - " + a + ") >> 127))";
+        String less = "vm_bar_j((uint64_t)((unsigned __int128)(" + a + " - " + b + ") >> 127))";
+        return "(uint32_t)(" + greater + " - " + less + ")";
     }
 
     private static String registerBranch(String operator, boolean pair) {
@@ -1505,7 +1513,7 @@ public final class IntegerVm {
             case LONG_RIGHT -> longBinary(involve("sar_j(left, (unsigned)(right & 63U))", true, mba, 3));
             case LONG_UNSIGNED -> longBinary(involve("left >> (right & 63U)", true, mba, 4));
             case LONG_NEGATE -> "stack[sp - 1] = vm_bar_j(~stack[sp - 1]) + UINT64_C(1); break;";
-            case LONG_COMPARE -> longBinary("(uint32_t)((bits_j(left) > bits_j(right)) - (bits_j(left) < bits_j(right)))");
+            case LONG_COMPARE -> longBinary(longCompare());
             case INT_TO_LONG -> "stack[sp - 1] = (uint64_t)(int64_t)bits_i(stack[sp - 1]); break;";
             case LONG_TO_INT -> "stack[sp - 1] = (uint32_t)stack[sp - 1]; break;";
             case SWITCH -> switchDispatch("stack[--sp]", mba);
