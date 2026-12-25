@@ -74,7 +74,12 @@ public final class VmProgramCipher {
     public static String support(boolean stringSupport, String keyfold) {
         String fold = keyfold == null ? "" : " ^ " + keyfold + "(i)";
         String foldDeclaration = keyfold == null ? "" : "static uint32_t " + keyfold + "(unsigned);\n";
-        String sectionGuard = "#ifndef NDBG_SK\n#define NDBG_SK\n#endif\n";
+        // When string masking also runs, its support defines NDBG_SK first and this #ifndef skips.
+        // When it does not but the key is bound (anti-debug + lazy decrypt), define the real sealed
+        // section here so vm_cipher lands in it; otherwise NDBG_SK compiles to nothing.
+        String sectionGuard = keyfold == null
+            ? "#ifndef NDBG_SK\n#define NDBG_SK\n#endif\n"
+            : "#ifndef NDBG_SK\n" + NativeStrings.ndbgSectionMacro() + "#endif\n";
         return sectionGuard + foldDeclaration + (stringSupport ? "" : NativeStrings.chachaSupport()) + ("""
             static void vm_program_chunk(const volatile uint32_t params[11], uint32_t counter,
                                          uint32_t output[16]) {

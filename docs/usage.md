@@ -514,13 +514,14 @@ ciphertext throughout execution. Repeat the option for `verify` and `apply`.
 This option adds work on chunk transitions. Its key material ships in the
 native library, and the cipher covers the instruction words.
 
-When `--native-anti-debug-seed` and `--native-string-seed` are also set, on
-Linux and Windows the VM program key material is placed in the same post-link
-section as the string key material (see `--native-string-seed` above): the seal
-XORs the anti-debug code hash into it and the program decrypter folds the hash
-back in. An intact build recovers the real key, while a patched detector or a
-dumped library has a different code hash and so decrypts the virtualized program
-to garbage, in addition to any anti-debug response.
+When `--native-anti-debug-seed` is also set, on Linux and Windows the VM program
+key material is placed in the post-link seal's section (the same one the string
+key material uses; see `--native-string-seed` above): the seal XORs the anti-debug
+code hash into it and the program decrypter folds the hash back in. An intact build
+recovers the real key, while a patched detector or a dumped library has a different
+code hash and so decrypts the virtualized program to garbage, in addition to any
+anti-debug response. This binding does not require `--native-string-seed`; string
+masking, when also on, shares the same section and seal.
 
 Independently of this option, whenever a method is virtualized its long and
 double constant pool, its switch tables (case keys, branch targets, and

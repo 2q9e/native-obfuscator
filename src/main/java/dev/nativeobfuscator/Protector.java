@@ -278,14 +278,17 @@ final class Protector {
         // When both anti-debug and string encryption are on, the string key is folded with the
         // anti-debug code hash (Linux), so patching a detector corrupts decryption rather than
         // leaving a bypassable branch. The fold accessor's name is threaded into the string support.
-        String keyfold = config.nativeAntiDebugSeed != null && maskRegistration
+        // The fold accessor binds either the string key material, the VM program key, or both to the
+        // anti-tamper hash; it is needed whenever anti-debug runs together with string masking or the
+        // lazy-decrypt VM, so anti-dump no longer requires string masking to cover the VM program.
+        String keyfold = config.nativeAntiDebugSeed != null && (maskRegistration || config.nativeVmLazyDecrypt)
             ? AntiDebug.keyfold(config.nativeAntiDebugSeed, id) : null;
         var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration, keyfold))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
         if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration, keyfold));
         if (config.nativeAntiDebugSeed != null)
             source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration,
-                config.nativeAntiVmSeed, config.nativeAntiDumpSeed));
+                config.nativeVmLazyDecrypt, config.nativeAntiVmSeed, config.nativeAntiDumpSeed));
         int helperOffset = source.length();
         var registrationResources = new LinkedHashMap<String, byte[]>();
         var registrations = new StringBuilder();

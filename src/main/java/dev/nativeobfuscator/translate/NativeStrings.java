@@ -218,6 +218,18 @@ public final class NativeStrings {
             | (bytes[offset + 2] & 0xff) << 16 | (bytes[offset + 3] & 0xff) << 24;
     }
 
+    // The post-link seal locates this section and XORs the integrity hash into the key material it
+    // holds: a read-only __TEXT section on macOS (the loader never rewrites it), a named section on
+    // Linux and Windows, and nothing elsewhere. aligned(4) gives the reliable word stride the seal
+    // walks. Shared so the VM program key can be bound even when string masking is off.
+    static String ndbgSectionMacro() {
+        return "#if defined(__APPLE__) && defined(__MACH__)\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"__TEXT,ndbgsk\"), used))\n"
+            + "#elif defined(__linux__) || defined(_WIN32)\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"ndbgsk\"), used))\n"
+            + "#else\n#define NDBG_SK\n#endif\n";
+    }
+
     static String chachaSupport() {
         return """
             static uint32_t chacha_rotate(uint32_t value, int count) {
@@ -256,12 +268,7 @@ public final class NativeStrings {
         // read-only __TEXT section on macOS (the loader never rewrites it), a named section on Linux
         // and Windows. The macro compiles to nothing when anti-debug is absent, so strings are then
         // unchanged. aligned(4) gives a reliable 44-byte stride (8 key + 3 nonce words) the seal walks.
-        String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n"
-            : "#if defined(__APPLE__) && defined(__MACH__)\n"
-            + "#define NDBG_SK __attribute__((aligned(4), section(\"__TEXT,ndbgsk\"), used))\n"
-            + "#elif defined(__linux__) || defined(_WIN32)\n"
-            + "#define NDBG_SK __attribute__((aligned(4), section(\"ndbgsk\"), used))\n"
-            + "#else\n#define NDBG_SK\n#endif\n";
+        String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n" : ndbgSectionMacro();
         String foldDeclaration = keyfoldFn == null ? "" : "static uint32_t " + keyfoldFn + "(unsigned);\n";
         String foldTerm = keyfoldFn == null ? "" : " ^ " + keyfoldFn + "(i)";
         return sectionMacro + foldDeclaration + chachaSupport() + ("""

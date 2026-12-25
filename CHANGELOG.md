@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Decouple the anti-dump VM program key binding from string masking. The binding previously
+  activated only when `--native-string-seed` was set alongside `--native-anti-debug-seed` and
+  `--native-vm-lazy-decrypt`, because it piggybacked on the string key-fold path. It now activates
+  whenever anti-debug and the lazy-decrypt VM are both on: the key-fold accessor is emitted for the
+  VM as well as for strings, and the VM program key material is placed in the sealed section (which
+  the VM support now defines when string masking is off). An anti-dump build no longer has to also
+  encrypt strings to protect the virtualized program. Verified: all four flag combinations
+  (anti-debug and string masking each on or off, with the lazy-decrypt VM) run with matching output;
+  the strings-off binding places `vm_cipher` in the sealed section, folds the code hash, and emits no
+  string key material; and the anti-debug (string and VM bindings), VM, native-strings, chacha and
+  native-coverage suites, the six targets and the broad differential pass.
 - Add phantom dispatch handlers to the invocation-shuffled VM (`--native-vm-rotate-dispatch`).
   Each method now emits a seed-determined handful of decoy handlers for opcodes it does not use.
   They get real labels, join the computed-goto dispatch table and ride the per-call handler

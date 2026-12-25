@@ -83,7 +83,8 @@ public final class AntiDebug {
     }
 
     /** Shared detection support appended to the generated C prelude. */
-    public static String support(long seed, String id, boolean foldStringKeys, Long antiVmSeed, Long antiDumpSeed) {
+    public static String support(long seed, String id, boolean foldStringKeys, boolean foldVmKey,
+                                 Long antiVmSeed, Long antiDumpSeed) {
         String name = probe(seed, id);
         String vmBlock = antiVmSeed == null
             ? "            NAME_GATED static int NAME_vm(void) { return 0; }\n"
@@ -796,7 +797,7 @@ __NAME_ANTIDUMP_BLOCK__
                 if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) NAME_die();
             }
 
-            """) + (!foldStringKeys ? "" : """
+            """) + (!(foldStringKeys || foldVmKey) ? "" : """
 
             /* Key-fold accessor for the string decryptor. Folds the detector code hash into the
                ChaCha key so a static patch of the detector section yields garbage plaintext, not a

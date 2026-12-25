@@ -144,6 +144,19 @@ def main():
         assert "NDBG_SK static const volatile uint32_t vm_cipher[11]" in bsrc, "VM key material not placed in the sealed section"
         assert f"state[4 + i] = params[i] ^ {bprobe}_keyfold(i);" in bsrc, "VM program key not folded with the code hash"
 
+        # The VM binding does not require string masking: with anti-debug and the lazy-decrypt VM but
+        # no string seed, vm_cipher still lands in the sealed section and the program decrypter still
+        # folds the code hash, and no string key material is emitted.
+        vmonly = work / "vm-bound-nostrings.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42",
+             "--native-vm-seed", "3", "--native-vm-lazy-decrypt", "--emit-c", "--output", vmonly])
+        vsrc2 = vmonly.read_text()
+        vprobe2 = re.search(r"(antidbg_[0-9a-f]{16})_keyfold\(unsigned", vsrc2).group(1)
+        assert 'section("ndbgsk")' in vsrc2, "sealed section missing for the strings-off VM binding"
+        assert "NDBG_SK static const volatile uint32_t vm_cipher[11]" in vsrc2, "VM key material not placed in the sealed section without strings"
+        assert f"state[4 + i] = params[i] ^ {vprobe2}_keyfold(i);" in vsrc2, "VM program key not folded without strings"
+        assert "chacha_archive_share" not in vsrc2, "string key material emitted without a string seed"
+
         # Without anti-debug the VM key is a plain constant and the decrypter does not fold, so the
         # binding is a no-op and non-bound builds are unaffected.
         unbound = work / "vm-unbound.c"
@@ -255,6 +268,15 @@ def main():
         got_bind = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected_bind])
         assert got_bind.stdout == expected, "bound VM build changed output or failed to decrypt"
         assert not got_bind.stderr, got_bind.stderr
+
+        # The same gate without string masking: the strings-off VM binding must also decrypt and run
+        # correctly, proving the seal folds vm_cipher in its own section independent of the string key.
+        protected_bind_only = work / "protected-vmbind-nostrings.jar"
+        run([tool, "protect", *select, "--padding", "off", "--native-anti-debug-seed", "42",
+             "--native-vm-seed", "3", "--native-vm-lazy-decrypt", "--output", protected_bind_only])
+        got_bind_only = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected_bind_only])
+        assert got_bind_only.stdout == expected, "strings-off bound VM build changed output or failed to decrypt"
+        assert not got_bind_only.stderr, got_bind_only.stderr
 
         # Under a tracer the guarded entry aborts before producing output.
         if sys.platform.startswith("linux"):
