@@ -132,6 +132,27 @@ def main():
         assert "_keyfold(i)" in fsrc, "code hash not folded into the ChaCha key"
         assert "NAME_fold" not in fsrc, "unsubstituted NAME token leaked into the key fold"
 
+        # The lazy-decrypt VM program key is bound to the same seal as the string key: with
+        # anti-debug and string masking on, vm_cipher is placed in the ndbgsk section and the
+        # program decrypter folds the code hash back into the key, so a patched or dumped library
+        # decrypts the virtualized program to garbage. (The clean-run assertion below is the gate.)
+        bound = work / "vm-bound.c"
+        run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-string-seed", "42",
+             "--native-vm-seed", "3", "--native-vm-lazy-decrypt", "--emit-c", "--output", bound])
+        bsrc = bound.read_text()
+        bprobe = re.search(r"(antidbg_[0-9a-f]{16})_keyfold\(unsigned", bsrc).group(1)
+        assert "NDBG_SK static const volatile uint32_t vm_cipher[11]" in bsrc, "VM key material not placed in the sealed section"
+        assert f"state[4 + i] = params[i] ^ {bprobe}_keyfold(i);" in bsrc, "VM program key not folded with the code hash"
+
+        # Without anti-debug the VM key is a plain constant and the decrypter does not fold, so the
+        # binding is a no-op and non-bound builds are unaffected.
+        unbound = work / "vm-unbound.c"
+        run([tool, "protect", *select, "--native-vm-seed", "3", "--native-vm-lazy-decrypt",
+             "--emit-c", "--output", unbound])
+        usrc = unbound.read_text()
+        assert "state[4 + i] = params[i];" in usrc, "VM program decrypter folds without anti-debug"
+        assert "keyfold" not in usrc, "key-fold accessor emitted without anti-debug"
+
         # --native-anti-vm-seed adds a virtualization detector to the same enforcer. It is GATED
         # into the hashed code section and routed through _detect(), so the entry guard, the monitor
         # thread, the static integrity check and the key-fold all cover it like the debugger checks.
@@ -223,6 +244,17 @@ def main():
         got_dump = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected_dump])
         assert got_dump.stdout == expected, "anti-dump build changed output or aborted a clean run"
         assert not got_dump.stderr, got_dump.stderr
+
+        # End-to-end gate for the VM key binding: a bound build must decrypt and run correctly, which
+        # it can only do if the post-link seal folded vm_cipher at rest and the runtime folded it
+        # back. A broken binding would decrypt the program to garbage and change or crash the output.
+        protected_bind = work / "protected-vmbind.jar"
+        run([tool, "protect", *select, "--padding", "off", "--native-anti-debug-seed", "42",
+             "--native-string-seed", "42", "--native-vm-seed", "3", "--native-vm-lazy-decrypt",
+             "--output", protected_bind])
+        got_bind = run([java_bin / "java", "--enable-native-access=ALL-UNNAMED", "-jar", protected_bind])
+        assert got_bind.stdout == expected, "bound VM build changed output or failed to decrypt"
+        assert not got_bind.stderr, got_bind.stderr
 
         # Under a tracer the guarded entry aborts before producing output.
         if sys.platform.startswith("linux"):
