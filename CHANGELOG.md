@@ -7,14 +7,19 @@
   `--jvm-all-seed`, since unlike the frame-preserving passes it recomputes stack-map frames; pass
   `--jvm-flatten-seed` alongside `--jvm-all-seed` to enable it in that profile. Each eligible method
   is split into basic blocks driven by a randomized state variable through a single `lookupswitch`
-  dispatch, destroying the linear structure a decompiler reconstructs into loops and conditionals. The pass is conservative
-  by construction: a method is flattened only when every block boundary sits at an empty operand
-  stack and every local has one consistent type (so the dispatch head is verifiable), each used
-  non-parameter local is pre-initialized at entry to keep its slot defined, and every flattened
-  method is re-checked with ASM's `SimpleVerifier` before it is kept -- anything that cannot be
-  proven verifiable falls back to the original method, and a whole class falls back if frame
-  computation fails, so unverifiable bytecode is never emitted. Methods with try/catch blocks,
-  `jsr`/`ret`, or existing switches are skipped. Verified: a control-flow fixture flattens and runs
+  dispatch, destroying the linear structure a decompiler reconstructs into loops and conditionals.
+  The stored successor is not a bare constant: each block stores `state * odd` (mod 2^32) and the
+  dispatch recovers it with the modular inverse, so the control-flow edges do not fold out under
+  plain constant propagation. `odd * inverse == 1` is an arithmetic identity asserted at build time
+  (int arithmetic is mod 2^32), not a hand-proven invariant that could miscompile; if the inverse
+  were ever wrong the encoding degrades to the identity. The pass is conservative by construction: a
+  method is flattened only when every block boundary sits at an empty operand stack and every local
+  has one consistent type (so the dispatch head is verifiable), each used non-parameter local is
+  pre-initialized at entry to keep its slot defined, and every flattened method is re-checked with
+  ASM's `SimpleVerifier` before it is kept -- anything that cannot be proven verifiable falls back to
+  the original method, and a whole class falls back if frame computation fails, so unverifiable
+  bytecode is never emitted. Methods with try/catch blocks, `jsr`/`ret`, or existing switches are
+  skipped. Verified: a control-flow fixture flattens and runs
   identically under `-Xverify:all`; flattening gson (51 classes) and the Kotlin standard library
   (114 classes) and force-linking every class under `-Xverify:all` across two seeds produced zero
   verify errors with linkage identical to the originals.

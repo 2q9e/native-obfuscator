@@ -184,6 +184,16 @@ final class JvmControlFlow {
             blocks.get(i).state = value;
         }
 
+        // Store the state through a modular bijection: the slot holds state*odd (mod 2^32) and the
+        // dispatch recovers it with the modular inverse. odd*inv == 1 is an arithmetic identity we
+        // assert here (int arithmetic is mod 2^32), so there is no hand-proven invariant that could
+        // miscompile; if the inverse were ever wrong we degrade to the identity encoding. This keeps
+        // the stored successor from being a bare constant an ordinary decompiler can fold to an edge.
+        int odd = random.nextInt() | 1;
+        int inv = odd;
+        for (int k = 0; k < 5; k++) inv *= 2 - odd * inv;
+        if (odd * inv != 1) { odd = 1; inv = 1; }
+
         int stateVar = method.maxLocals;
         LabelNode dispatch = new LabelNode();
         InsnList out = new InsnList();
@@ -193,10 +203,12 @@ final class JvmControlFlow {
         preInitialise(method, frames, out);
 
         // state = block0; fall into dispatch.
-        pushInt(out, blocks.get(0).state);
+        pushInt(out, blocks.get(0).state * odd);
         out.add(new VarInsnNode(Opcodes.ISTORE, stateVar));
         out.add(dispatch);
         out.add(new VarInsnNode(Opcodes.ILOAD, stateVar));
+        pushInt(out, inv);
+        out.add(new InsnNode(Opcodes.IMUL));
         LookupSwitchInsnNode sw = buildSwitch(blocks, states);
         out.add(sw);
 
@@ -225,16 +237,16 @@ final class JvmControlFlow {
                 continue; // return/throw node is kept as part of the body
             }
             if (block.terminator == null) { // fall-through
-                setStateAndDispatch(out, blocks.get(i + 1).state, stateVar, dispatch);
+                setStateAndDispatch(out, blocks.get(i + 1).state, odd, stateVar, dispatch);
             } else if (block.terminator.getOpcode() == Opcodes.GOTO) {
-                setStateAndDispatch(out, blockByLabel.get(block.terminator.label).state, stateVar, dispatch);
+                setStateAndDispatch(out, blockByLabel.get(block.terminator.label).state, odd, stateVar, dispatch);
             } else { // conditional
                 LabelNode taken = new LabelNode();
                 JumpInsnNode branch = new JumpInsnNode(block.terminator.getOpcode(), taken);
                 out.add(branch);
-                setStateAndDispatch(out, blocks.get(i + 1).state, stateVar, dispatch); // not taken
+                setStateAndDispatch(out, blocks.get(i + 1).state, odd, stateVar, dispatch); // not taken
                 out.add(taken);
-                setStateAndDispatch(out, blockByLabel.get(block.terminator.label).state, stateVar, dispatch);
+                setStateAndDispatch(out, blockByLabel.get(block.terminator.label).state, odd, stateVar, dispatch);
             }
         }
 
@@ -244,8 +256,8 @@ final class JvmControlFlow {
         return true;
     }
 
-    private static void setStateAndDispatch(InsnList out, int state, int stateVar, LabelNode dispatch) {
-        pushInt(out, state);
+    private static void setStateAndDispatch(InsnList out, int state, int odd, int stateVar, LabelNode dispatch) {
+        pushInt(out, state * odd); // store the modular-encoded successor (decoded at the dispatch)
         out.add(new VarInsnNode(Opcodes.ISTORE, stateVar));
         out.add(new JumpInsnNode(Opcodes.GOTO, dispatch));
     }
