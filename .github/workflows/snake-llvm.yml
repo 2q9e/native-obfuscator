@@ -1,0 +1,123 @@
+name: Snake LLVM deliverables
+
+# One-shot, manually dispatched build that protects the Snake example with the
+# real LLVM 23 toolchain (which only exists on Linux/Fedora in this project).
+# Produces, for all targets, three protected jars plus the unprotected reference
+# and uploads them as a single artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snake:
+    runs-on: ubuntu-24.04
+    container: quay.io/fedora/fedora:45
+    timeout-minutes: 45
+    steps:
+      - name: Install LLVM 23 and the C++/Java toolchain
+        run: |
+          dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel lld llvm \
+            llvm-devel llvm-static make procps-ng python3 tar xz findutils which diffutils
+          printf '/usr/lib64/llvm23/bin\n' >> "$GITHUB_PATH"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the CLI distribution
+        shell: bash
+        run: |
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          chmod +x gradlew
+          ./gradlew --no-daemon --console=plain installDist
+      - name: Build the NativeEncode LLVM plugin
+        shell: bash
+        run: |
+          test "$(llvm-config --version | cut -d. -f1)" = "23"
+          cmake -S llvm -B build/llvm-ci -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$(llvm-config --cmakedir)"
+          cmake --build build/llvm-ci --parallel 2
+          test -f build/llvm-ci/NativeEncode.so
+      - name: Download the pinned Zig release
+        shell: bash
+        run: |
+          zig_archive=zig-x86_64-linux-0.15.2.tar.xz
+          zig_sha256=02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
+          for url in \
+            "https://pkg.hexops.org/zig/$zig_archive?source=github-2q9e-native-obfuscator" \
+            "https://zig.linus.dev/zig/$zig_archive?source=github-2q9e-native-obfuscator" \
+            "https://ziglang.org/download/0.15.2/$zig_archive"; do
+            echo "Downloading $url"
+            if curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+              --connect-timeout 10 --max-time 120 --max-filesize 53733924 --output "$zig_archive" "$url" \
+              && printf '%s  %s\n' "$zig_sha256" "$zig_archive" | sha256sum --check; then
+              tar -xJf "$zig_archive"
+              exit 0
+            fi
+          done
+          echo "::error::Could not download the checksum-pinned Zig archive"
+          exit 1
+      - name: Compile the Snake JAR
+        shell: bash
+        run: |
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          mkdir -p snake/classes out
+          javac --release 21 -d snake/classes \
+            examples/snake/SnakeLogic.java examples/snake/SnakeGame.java
+          jar --create --file snake/snake.jar --main-class SnakeGame -C snake/classes .
+          cp snake/snake.jar out/snake-original.jar
+      - name: Protect Output A (code virtualization + LLVM) and Output B (LLVM only)
+        shell: bash
+        run: |
+          tool=build/install/native-obfuscator/bin/native-obfuscator
+          zig="$PWD/zig-x86_64-linux-0.15.2/zig"
+          clang="$(command -v clang)"; opt="$(command -v opt)"
+          plugin="$PWD/build/llvm-ci/NativeEncode.so"
+          llvm=(--clang "$clang" --llvm-opt "$opt" --llvm-plugin "$plugin" --profile maximum --seed 42)
+          common=(--input snake/snake.jar --include-regex 'SnakeLogic#[a-z].*'
+            --unsupported retain --target all --zig "$zig")
+          # Static hardening shared by the runnable builds (no anti-vm so they run under CI/VMs).
+          hard=(--native-anti-debug-seed 778 --native-anti-dump-seed 780
+            --native-string-seed 781 --jvm-string-seed 783
+            --padding on --padding-count 12 --padding-seed 785 --metadata-decoy-seed 786)
+
+          echo "::group::Output B — LLVM only, NO code virtualization"
+          "$tool" protect "${common[@]}" "${llvm[@]}" "${hard[@]}" \
+            --analysis-resistance maximum --analysis-seed 43 --native-flow-seed 44 \
+            --output out/snake-B-llvm-only.jar
+          echo "::endgroup::"
+
+          echo "::group::Output A (runnable) — code virtualization + LLVM, no anti-vm"
+          "$tool" protect "${common[@]}" "${llvm[@]}" "${hard[@]}" \
+            --native-vm-seed 777 --native-vm-mode dual \
+            --native-vm-rotate-dispatch --native-vm-lazy-decrypt \
+            --output out/snake-A-codevirt-llvm-runnable.jar
+          echo "::endgroup::"
+
+          echo "::group::Output A (max) — everything incl. code virtualization + LLVM + anti-vm"
+          "$tool" protect "${common[@]}" "${llvm[@]}" "${hard[@]}" \
+            --native-anti-vm-seed 779 \
+            --native-vm-seed 777 --native-vm-mode dual \
+            --native-vm-rotate-dispatch --native-vm-lazy-decrypt \
+            --output out/snake-A-codevirt-llvm-max.jar
+          echo "::endgroup::"
+      - name: Behaviour check on the Linux runner (non-gating)
+        shell: bash
+        run: |
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          echo "Reference (unprotected):"
+          for s in 42 1337 2024; do java -jar out/snake-original.jar sim "$s" 4000 2>/dev/null; done
+          echo "Output B (LLVM only):"
+          for s in 42 1337 2024; do java -jar out/snake-B-llvm-only.jar sim "$s" 4000 2>/dev/null; done || true
+          echo "Output A runnable (VM + LLVM):"
+          for s in 42 1337 2024; do java -jar out/snake-A-codevirt-llvm-runnable.jar sim "$s" 4000 2>/dev/null; done || true
+      - name: List produced jars
+        shell: bash
+        run: ls -la out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: snake-llvm-deliverables
+          path: out/*.jar
+          if-no-files-found: error
+          retention-days: 7
