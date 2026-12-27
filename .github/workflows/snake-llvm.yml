@@ -18,19 +18,27 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Install LLVM 23 and the C++/Java toolchain
+        shell: bash
         run: |
           dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel lld llvm \
-            llvm-devel llvm-static make procps-ng python3 tar xz findutils which diffutils
+            llvm-devel llvm-static make procps-ng python3 tar unzip xz findutils which diffutils
           printf '/usr/lib64/llvm23/bin\n' >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Install Gradle 9.3.1
+        shell: bash
+        run: |
+          curl -fsSL --proto '=https' --max-time 180 \
+            https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-9.3.1/bin" >> "$GITHUB_PATH"
       - name: Build the CLI distribution
         shell: bash
         run: |
-          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          chmod +x gradlew
-          ./gradlew --no-daemon --console=plain installDist
+          gradle --version
+          bash scripts/ci-gradle.sh installDist
       - name: Build the NativeEncode LLVM plugin
         shell: bash
         run: |
