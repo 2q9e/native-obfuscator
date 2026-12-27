@@ -828,6 +828,20 @@ public final class IntegerVm {
         return new Instruction(op, operand);
     }
 
+    // Ops whose handler body is a key-dependent MBA expression, so a second tag for the same op can
+    // carry a different-looking (but semantically identical) handler. Aliasing one of these spreads
+    // its occurrences across unrelated opcodes, defeating an opcode-frequency census of the virtual
+    // program. Ops with a fixed body (branches, loads, returns, division) are excluded: a second
+    // byte-identical handler would simply be re-clustered by a reader, buying nothing.
+    private static final EnumSet<Op> ALIASABLE = EnumSet.of(
+        Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.AND, Op.OR, Op.XOR,
+        Op.SHIFT_LEFT, Op.SHIFT_RIGHT, Op.SHIFT_UNSIGNED, Op.INCREMENT,
+        Op.LONG_ADD, Op.LONG_SUBTRACT, Op.LONG_MULTIPLY, Op.LONG_AND, Op.LONG_OR, Op.LONG_XOR,
+        Op.LONG_LEFT, Op.LONG_RIGHT, Op.LONG_UNSIGNED);
+
+    // Perturbs the method key for an alias handler so its MBA form differs from the primary handler's.
+    private static final long ALIAS_SALT = 0x5bd1e995a1c2f3e7L;
+
     private static int[] opcodeTags(int count, long seed) {
         var random = new SplittableRandom(seed);
         var tags = new int[count];
@@ -979,15 +993,38 @@ public final class IntegerVm {
         long mba = seed ^ ((long) symbol.hashCode() * 0x9e3779b97f4a7c15L);
         var literalTags = new EnumMap<Op, Integer>(Op.class);
         var used = EnumSet.noneOf(Op.class);
+        var frequency = new EnumMap<Op, Integer>(Op.class);
         for (var instruction : program.instructions()) {
             if (instruction.literalRight())
                 literalTags.putIfAbsent(instruction.op(), ordinaryTags + literalTags.size());
-            else
+            else {
                 used.add(instruction.op());
+                frequency.merge(instruction.op(), 1, Integer::sum);
+            }
         }
-        int[] tags = opcodeTags(ordinaryTags + literalTags.size(), seed ^ symbol.hashCode());
+        // Opcode aliasing: an arithmetic op used more than once gets an extra tag whose handler carries
+        // a different MBA form, so its occurrences fan out across unrelated opcodes and a frequency
+        // census over the virtual stream no longer identifies the operation. Occurrences of an aliased
+        // op alternate between its primary and alias tag (by parity), so with two or more uses both
+        // tags are reached and both handlers are live.
+        int aliasBase = ordinaryTags + literalTags.size();
+        var aliasTags = new EnumMap<Op, Integer>(Op.class);
+        for (Op op : used)
+            if (ALIASABLE.contains(op) && frequency.getOrDefault(op, 0) >= 2 && aliasBase + aliasTags.size() < 256)
+                aliasTags.put(op, aliasBase + aliasTags.size());
+        int[] tags = opcodeTags(aliasBase + aliasTags.size(), seed ^ symbol.hashCode());
+        int[] chosenTag = new int[program.instructions().size()];
+        var aliasParity = new EnumMap<Op, Integer>(Op.class);
+        for (int pc = 0; pc < program.instructions().size(); pc++) {
+            var instruction = program.instructions().get(pc);
+            int index = instruction.tagIndex(literalTags);
+            Integer alias = instruction.literalRight() ? null : aliasTags.get(instruction.op());
+            if (alias != null && (aliasParity.merge(instruction.op(), 1, Integer::sum) & 1) == 0)
+                index = alias;
+            chosenTag[pc] = tags[index];
+        }
         var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
-            program.instructions().stream().mapToInt(instruction -> tags[instruction.tagIndex(literalTags)])) : VmDispatch.FIXED;
+            Arrays.stream(chosenTag)) : VmDispatch.FIXED;
         var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         var code = new StringBuilder();
         handlerDispatch.appendIncludes(code);
@@ -996,7 +1033,7 @@ public final class IntegerVm {
         for (int pc = 0; pc < program.instructions().size(); pc++) {
             var instruction = program.instructions().get(pc);
             // Each register index, or a signed byte literal in the right field, fits in eight bits.
-            int packed = tags[instruction.tagIndex(literalTags)] | instruction.destination() << 8
+            int packed = chosenTag[pc] | instruction.destination() << 8
                 | instruction.left() << 16 | instruction.right() << 24;
             encoding.appendRow(code, pc, packed, instruction.immediate());
         }
@@ -1043,6 +1080,14 @@ public final class IntegerVm {
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
+            Integer aliasTag = aliasTags.get(op);
+            if (aliasTag != null) {
+                String aliasBody = registerDispatch(op, signature.result(), onFailure, "registers[rhs]", mba ^ ALIAS_SALT);
+                handlerDispatch.appendHandler(code, tags[aliasTag]);
+                if (op.jumps() || usesDataOperand(op))
+                    code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(aliasBody).append(" }\n");
+                else code.append(aliasBody).append('\n');
+            }
         }
         for (var literal : literalTags.entrySet()) {
             handlerDispatch.appendHandler(code, tags[literal.getValue()]);
@@ -1136,9 +1181,33 @@ public final class IntegerVm {
         boolean referenceBranches = program.instructions().stream().anyMatch(insn -> insn.op().referenceBranch());
         int ordinaryTags = opcodeCount(floating, signature.result(), members.present(), arrays.present(), referenceBranches,
             arrays.tracking());
-        int[] tags = opcodeTags(ordinaryTags + superinstructions.size(), seed ^ symbol.hashCode());
+        var used = EnumSet.noneOf(Op.class);
+        var frequency = new EnumMap<Op, Integer>(Op.class);
+        for (var instruction : program.instructions()) {
+            used.add(instruction.op());
+            if (instruction.op() != Op.SUPERINSTRUCTION) frequency.merge(instruction.op(), 1, Integer::sum);
+        }
+        // Opcode aliasing (see the register backend): a repeated arithmetic op gains an extra tag with
+        // a different MBA form, so an opcode-frequency census over the virtual stream does not
+        // fingerprint it. Occurrences alternate between the primary and alias tag by parity.
+        int aliasBase = ordinaryTags + superinstructions.size();
+        var aliasTags = new EnumMap<Op, Integer>(Op.class);
+        for (Op op : used)
+            if (ALIASABLE.contains(op) && frequency.getOrDefault(op, 0) >= 2 && aliasBase + aliasTags.size() < 256)
+                aliasTags.put(op, aliasBase + aliasTags.size());
+        int[] tags = opcodeTags(aliasBase + aliasTags.size(), seed ^ symbol.hashCode());
+        int[] chosenTag = new int[program.instructions().size()];
+        var aliasParity = new EnumMap<Op, Integer>(Op.class);
+        for (int pc = 0; pc < program.instructions().size(); pc++) {
+            var instruction = program.instructions().get(pc);
+            int index = stackTagIndex(instruction, ordinaryTags);
+            Integer alias = instruction.op() == Op.SUPERINSTRUCTION ? null : aliasTags.get(instruction.op());
+            if (alias != null && (aliasParity.merge(instruction.op(), 1, Integer::sum) & 1) == 0)
+                index = alias;
+            chosenTag[pc] = tags[index];
+        }
         var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
-            program.instructions().stream().mapToInt(instruction -> tags[stackTagIndex(instruction, ordinaryTags)]))
+            Arrays.stream(chosenTag))
             : VmDispatch.FIXED;
         var encoding = WordEncoding.forMethod(seed, symbol, lazyDecrypt, program.instructions().size());
         String word = wide ? "uint64_t" : "uint32_t";
@@ -1152,7 +1221,7 @@ public final class IntegerVm {
             var instruction = program.instructions().get(pc);
             boolean combined = instruction.op() == Op.SUPERINSTRUCTION;
             int operand = combined ? 0 : instruction.operand();
-            encoding.appendRow(code, pc, tags[stackTagIndex(instruction, ordinaryTags)], operand);
+            encoding.appendRow(code, pc, chosenTag[pc], operand);
         }
         code.append("    };\n");
         encoding.appendCipherState(code);
@@ -1187,8 +1256,6 @@ public final class IntegerVm {
         if (eagerOperand) code.append("        uint32_t operand = ").append(encoding.operand()).append(";\n");
         handlerDispatch.appendSwitch(code, "opcode");
         String decodeOperand = eagerOperand ? "operand" : encoding.operand();
-        var used = EnumSet.noneOf(Op.class);
-        for (var instruction : program.instructions()) used.add(instruction.op());
         for (int n = 0; n < ordinaryTags; n++) {
             Op op = ops[n];
             if (!used.contains(op)) continue;
@@ -1207,6 +1274,14 @@ public final class IntegerVm {
                 case RECLAIM_REFERENCES -> arrays.reclaim("locals", "stack", "operand", members.present());
                 default -> dispatch(op, word, signature.result(), onFailure, decodeOperand, mba);
             };
+            if (!eagerOperand && stackUsesDataOperand(op))
+                code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
+            else code.append(body).append('\n');
+        }
+        for (var entry : aliasTags.entrySet()) {
+            Op op = entry.getKey();
+            handlerDispatch.appendHandler(code, tags[entry.getValue()]);
+            String body = dispatch(op, word, signature.result(), onFailure, decodeOperand, mba ^ ALIAS_SALT);
             if (!eagerOperand && stackUsesDataOperand(op))
                 code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
