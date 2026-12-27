@@ -842,6 +842,32 @@ public final class IntegerVm {
     // Perturbs the method key for an alias handler so its MBA form differs from the primary handler's.
     private static final long ALIAS_SALT = 0x5bd1e995a1c2f3e7L;
 
+    // The most extra tags one op may take. A hotter op earns more, so even a dominant operation's
+    // frequency is spread thin across unrelated opcodes rather than merely halved.
+    private static final int MAX_ALIASES = 3;
+
+    // Assigns each hot, aliasable op a run of extra tag indices starting at {@code base}: an op used n
+    // times takes min(n-1, MAX_ALIASES) of them, bounded so the whole tag space stays inside the 8-bit
+    // opcode range. The returned slots, with the op's primary tag, are round-robined over the op's
+    // occurrences by the caller, so every slot is reached and every alias handler stays live.
+    private static EnumMap<Op, int[]> assignAliases(EnumSet<Op> used, EnumMap<Op, Integer> frequency, int base) {
+        var aliases = new EnumMap<Op, int[]>(Op.class);
+        int next = base;
+        for (Op op : used) {
+            int count = Math.min(frequency.getOrDefault(op, 0) - 1, MAX_ALIASES);
+            count = Math.min(count, 256 - next);
+            if (!ALIASABLE.contains(op) || count <= 0) continue;
+            int[] slots = new int[count];
+            for (int i = 0; i < count; i++) slots[i] = next++;
+            aliases.put(op, slots);
+        }
+        return aliases;
+    }
+
+    private static int aliasTagCount(EnumMap<Op, int[]> aliases) {
+        return aliases.values().stream().mapToInt(slots -> slots.length).sum();
+    }
+
     private static int[] opcodeTags(int count, long seed) {
         var random = new SplittableRandom(seed);
         var tags = new int[count];
@@ -1002,25 +1028,23 @@ public final class IntegerVm {
                 frequency.merge(instruction.op(), 1, Integer::sum);
             }
         }
-        // Opcode aliasing: an arithmetic op used more than once gets an extra tag whose handler carries
-        // a different MBA form, so its occurrences fan out across unrelated opcodes and a frequency
-        // census over the virtual stream no longer identifies the operation. Occurrences of an aliased
-        // op alternate between its primary and alias tag (by parity), so with two or more uses both
-        // tags are reached and both handlers are live.
+        // Opcode aliasing: an arithmetic op used more than once gets extra tags whose handlers carry
+        // different MBA forms, so its occurrences fan out across unrelated opcodes and a frequency
+        // census over the virtual stream no longer identifies the operation. The op's occurrences
+        // round-robin over its primary and alias tags, so every tag is reached and every handler is live.
         int aliasBase = ordinaryTags + literalTags.size();
-        var aliasTags = new EnumMap<Op, Integer>(Op.class);
-        for (Op op : used)
-            if (ALIASABLE.contains(op) && frequency.getOrDefault(op, 0) >= 2 && aliasBase + aliasTags.size() < 256)
-                aliasTags.put(op, aliasBase + aliasTags.size());
-        int[] tags = opcodeTags(aliasBase + aliasTags.size(), seed ^ symbol.hashCode());
+        var aliasTags = assignAliases(used, frequency, aliasBase);
+        int[] tags = opcodeTags(aliasBase + aliasTagCount(aliasTags), seed ^ symbol.hashCode());
         int[] chosenTag = new int[program.instructions().size()];
-        var aliasParity = new EnumMap<Op, Integer>(Op.class);
+        var aliasCursor = new EnumMap<Op, Integer>(Op.class);
         for (int pc = 0; pc < program.instructions().size(); pc++) {
             var instruction = program.instructions().get(pc);
             int index = instruction.tagIndex(literalTags);
-            Integer alias = instruction.literalRight() ? null : aliasTags.get(instruction.op());
-            if (alias != null && (aliasParity.merge(instruction.op(), 1, Integer::sum) & 1) == 0)
-                index = alias;
+            int[] slots = instruction.literalRight() ? null : aliasTags.get(instruction.op());
+            if (slots != null) {
+                int slot = (aliasCursor.merge(instruction.op(), 1, Integer::sum) - 1) % (slots.length + 1);
+                if (slot > 0) index = slots[slot - 1];
+            }
             chosenTag[pc] = tags[index];
         }
         var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
@@ -1080,14 +1104,16 @@ public final class IntegerVm {
             if (op.jumps() || usesDataOperand(op))
                 code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(body).append(" }\n");
             else code.append(body).append('\n');
-            Integer aliasTag = aliasTags.get(op);
-            if (aliasTag != null) {
-                String aliasBody = registerDispatch(op, signature.result(), onFailure, "registers[rhs]", mba ^ ALIAS_SALT);
-                handlerDispatch.appendHandler(code, tags[aliasTag]);
-                if (op.jumps() || usesDataOperand(op))
-                    code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(aliasBody).append(" }\n");
-                else code.append(aliasBody).append('\n');
-            }
+            int[] aliasSlots = aliasTags.get(op);
+            if (aliasSlots != null)
+                for (int i = 0; i < aliasSlots.length; i++) {
+                    String aliasBody = registerDispatch(op, signature.result(), onFailure, "registers[rhs]",
+                        mba ^ (ALIAS_SALT * (i + 1)));
+                    handlerDispatch.appendHandler(code, tags[aliasSlots[i]]);
+                    if (op.jumps() || usesDataOperand(op))
+                        code.append("{ uint32_t immediate = ").append(encoding.operand()).append("; ").append(aliasBody).append(" }\n");
+                    else code.append(aliasBody).append('\n');
+                }
         }
         for (var literal : literalTags.entrySet()) {
             handlerDispatch.appendHandler(code, tags[literal.getValue()]);
@@ -1187,23 +1213,22 @@ public final class IntegerVm {
             used.add(instruction.op());
             if (instruction.op() != Op.SUPERINSTRUCTION) frequency.merge(instruction.op(), 1, Integer::sum);
         }
-        // Opcode aliasing (see the register backend): a repeated arithmetic op gains an extra tag with
-        // a different MBA form, so an opcode-frequency census over the virtual stream does not
-        // fingerprint it. Occurrences alternate between the primary and alias tag by parity.
+        // Opcode aliasing (see the register backend): a repeated arithmetic op gains extra tags with
+        // different MBA forms, so an opcode-frequency census over the virtual stream does not
+        // fingerprint it. Occurrences round-robin over the primary and alias tags.
         int aliasBase = ordinaryTags + superinstructions.size();
-        var aliasTags = new EnumMap<Op, Integer>(Op.class);
-        for (Op op : used)
-            if (ALIASABLE.contains(op) && frequency.getOrDefault(op, 0) >= 2 && aliasBase + aliasTags.size() < 256)
-                aliasTags.put(op, aliasBase + aliasTags.size());
-        int[] tags = opcodeTags(aliasBase + aliasTags.size(), seed ^ symbol.hashCode());
+        var aliasTags = assignAliases(used, frequency, aliasBase);
+        int[] tags = opcodeTags(aliasBase + aliasTagCount(aliasTags), seed ^ symbol.hashCode());
         int[] chosenTag = new int[program.instructions().size()];
-        var aliasParity = new EnumMap<Op, Integer>(Op.class);
+        var aliasCursor = new EnumMap<Op, Integer>(Op.class);
         for (int pc = 0; pc < program.instructions().size(); pc++) {
             var instruction = program.instructions().get(pc);
             int index = stackTagIndex(instruction, ordinaryTags);
-            Integer alias = instruction.op() == Op.SUPERINSTRUCTION ? null : aliasTags.get(instruction.op());
-            if (alias != null && (aliasParity.merge(instruction.op(), 1, Integer::sum) & 1) == 0)
-                index = alias;
+            int[] slots = instruction.op() == Op.SUPERINSTRUCTION ? null : aliasTags.get(instruction.op());
+            if (slots != null) {
+                int slot = (aliasCursor.merge(instruction.op(), 1, Integer::sum) - 1) % (slots.length + 1);
+                if (slot > 0) index = slots[slot - 1];
+            }
             chosenTag[pc] = tags[index];
         }
         var handlerDispatch = rotateDispatch ? VmDispatch.forMethod(seed, symbol, tags.length,
@@ -1280,11 +1305,14 @@ public final class IntegerVm {
         }
         for (var entry : aliasTags.entrySet()) {
             Op op = entry.getKey();
-            handlerDispatch.appendHandler(code, tags[entry.getValue()]);
-            String body = dispatch(op, word, signature.result(), onFailure, decodeOperand, mba ^ ALIAS_SALT);
-            if (!eagerOperand && stackUsesDataOperand(op))
-                code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
-            else code.append(body).append('\n');
+            int[] slots = entry.getValue();
+            for (int i = 0; i < slots.length; i++) {
+                handlerDispatch.appendHandler(code, tags[slots[i]]);
+                String body = dispatch(op, word, signature.result(), onFailure, decodeOperand, mba ^ (ALIAS_SALT * (i + 1)));
+                if (!eagerOperand && stackUsesDataOperand(op))
+                    code.append("{ uint32_t operand = ").append(decodeOperand).append("; ").append(body).append(" }\n");
+                else code.append(body).append('\n');
+            }
         }
         for (int index = 0; index < superinstructions.size(); index++) {
             handlerDispatch.appendHandler(code, tags[ordinaryTags + index]);
