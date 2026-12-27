@@ -1635,32 +1635,41 @@ public final class IntegerVm {
         String and = mbaLeaf('&', wide, mba, base + 1);
         String or = mbaLeaf('|', wide, mba, base + 2);
         String xor = mbaLeaf('^', wide, mba, base + 3);
-        int v = mbaPick3(mba, op.ordinal());
+        // Each arm is an exact identity over modular (wrap-around) unsigned arithmetic; the pick is
+        // taken modulo the arm count so a wider pool only enlarges the space of handler shapes a
+        // devirtualizer must recognise, never changes the computed value. The complement forms
+        // (case 3+) use that ~x == -x - 1 so, e.g., left - ~right - 1 == left + right (mod 2^n).
         return switch (op) {
-            case ADD, LONG_ADD -> switch (v) {
+            case ADD, LONG_ADD -> switch (mbaPick(mba, op.ordinal(), 5)) {
                 case 0 -> xor + " + " + two + " * " + and;
                 case 1 -> or + " + " + and;
-                default -> two + " * " + or + " - " + xor;
+                case 2 -> two + " * " + or + " - " + xor;
+                case 3 -> "left - " + bar + "(~right) - " + one;
+                default -> "right - " + bar + "(~left) - " + one;
             };
-            case SUBTRACT, LONG_SUBTRACT -> switch (v) {
+            case SUBTRACT, LONG_SUBTRACT -> switch (mbaPick(mba, op.ordinal(), 4)) {
                 case 0 -> xor + " - " + two + " * " + bar + "(~left & right)";
                 case 1 -> bar + "(left & ~right) - " + bar + "(~left & right)";
-                default -> bar + "(left ^ ~right) + " + two + " * " + bar + "(left & ~right) + " + one;
+                case 2 -> bar + "(left ^ ~right) + " + two + " * " + bar + "(left & ~right) + " + one;
+                default -> "left + " + bar + "(~right) + " + one;
             };
-            case AND, LONG_AND -> switch (v) {
+            case AND, LONG_AND -> switch (mbaPick(mba, op.ordinal(), 4)) {
                 case 0 -> or + " - " + xor;
                 case 1 -> "~" + bar + "(~left | ~right)";
-                default -> "right - " + bar + "(~left & right)";
+                case 2 -> "right - " + bar + "(~left & right)";
+                default -> "left - " + bar + "(left & ~right)";
             };
-            case OR, LONG_OR -> switch (v) {
+            case OR, LONG_OR -> switch (mbaPick(mba, op.ordinal(), 4)) {
                 case 0 -> and + " + " + xor;
                 case 1 -> "~" + bar + "(~left & ~right)";
-                default -> "left + " + bar + "(~left & right)";
+                case 2 -> "left + " + bar + "(~left & right)";
+                default -> "right + " + bar + "(left & ~right)";
             };
-            case XOR, LONG_XOR -> switch (v) {
+            case XOR, LONG_XOR -> switch (mbaPick(mba, op.ordinal(), 4)) {
                 case 0 -> or + " - " + and;
                 case 1 -> bar + "(left & ~right) | " + bar + "(~left & right)";
-                default -> "left + right - " + two + " * " + and;
+                case 2 -> "left + right - " + two + " * " + and;
+                default -> bar + "(left & ~right) + " + bar + "(~left & right)";
             };
             default -> throw new IllegalStateException("No MBA rewrite for VM operation: " + op);
         };
@@ -1682,26 +1691,28 @@ public final class IntegerVm {
         };
     }
 
-    private static int mbaPick3(long mba, int salt) {
+    private static int mbaPick(long mba, int salt, int count) {
         long h = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
-        return (int) ((h >>> 61) % 3);
+        return (int) Long.remainderUnsigned(h >>> 1, count);
     }
 
     /**
      * Wraps an exact result in a per-method barriered identity so the operator stays hidden in handlers
-     * that have no cheap MBA identity (multiply and the shifts). One of four forms is chosen from the key:
-     * {@code (x ^ K) ^ K}, {@code (x + K) - K}, {@code (x - K) + K} or the double complement
-     * {@code ~(~x)}. The barrier stops the native compiler from cancelling the wrapper back to {@code x}.
+     * that have no cheap MBA identity (multiply and the shifts). One of five forms is chosen from the key:
+     * {@code (x ^ K) ^ K}, {@code (x + K) - K}, {@code (x - K) + K}, the double complement {@code ~(~x)},
+     * or the nested subtraction {@code K - (K - x)}. The barrier stops the native compiler from
+     * cancelling the wrapper back to {@code x}.
      */
     private static String involve(String expr, boolean wide, long mba, int salt) {
         String bar = wide ? "vm_bar_j" : "vm_bar_i";
         long k = (mba ^ (salt * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
         String kc = wide ? "UINT64_C(" + Long.toUnsignedString(k) + ")" : Integer.toUnsignedString((int) k) + "U";
-        return switch ((int) ((k >>> 61) & 3)) {
+        return switch ((int) Long.remainderUnsigned(k >>> 1, 5)) {
             case 0 -> bar + "((" + expr + ") ^ " + kc + ") ^ " + kc;
             case 1 -> bar + "((" + expr + ") + " + kc + ") - " + kc;
             case 2 -> bar + "((" + expr + ") - " + kc + ") + " + kc;
-            default -> "~" + bar + "(~(" + expr + "))";
+            case 3 -> "~" + bar + "(~(" + expr + "))";
+            default -> bar + "(" + kc + " - " + bar + "(" + kc + " - (" + expr + ")))";
         };
     }
 
