@@ -59,7 +59,7 @@ final class Protector {
                   boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
                   ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed,
-                  Long nativeAntiDumpSeed) {
+                  Long nativeAntiDumpSeed, Long nativePayloadSeed) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -77,7 +77,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null);
+                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null, null);
         }
 
         Config withOutput(Path replacement) {
@@ -89,7 +89,7 @@ final class Protector {
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
                 pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
-                nativeAntiDumpSeed);
+                nativeAntiDumpSeed, nativePayloadSeed);
         }
 
         byte[] intrinsicPolicy() {
@@ -568,12 +568,18 @@ final class Protector {
                         build.llvmComparison(), build.llvmPasses()));
                 }
                 String base = RESOURCE + id + "/" + target.key + "/" + target.file;
-                if (config.nativeBundle) bundled.put(target, binary);
-                else packaged.put(base, binary);
-                packaged.put(base + ".sha256", HexFormat.of().formatHex(Archive.sha256().digest(binary))
-                    .getBytes(StandardCharsets.US_ASCII));
+                // The checksum covers the plaintext image; the loader verifies it after decrypting.
+                byte[] checksum = HexFormat.of().formatHex(Archive.sha256().digest(binary))
+                    .getBytes(StandardCharsets.US_ASCII);
+                byte[] stored = config.nativePayloadSeed != null
+                    ? PayloadCipher.encrypt(config.nativePayloadSeed, target.key, binary) : binary;
+                if (config.nativeBundle) bundled.put(target, stored);
+                else packaged.put(base, stored);
+                packaged.put(base + ".sha256", checksum);
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
+            if (config.nativePayloadSeed != null)
+                packaged.put(RESOURCE + id + "/payload.seed", PayloadCipher.seedResource(config.nativePayloadSeed));
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }
@@ -718,6 +724,8 @@ final class Protector {
             digest.update(("native anti-vm v1 " + config.nativeAntiVmSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeAntiDumpSeed != null)
             digest.update(("native anti-dump v1 " + config.nativeAntiDumpSeed).getBytes(StandardCharsets.US_ASCII));
+        if (config.nativePayloadSeed != null)
+            digest.update(("native payload v1 " + config.nativePayloadSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeStringSeed != null)
             digest.update(("native strings v4 " + config.nativeStringSeed).getBytes(StandardCharsets.US_ASCII));
         if (config.nativeVmSeed != null)

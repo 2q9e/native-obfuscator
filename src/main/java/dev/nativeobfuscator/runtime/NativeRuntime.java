@@ -1,5 +1,7 @@
 package dev.nativeobfuscator.runtime;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,6 +19,7 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -117,7 +120,7 @@ public final class NativeRuntime {
             directory.toFile().deleteOnExit();
             Path file = directory.resolve(binary);
             try {
-                try (InputStream input = library(libraryPath, targetPath);
+                try (InputStream input = openLibrary(libraryPath, targetPath, machine + "-" + platform);
                      OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
                     byte[] buffer = new byte[16384];
@@ -220,6 +223,84 @@ public final class NativeRuntime {
             digest[i] = (byte) (high << 4 | low);
         }
         return digest;
+    }
+
+    // When the archive carries an encrypted payload (an embedded payload seed), the stored library is
+    // an opaque blob; decrypt it in memory so the existing extract + checksum path sees the plaintext
+    // image. Absent the seed resource the payload is the plain image and nothing is decrypted.
+    private static InputStream openLibrary(String path, String target, String targetKey) throws IOException {
+        byte[] seed = payloadSeed();
+        if (seed == null) return library(path, target);
+        byte[] key;
+        try {
+            key = payloadKey(seed, targetKey);
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+        }
+        try {
+            byte[] data;
+            try (InputStream stream = library(path, target)) {
+                data = drain(stream);
+            }
+            decrypt(data, key);
+            return new ByteArrayInputStream(data);
+        } finally {
+            Arrays.fill(key, (byte) 0);
+        }
+    }
+
+    private static byte[] drain(InputStream input) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        long total = 0;
+        for (int read; (read = input.read(chunk)) != -1;) {
+            total += read;
+            if (total > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
+            buffer.write(chunk, 0, read);
+        }
+        return buffer.toByteArray();
+    }
+
+    // Reverses dev.nativeobfuscator.PayloadCipher#apply: XOR with the SHA-256 counter-mode keystream
+    // (block i is SHA-256(key || littleEndian(i)), 32 bytes each). Its own inverse.
+    private static void decrypt(byte[] data, byte[] key) throws IOException {
+        try {
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            byte[] counter = new byte[8];
+            long block = 0;
+            for (int offset = 0; offset < data.length; offset += 32, block++) {
+                for (int i = 0; i < 8; i++) counter[i] = (byte) (block >>> (8 * i));
+                sha.update(key);
+                sha.update(counter);
+                byte[] keystream = sha.digest();
+                int span = Math.min(32, data.length - offset);
+                for (int i = 0; i < span; i++) data[offset + i] ^= keystream[i];
+            }
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IOException("SHA-256 unavailable for payload decryption", failure);
+        }
+    }
+
+    private static byte[] payloadSeed() throws IOException {
+        try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("payload.seed"))) {
+            if (input == null) return null;
+            byte[] seed = readUpTo(input, 9);
+            if (seed.length != 8) throw new IOException("Invalid native payload seed length");
+            return seed;
+        }
+    }
+
+    // Must match dev.nativeobfuscator.PayloadCipher#key: SHA-512(label || seed bytes || target key).
+    private static byte[] payloadKey(byte[] seed, String targetKey) throws IOException {
+        try {
+            MessageDigest derivation = MessageDigest.getInstance("SHA-512");
+            derivation.update("Native Obfuscator payload v1\0".getBytes(StandardCharsets.US_ASCII));
+            derivation.update(seed);
+            byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
+            return Arrays.copyOf(digest, 32);
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IOException("Cannot derive native payload key: " + failure.getMessage(), failure);
+        }
     }
 
     private static InputStream library(String path, String target) throws IOException {
