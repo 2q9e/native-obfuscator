@@ -300,30 +300,52 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
   auto *Type = Operation.getType();
   uint64_t Choice = nextRandom(State);
   bool Alternate = Choice & 1;
+  // Add/subtract/and/or each pick one of three exact identities (multiply, xor and the shifts keep
+  // their own selection). A wider pool only enlarges the space of shapes a pattern matcher must
+  // recognise; every arm is an equality modulo 2^N, so the computed value never changes. The third
+  // forms use ~x == -x - 1, e.g. (left & ~right) - (~left & right) == left - right.
+  unsigned Pick = Choice % 3;
 
   // Each identity is an equality on N-bit words, with arithmetic modulo 2^N.
   // Some identities use both inputs twice, so their operands must be defined.
   switch (Operation.getOpcode()) {
   case llvm::Instruction::Add: {
-    auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
-    if (Alternate) {
+    if (Pick == 0) {
+      auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
+      auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
+      return Builder.CreateAdd(Union, Common);
+    }
+    if (Pick == 1) {
       auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
+      auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
       auto *Carry = Builder.CreateShl(Common, 1, "native.mix.carry");
       return Builder.CreateAdd(Different, Carry);
     }
+    // left + right == 2 * (left | right) - (left ^ right)
     auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
-    return Builder.CreateAdd(Union, Common);
+    auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
+    auto *Doubled = Builder.CreateShl(Union, 1, "native.mix.doubled");
+    return Builder.CreateSub(Doubled, Different);
   }
   case llvm::Instruction::Sub: {
-    auto *Complement = Builder.CreateNot(Left, "native.mix.complement");
-    if (Alternate) {
+    if (Pick == 0) {
+      auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
+      auto *Complement = Builder.CreateNot(Left, "native.mix.complement");
+      auto *Borrow = Builder.CreateAnd(Complement, Right, "native.mix.borrow");
+      auto *Carry = Builder.CreateShl(Borrow, 1, "native.mix.carry");
+      return Builder.CreateSub(Different, Carry);
+    }
+    if (Pick == 1) {
+      auto *Complement = Builder.CreateNot(Left, "native.mix.complement");
       auto *Sum = Builder.CreateAdd(Complement, Right, "native.mix.sum");
       return Builder.CreateNot(Sum);
     }
-    auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
-    auto *Borrow = Builder.CreateAnd(Complement, Right, "native.mix.borrow");
-    auto *Carry = Builder.CreateShl(Borrow, 1, "native.mix.carry");
-    return Builder.CreateSub(Different, Carry);
+    // left - right == (left & ~right) - (~left & right)
+    auto *Complement = Builder.CreateNot(Right, "native.mix.complement");
+    auto *Keep = Builder.CreateAnd(Left, Complement, "native.mix.keep");
+    auto *Negated = Builder.CreateNot(Left, "native.mix.negated");
+    auto *Drop = Builder.CreateAnd(Negated, Right, "native.mix.drop");
+    return Builder.CreateSub(Keep, Drop);
   }
   case llvm::Instruction::Mul: {
     if (auto *Multiplier = literalMultiplier(Right))
@@ -343,22 +365,36 @@ static llvm::Value *buildMixing(llvm::IRBuilder<> &Builder,
                               "native.mix");
   }
   case llvm::Instruction::And: {
-    auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
-    if (Alternate) {
+    if (Pick == 0) {
+      auto *Sum = Builder.CreateAdd(Left, Right, "native.mix.sum");
+      auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
+      return Builder.CreateSub(Sum, Union);
+    }
+    if (Pick == 1) {
+      auto *Union = Builder.CreateOr(Left, Right, "native.mix.union");
       auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
       return Builder.CreateXor(Union, Different);
     }
-    auto *Sum = Builder.CreateAdd(Left, Right, "native.mix.sum");
-    return Builder.CreateSub(Sum, Union);
+    // left & right == right - (~left & right)
+    auto *Negated = Builder.CreateNot(Left, "native.mix.negated");
+    auto *Drop = Builder.CreateAnd(Negated, Right, "native.mix.drop");
+    return Builder.CreateSub(Right, Drop);
   }
   case llvm::Instruction::Or: {
-    auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
-    if (Alternate) {
+    if (Pick == 0) {
+      auto *Sum = Builder.CreateAdd(Left, Right, "native.mix.sum");
+      auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
+      return Builder.CreateSub(Sum, Common);
+    }
+    if (Pick == 1) {
+      auto *Common = Builder.CreateAnd(Left, Right, "native.mix.common");
       auto *Different = Builder.CreateXor(Left, Right, "native.mix.different");
       return Builder.CreateOr(Different, Common);
     }
-    auto *Sum = Builder.CreateAdd(Left, Right, "native.mix.sum");
-    return Builder.CreateSub(Sum, Common);
+    // left | right == left + (~left & right)
+    auto *Negated = Builder.CreateNot(Left, "native.mix.negated");
+    auto *Extra = Builder.CreateAnd(Negated, Right, "native.mix.extra");
+    return Builder.CreateAdd(Left, Extra);
   }
   case llvm::Instruction::Xor: {
     unsigned Width = Type->getScalarSizeInBits();
