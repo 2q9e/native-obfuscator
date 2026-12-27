@@ -437,6 +437,11 @@ enum NativeTarget {
         command.addAll(flags);
         command.addAll(List.of(mac == null ? "-shared" : "-dynamiclib", input.toString()));
         if (linux) command.add("-lm");
+        // The anti-debug JNI anti-hook check calls dladdr. On glibc < 2.34 that lives in libdl, so
+        // it must be linked explicitly; on 2.34+ libdl is a stub folded into libc and -ldl is a
+        // harmless no-op, so this is safe across glibc versions. Only added when anti-debug is on,
+        // the one feature that emits a dladdr call.
+        if (linux && config.nativeAntiDebugSeed() != null) command.add("-ldl");
         if (linux && config.analysis().enabled() && config.zig() == null) {
             // Ensure the host linker separates binding data from executable code. Zig does so by default.
             command.add("-Wl,-z,separate-code");

@@ -322,6 +322,24 @@ limited to 1 MiB and must omit document type declarations.
     `NtQueryInformationProcess`) do not address it. On **Linux** a personality
     check additionally catches the common "disable ASLR to debug" setup (gdb and
     `setarch -R` run the target with `ADDR_NO_RANDOMIZE`).
+  - **All platforms** also detect a Java-level attacker, not just a native one,
+    since a JVMTI agent or a JDWP debugger is at least as likely an attack on
+    JNI-based protection: the launch command line and the `JAVA_TOOL_OPTIONS`,
+    `_JAVA_OPTIONS` and `JDK_JAVA_OPTIONS` variables HotSpot also honors are
+    scanned for `-javaagent`, `-agentlib`, `-agentpath` and `-Xrunjdwp`. Linux
+    reads `/proc/self/cmdline` and `/proc/self/environ` with raw syscalls; Windows
+    uses `GetCommandLineA`/`GetEnvironmentVariableA`; macOS reads its own `argv`
+    and `environ` via `_NSGetArgv`/`_NSGetEnviron`.
+  - **The method entry guard** additionally runs a JNI anti-hook check: it
+    verifies that representative `JNIEnv` function-table entries (`FindClass`,
+    `NewObject`, and others) still resolve into a real loaded module (`dladdr` on
+    Linux/macOS, `GetModuleHandleEx` on Windows) rather than an anonymous or
+    heap-allocated trampoline, the shape of the JNI-table hook Frida's Java bridge
+    and similar tools install. It runs only at the entry guard, because a `JNIEnv`
+    is valid only on the thread that obtained it (the monitor thread owns none). It
+    proves the pointer lands in some mapped module, not that the module is the
+    genuine JVM — a hook packaged as its own named, mapped module would still pass,
+    the accepted limit of this check. On Linux this is what adds `-ldl` to the link.
   - **All platforms** also run a self-integrity (anti-tamper) scan: at start-up
     it snapshots a window at the entry of each detection, enforcement, and
     termination routine and later re-compares them, so a software breakpoint or
@@ -353,7 +371,13 @@ limited to 1 MiB and must omit document type declarations.
     macOS paths are cross-compiled and statically verified on a Linux host; validate
     the sealed output on real hardware before relying on it.
 
-  Both the entry enforcer and the monitor thread terminate on detection, so
+  On any positive result the process waits a short, run-varying interval
+  (roughly 20–420 ms, derived from a monotonic clock reading XORed with the baked
+  integrity constant so it depends on nothing an attacker controls) and then
+  terminates. The pause keeps the gap between a check firing and the process
+  dying from itself pointing at which check tripped — the "delayed response" a
+  cracker watching for an immediate exit would otherwise use to localise the
+  check. Both the entry enforcer and the monitor thread terminate on detection, so
   neutralising one call site is not enough. The seed only diversifies the
   generated symbol names, so a build carries no fixed detection symbol; the
   detection logic is the same for every seed. It raises the bar against live
@@ -385,7 +409,15 @@ limited to 1 MiB and must omit document type declarations.
   DMI, firmware) and not instruction latency; it compares minima against a floor
   and a large multiple of the measurement overhead to stay portable across
   hardware. On Linux (any architecture) it also reads the `/sys/class/dmi/id`
-  vendor fields and guest-tool device nodes through raw syscalls. Because it aborts
+  vendor fields and guest-tool device nodes through raw syscalls, checks for a
+  `/sys/hypervisor/type` node (which Xen exposes on any architecture), and matches
+  common virtual-NIC MAC prefixes (VMware, VirtualBox, QEMU/KVM, Xen, Parallels)
+  against a fixed list of interface names — the last two cover an arm64 KVM/QEMU
+  guest whose firmware never fills in DMI, where the x86 CPUID path cannot run. On
+  Windows it reads the SMBIOS firmware table (`GetSystemFirmwareTable`) for the
+  same vendor/product strings, covering both x64 and ARM64. On macOS it reads
+  `hw.model` and the CPU brand string through `sysctlbyname`, covering Apple
+  Silicon where there is no CPUID. Because it aborts
   in every VM — legitimate cloud hosts and analysis sandboxes alike — it is opt-in
   and separate from anti-debug. The x86-64 timing threshold may need calibration
   for unusual hardware; like the integrity seal, the x86 and non-Linux paths are
@@ -397,7 +429,16 @@ limited to 1 MiB and must omit document type declarations.
   check) and layers three defences. It denies acquisition — core dumps are disabled
   (`RLIMIT_CORE`, plus the `PR_SET_DUMPABLE` clear anti-debug already applies, which
   also blocks `/proc/self/mem` and `process_vm_readv` for non-root; ptrace-based
-  dumps are caught by the tracer check). It spoils reconstruction — the runtime-unused
+  dumps are caught by the tracer check). On Linux it additionally marks the sealed
+  detector section `MADV_DONTDUMP` (so it is excluded from any dump that bypasses
+  `RLIMIT_CORE`, such as a widened `coredump_filter` or a live snapshot) and
+  `MADV_DONTFORK` (so it is not carried into a child, closing the fork-then-dump
+  trick); it reuses the same section lookup the integrity check trusts, so it
+  covers exactly the sealed bytes. On Windows it also suppresses the error-reporting
+  "stopped working" dialog (`SetErrorMode`), so a fault does not offer an attacker a
+  "Debug" button or an automatic minidump; this sets process error-mode state, not
+  an exception handler, so it does not interfere with the host JVM's own SEH/VEH
+  use. It spoils reconstruction — the runtime-unused
   fields of the in-memory ELF header (the section-header table and `e_ident` padding;
   on Windows the DOS stub, preserving `e_lfanew`) are scrambled, so a carved dump has
   no section map to rebuild from, the step the dump-repair tools (Scylla, PE-sieve)
@@ -573,7 +614,13 @@ own workload before choosing a mode.
 
 Use `--native-vm-rotate-dispatch` (`native.vmRotateDispatch` in JSON) with
 `--native-vm-seed` to give each invocation its own handler table. The generated
-dispatcher swaps handler slots at entry and periodically as it runs. It checks
+dispatcher swaps handler slots at entry and repeatedly as it runs. The interval
+between swaps is not a fixed period: it is re-derived from the per-call random
+state at each swap (a value in roughly the 9–40 dispatch range), so the table
+mutates on a moving stride rather than a constant one a static or dynamic reader
+could lock onto. Each swap fixes up the tag-to-slot indirection so dispatch stays
+correct, so the varying cadence changes only when the table mutates, never what it
+resolves to. It checks
 the opcode and mapped slot before jumping to a compiler-generated handler label.
 The option works with stack, register, and dual modes and can be combined with
 `--native-vm-lazy-decrypt`. It adds per-call table setup and per-dispatch work.

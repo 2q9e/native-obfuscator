@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+- Detect a Java-level attacker in the anti-debug enforcer (`--native-anti-debug-seed`), not only a
+  native one. A cracker studying JNI-protected bytecode is at least as likely to attach a JVMTI
+  agent or a JDWP debugger as a native debugger, which none of the existing `ptrace`/PEB/`sysctl`
+  probes see. A new per-platform check scans the launch command line and the `JAVA_TOOL_OPTIONS`,
+  `_JAVA_OPTIONS` and `JDK_JAVA_OPTIONS` variables HotSpot also honors for `-javaagent`,
+  `-agentlib`, `-agentpath` and `-Xrunjdwp`, and folds into the shared `NAME_probe` OR-chain so it
+  rides the same entry guard, background monitor, integrity seal and key-fold as every other probe.
+  Linux reads `/proc/self/cmdline` and `/proc/self/environ` with raw syscalls, using a new
+  length-bounded substring search (`NAME_find_n`) because those files pack several NUL-terminated
+  fields back to back; Windows uses `GetCommandLineA`/`GetEnvironmentVariableA`; macOS reads its own
+  `argv`/`environ` via `_NSGetArgv`/`_NSGetEnviron` (through `<crt_externs.h>`) rather than linking
+  the `environ` symbol a bundle should not. Closes the "agent detection" half of the JVMTP
+  active-runtime-checks comparison.
+- Add a JNI anti-hook check to the anti-debug method-entry guard. Frida's Java bridge and similar
+  tools intercept the native/Java boundary by overwriting entries in the `JNINativeInterface_` table
+  `*env` points at. The guard now takes a handful of representative entries by name (`FindClass`,
+  `GetMethodID`, `NewObject`, and others — so it needs no struct-layout or JNI-version knowledge) and
+  checks each resolves into a real loaded module (`dladdr` on Linux/macOS, `GetModuleHandleEx` on
+  Windows) rather than an anonymous or heap-allocated trampoline. It runs only at the entry guard,
+  since a `JNIEnv` is valid only on the thread that obtained it (the monitor thread owns none), so
+  `NAME_enforce` now takes the `JNIEnv *env` the guard already has in scope and the forward
+  declaration and emitted call changed to match. It proves the pointer lands in some mapped module,
+  not that the module is the genuine JVM — a hook packaged as its own named module still passes, the
+  accepted limit matching the file's other checks. On Linux this links `dladdr`, so the native link
+  adds `-ldl` when anti-debug is on (a no-op stub on glibc ≥ 2.34, required below it). Closes the
+  "JNI anti-hook" half of the comparison.
+- Delay the anti-debug termination by a short, run-varying interval (the vendor's "delayed
+  response"). The enforcer and monitor terminated the instant a check tripped, so a cracker watching
+  for an immediate exit could bisect which check fired. Termination now first sleeps roughly
+  20–420 ms, derived from a monotonic clock reading XORed with the baked integrity constant, so it
+  varies run to run without depending on anything an attacker controls and is bounded so a clean
+  process is never kept waiting. Reuses the clock and sleep calls already present; no new dependency
+  or flag.
+- Extend anti-VM detection (`--native-anti-vm-seed`) across architectures and platforms. The score
+  previously came from x86-only CPUID/timing plus a Linux DMI/device-node scan, blind on arm64 and
+  on Windows/macOS firmware. Added, all feeding the same conservative score and the same
+  gated/sealed path: Linux `/sys/hypervisor/type` (Xen, any arch) and virtual-NIC MAC-OUI matching
+  over a fixed interface list (VMware, VirtualBox, QEMU/KVM, Xen, Parallels) — the two signals that
+  now cover an arm64 KVM/QEMU guest with no DMI; a Windows SMBIOS firmware-table scan
+  (`GetSystemFirmwareTable`, x64 and ARM64) for the same vendor strings via `NAME_find_n`; and a
+  macOS `hw.model`/CPU-brand `sysctlbyname` scan (covers Apple Silicon, which has no CPUID). A new
+  `NAME_starts` prefix helper backs the MAC match.
+- Extend anti-dump hardening (`--native-anti-dump-seed`). Beyond the existing core-dump denial and
+  in-memory header scrub: on Linux the sealed detector section is marked `MADV_DONTDUMP` (excluded
+  from any dump that bypasses `RLIMIT_CORE`, e.g. a widened `coredump_filter` or a live snapshot) and
+  `MADV_DONTFORK` (kept out of a child, closing the fork-then-dump trick), reusing the same section
+  lookup the integrity check trusts; on Windows the error-reporting "stopped working" dialog is
+  suppressed (`SetErrorMode`) so a fault offers no "Debug" button or automatic minidump (process
+  error-mode state, not an exception handler, so it does not disturb the host JVM's SEH/VEH use).
+- Vary the stride of the VM dispatch-table mutation (`--native-vm-rotate-dispatch`). The table
+  already swapped two handler slots in the computed-goto dispatcher during execution, but on a fixed
+  period (every 16th dispatch) — a constant cadence a dynamic reader could lock onto. The interval
+  between swaps is now re-derived from the per-call random state at each swap (a value in roughly
+  9–40), so the table mutates on a moving stride. Only the cadence changed; the swap still fixes up
+  the tag-to-slot indirection, so a tag always resolves to its own handler. The comparison's
+  "dispatch tables that change during execution" row and its stale "runtime handler mutation … not
+  implemented" note are corrected to match.
+- Verification note: these six changes were **not** build-verified or test-run in the authoring
+  environment, which has no C/LLVM toolchain (installing one was blocked). They were written by
+  review against the file's existing idioms and the generated-C conventions. Before relying on them,
+  run the anti-debug, anti-vm, anti-dump, VM exact-match, chacha and native-coverage suites and the
+  six-target differential on a machine with the Zig/Clang toolchain. General junk-instruction
+  insertion into the VM program stream was considered and deliberately not attempted here: it needs a
+  new opcode in an ordinal-sensitive enum and changes to the stack/register depth bookkeeping that
+  cannot be validated without compiling, an unacceptable silent-miscompile risk in this environment.
 - Obfuscate the divisor zero-test in the virtualized division and remainder handlers. The handlers
   guarded division with a plain `if (right == 0)`, the one recognizable comparison left among the
   MBA-obfuscated arithmetic handlers and a clean landmark that let an analyst locate and identify

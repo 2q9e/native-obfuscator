@@ -81,15 +81,20 @@ record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> p
 
     private void appendSwap(StringBuilder code) {
         // One relaxed counter update and table initialization per call. Each dispatch checks the
-        // countdown. The first dispatch and every sixteenth afterward swap two distinct slots.
+        // countdown; the first dispatch and each time the countdown reaches zero afterward swap two
+        // distinct slots. The interval between swaps is not fixed: it is re-derived from the per-call
+        // random state on every swap (a value in [9, 40]), so the table mutates on a moving stride
+        // rather than a constant period a static or dynamic reader could lock onto. Any strictly
+        // positive interval preserves the swap invariant, so this changes only the cadence, never the
+        // tag->handler correctness the swap itself maintains.
         code.append("""
                         if (vm_dispatch_until_swap == 0U) {
-                            vm_dispatch_until_swap = 16U;
                             vm_dispatch_state += UINT32_C(0x9e3779b9);
                             uint32_t vm_dispatch_random = vm_dispatch_state;
                             vm_dispatch_random = (vm_dispatch_random ^ (vm_dispatch_random >> 16)) * UINT32_C(0x85ebca6b);
                             vm_dispatch_random = (vm_dispatch_random ^ (vm_dispatch_random >> 13)) * UINT32_C(0xc2b2ae35);
                             vm_dispatch_random ^= vm_dispatch_random >> 16;
+                            vm_dispatch_until_swap = 9U + (unsigned)((vm_dispatch_random * UINT32_C(0x2545f491)) >> 27);
                             unsigned first = (vm_dispatch_random & 65535U) %% %dU;
                             unsigned second = (vm_dispatch_random >> 16) %% %dU;
                             second += second >= first;

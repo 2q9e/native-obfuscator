@@ -12,7 +12,9 @@ import java.util.HexFormat;
  * generated enforcer before running the translated body. The enforcer combines several
  * independent, platform-specific detection techniques, hardens the process against attachment,
  * and runs a background monitor so a debugger attached after start-up is still caught. On a
- * positive result the process terminates rather than returning a value.
+ * positive result the process waits a short, run-varying interval and then terminates rather than
+ * returning a value; the pause keeps the time between a check running and the process dying from
+ * itself pointing at which check fired.
  *
  * <p>The design is deliberately resistant to the common anti-anti-debug bypasses:
  * <ul>
@@ -32,6 +34,25 @@ import java.util.HexFormat;
  *       with {@code TerminateProcess}.
  *   <li><b>macOS</b> reads the {@code P_TRACED} flag and the parent process name through
  *       {@code sysctl} and sets {@code PT_DENY_ATTACH}.
+ *   <li><b>All platforms</b> also check for a Java-level attacker, not just a native one: the
+ *       launch command line and the {@code JAVA_TOOL_OPTIONS}/{@code _JAVA_OPTIONS}/
+ *       {@code JDK_JAVA_OPTIONS} environment variables HotSpot also honors are scanned for
+ *       {@code -javaagent}, {@code -agentlib}, {@code -agentpath} and {@code -Xrunjdwp}, since a
+ *       JVMTI agent or a JDWP debugger is at least as likely an attack on JNI-based protection as
+ *       a native debugger. On Linux this reads {@code /proc/self/cmdline} and
+ *       {@code /proc/self/environ}; on Windows, {@code GetCommandLineA} and
+ *       {@code GetEnvironmentVariableA}; on macOS, the process's own {@code argv} and
+ *       {@code environ} through {@code _NSGetArgv}/{@code _NSGetEnviron} rather than linking the
+ *       {@code environ} symbol directly, which a loaded bundle should not do.
+ *   <li>The method-entry enforcer additionally checks that a handful of representative
+ *       {@code JNIEnv} function-table entries ({@code FindClass}, {@code NewObject}, and others)
+ *       still resolve into a real loaded module (via {@code dladdr} on Linux/macOS,
+ *       {@code GetModuleHandleEx} on Windows) rather than an anonymous or heap-allocated
+ *       trampoline, the shape of the JNI-table hook Frida's Java bridge and similar tools install.
+ *       This runs only at the entry guard: a {@code JNIEnv} is valid only on the thread that
+ *       obtained it, so the background monitor thread, which owns no {@code JNIEnv}, cannot run
+ *       it. It proves the pointer lands in some mapped module, not that the module is the
+ *       genuine JVM, which is an accepted limit matching the other checks here.
  *   <li><b>All platforms</b> also time a tiny deterministic block ({@code CLOCK_MONOTONIC}, or
  *       {@code QueryPerformanceCounter} on Windows): single-step or heavy instrumentation inflates
  *       the minimum over several runs past a high floor, while the minimum filters preemption so a
@@ -74,7 +95,7 @@ public final class AntiDebug {
 
     /** The C statement inserted at a method entry; the enforcer terminates when a debugger is detected. */
     public static String guard(long seed, String id) {
-        return "    " + probe(seed, id) + "_enforce();\n";
+        return "    " + probe(seed, id) + "_enforce(env);\n";
     }
 
     /** Name of the runtime key-fold accessor the string decryptor calls when folding is active. */
@@ -180,6 +201,82 @@ public final class AntiDebug {
                         if (fd >= 0) { syscall(SYS_close, fd); score += 2; break; }
                     }
                 }
+                /* Xen sets this sysfs node up for both dom0 and domU regardless of CPU architecture,
+                   independent of the x86-only CPUID path above, so it also covers Xen on arm64. */
+                {
+                    long fd = NAME_raw_open("/sys/hypervisor/type");
+                    if (fd >= 0) { syscall(SYS_close, fd); score += 3; }
+                }
+                /* NIC vendor OUI: a hypervisor commonly assigns a guest's virtual adapter a MAC from
+                   its own well-known prefix. Checked against a fixed list of common interface names,
+                   matching the fixed DMI path list above, rather than enumerating /sys/class/net, so
+                   this stays a plain NAME_slurp like every other signal here; an unusually-named
+                   interface is simply missed rather than risking a hand-rolled directory walk.
+                   Architecture independent, so together with the hypervisor-type check above it is
+                   what still covers an arm64 KVM/QEMU guest whose firmware never populates DMI. */
+                {
+                    char mac[32];
+                    static const char *const ifaces[] = {
+                        "/sys/class/net/eth0/address", "/sys/class/net/eth1/address",
+                        "/sys/class/net/ens3/address", "/sys/class/net/ens4/address",
+                        "/sys/class/net/ens5/address", "/sys/class/net/ens160/address",
+                        "/sys/class/net/enp0s3/address", "/sys/class/net/enp0s8/address",
+                        "/sys/class/net/enp0s17/address", "/sys/class/net/wlan0/address" };
+                    static const char *const ouis[] = {
+                        "00:05:69", "00:0c:29", "00:1c:14", "00:50:56",   /* VMware */
+                        "08:00:27", "0a:00:27",                          /* VirtualBox */
+                        "52:54:00",                                      /* QEMU/KVM default */
+                        "00:16:3e",                                      /* Xen */
+                        "00:1c:42" };                                    /* Parallels */
+                    for (unsigned f = 0; f < sizeof ifaces / sizeof ifaces[0]; f++) {
+                        if (NAME_slurp(ifaces[f], mac, sizeof mac) <= 0) continue;
+                        for (unsigned m = 0; m < sizeof ouis / sizeof ouis[0]; m++)
+                            if (NAME_starts(mac, ouis[m])) { score += 2; break; }
+                    }
+                }
+            #endif
+            #if defined(_WIN32)
+                /* SMBIOS carries the same vendor/product strings Linux reads from /sys/class/dmi
+                   (DMI *is* SMBIOS), reached here through the firmware-table API instead of sysfs.
+                   Unlike the CPUID path above this covers both x64 and ARM64 Windows. The raw table
+                   is binary, not one NUL-terminated string, so it needs the length-bounded
+                   NAME_find_n rather than NAME_find. A table that does not fit the stack buffer, or
+                   that the call cannot read at all, simply contributes no score (fail open, like
+                   every other signal here). */
+                {
+                    unsigned char smbios[8192];
+                    UINT smbios_len = GetSystemFirmwareTable(0x52534D42u /* 'RSMB' */, 0, smbios, (UINT)sizeof smbios);
+                    if (smbios_len > 0 && smbios_len <= sizeof smbios) {
+                        static const char *const marks[] = {
+                            "QEMU", "VirtualBox", "innotek", "VMware", "Xen", "Bochs",
+                            "Parallels", "Virtual Machine", "KVM", "BHYVE" };
+                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                            if (NAME_find_n(smbios, (unsigned long)smbios_len, marks[m])) { score += 2; break; }
+                    }
+                }
+            #elif defined(__APPLE__) && defined(__MACH__)
+                /* hw.model names the Mac model (or a hypervisor's synthetic model string, e.g.
+                   "VMware7,1" or "Parallels18,1") on both Intel and Apple Silicon, so unlike the
+                   CPUID path above this also covers arm64 macOS, where there is no CPUID at all.
+                   machdep.cpu.brand_string exists on Intel Macs only; the call simply fails (no
+                   score) on Apple Silicon. */
+                {
+                    char model[64];
+                    size_t length;
+                    static const char *const marks[] = {
+                        "VMware", "Parallels", "VirtualBox", "UTM", "QEMU", "Virtual Mac", "KVM" };
+                    length = sizeof model - 1;
+                    if (sysctlbyname("hw.model", model, &length, NULL, 0) == 0) {
+                        model[length < sizeof model ? length : sizeof model - 1] = '\\0';
+                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                            if (NAME_find(model, marks[m])) { score += 3; break; }
+                    }
+                    length = sizeof model - 1;
+                    if (sysctlbyname("machdep.cpu.brand_string", model, &length, NULL, 0) == 0) {
+                        model[length < sizeof model ? length : sizeof model - 1] = '\\0';
+                        if (NAME_find(model, "Virtual") || NAME_find(model, "QEMU")) score += 2;
+                    }
+                }
             #endif
                 int verdict = score >= 3 ? 1 : 0;
                 atomic_store_explicit(&NAME_vm_cache, verdict, memory_order_relaxed);
@@ -195,7 +292,14 @@ public final class AntiDebug {
             #ifndef PROT_WRITE
             #define PROT_WRITE 0x2
             #endif
+            #ifndef MADV_DONTFORK
+            #define MADV_DONTFORK 10
+            #endif
+            #ifndef MADV_DONTDUMP
+            #define MADV_DONTDUMP 16
+            #endif
             extern int mprotect(void *, unsigned long, int);
+            extern int madvise(void *, unsigned long, int);
             struct NAME_phdr { uint32_t p_type; uint32_t p_flags; uint64_t p_offset; uint64_t p_vaddr;
                                uint64_t p_paddr; uint64_t p_filesz; uint64_t p_memsz; uint64_t p_align; };
             struct NAME_dlpi { uintptr_t dlpi_addr; const char *dlpi_name; const void *dlpi_phdr; uint16_t dlpi_phnum; };
@@ -235,6 +339,23 @@ public final class AntiDebug {
                    gates /proc/self/mem and process_vm_readv for non-root); cap the core size too. */
                 uint64_t rlim[2] = { 0, 0 };
                 syscall(SYS_prlimit64, 0, 4, rlim, (void *)0);     /* RLIMIT_CORE = 0 */
+                /* Defense in depth beyond the core-dump denial above: exclude the sealed detector
+                   section from any dump mechanism that does not go through RLIMIT_CORE at all (a
+                   live memory snapshot, or /proc/[pid]/coredump_filter widened by a ptrace-capable
+                   attacker), and keep it out of a child's address space, closing the fork-then-dump-
+                   the-child trick some memory-forensics tools use. Reuses NAME_code_region, the same
+                   section lookup the integrity check already trusts, so this covers exactly the
+                   bytes that check hashes -- no separate region-finding logic to keep in sync. */
+                {
+                    const unsigned char *p;
+                    size_t n;
+                    if (NAME_code_region(&p, &n)) {
+                        uintptr_t start = (uintptr_t)p & ~(uintptr_t)4095u;
+                        uintptr_t end = ((uintptr_t)p + n + 4095u) & ~(uintptr_t)4095u;
+                        madvise((void *)start, (unsigned long)(end - start), MADV_DONTDUMP);
+                        madvise((void *)start, (unsigned long)(end - start), MADV_DONTFORK);
+                    }
+                }
                 /* Scramble runtime-unused fields of our own in-memory ELF header: the section-header
                    table and e_ident padding are never read after loading, so a memory dump cannot be
                    carved into a section-annotated image. Program headers and the dynamic segment are
@@ -257,6 +378,12 @@ public final class AntiDebug {
                     }
                 }
             #elif defined(_WIN32)
+                /* Suppress Windows Error Reporting's "stopped working" dialog on a later fault, so a
+                   crash or a probe that trips a fault does not hand a casual attacker an easy "Debug"
+                   button or an automatic minidump. This is process-wide error-mode state, not an
+                   exception handler, so it cannot interfere with the host JVM's own SEH/VEH use
+                   (safepoint polling, null-check fast paths) the way installing a handler would. */
+                SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
                 /* Erase the DOS stub of our own mapped image (e_lfanew at 0x3c is preserved, so the
                    loaded module stays usable) to break MZ-signature carving of a memory dump. */
                 HMODULE self = NULL;
@@ -295,6 +422,7 @@ public final class AntiDebug {
             #include <sys/prctl.h>
             #include <pthread.h>
             #include <time.h>
+            #include <dlfcn.h>
             extern long syscall(long, ...);
             extern int nanosleep(const struct timespec *, struct timespec *);
             #ifndef AT_FDCWD
@@ -309,6 +437,8 @@ public final class AntiDebug {
             #include <sys/sysctl.h>
             #include <pthread.h>
             #include <time.h>
+            #include <dlfcn.h>
+            #include <crt_externs.h>
             /* zig's bundled macOS headers omit <mach-o/getsect.h>; declare the two libSystem entry
                points used to locate the detector section in the loaded image at run time. */
             struct mach_header_64;
@@ -423,7 +553,7 @@ public final class AntiDebug {
             static int NAME_detect(void);
             static void NAME_die(void);
             static void NAME_start(void);
-            static void NAME_enforce(void);
+            static void NAME_enforce(JNIEnv *env);
 
             /* Self-integrity (anti-tamper) tripwire. At start-up it snapshots a window at the entry
                of each detection, enforcement, and termination routine; later it re-compares them, so
@@ -478,6 +608,28 @@ public final class AntiDebug {
             static __attribute__((unused)) int NAME_streq(const char *a, const char *b) {
                 while (*a && *a == *b) { a++; b++; }
                 return *a == *b;
+            }
+            /* Prefix match, for a fixed-width field (a sysfs MAC address) where a needle matched
+               anywhere but the start would name the wrong vendor. */
+            static __attribute__((unused)) int NAME_starts(const char *hay, const char *prefix) {
+                while (*prefix) { if (*hay != *prefix) return 0; hay++; prefix++; }
+                return 1;
+            }
+            /* Length-bounded substring search over a byte buffer that is not one NUL-terminated C
+               string (/proc/self/cmdline and /proc/self/environ pack several, back to back; Windows
+               firmware-table data is raw binary): NAME_find would stop at the first embedded zero
+               byte and silently miss everything after it. */
+            static __attribute__((unused)) int NAME_find_n(const unsigned char *hay, unsigned long hlen,
+                                                            const char *needle) {
+                unsigned long nlen = 0;
+                while (needle[nlen]) nlen++;
+                if (nlen == 0 || nlen > hlen) return 0;
+                for (unsigned long i = 0; i + nlen <= hlen; i++) {
+                    unsigned long j = 0;
+                    while (j < nlen && hay[i + j] == (unsigned char)needle[j]) j++;
+                    if (j == nlen) return 1;
+                }
+                return 0;
             }
 
             /* Timing vector: a tiny deterministic block runs in well under a microsecond, but under
@@ -622,9 +774,30 @@ public final class AntiDebug {
                 long p = syscall(SYS_personality, 0xffffffffUL);
                 return p >= 0 && (p & 0x0040000L) != 0;      /* ADDR_NO_RANDOMIZE */
             }
+            /* Java-level agent/debugger detection (-javaagent, -agentlib, -agentpath, -Xrunjdwp),
+               independent of and complementary to the native ptrace/PEB-style checks above: a cracker
+               studying the protected bytecode is at least as likely to attach a JVMTI agent or JDWP
+               debugger as a native one. Checks both the literal launch command line and the three
+               environment variables HotSpot also honors for the same flags, since JAVA_TOOL_OPTIONS
+               in particular is a common way to inject an agent without it showing in a casual `ps`.
+               Both /proc files pack several NUL-terminated fields back to back, so this scans the
+               whole read length with NAME_find_n rather than stopping at the first embedded zero. */
+            NAME_GATED static int NAME_agent(void) {
+                char buffer[4096];
+                static const char *const marks[] = { "-javaagent", "-agentlib", "-agentpath", "-Xrunjdwp" };
+                long n = NAME_slurp("/proc/self/cmdline", buffer, sizeof buffer);
+                if (n > 0)
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find_n((const unsigned char *)buffer, (unsigned long)n, marks[m])) return 1;
+                n = NAME_slurp("/proc/self/environ", buffer, sizeof buffer);
+                if (n > 0)
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find_n((const unsigned char *)buffer, (unsigned long)n, marks[m])) return 1;
+                return 0;
+            }
             NAME_GATED static int NAME_probe(void) {
                 return NAME_tracer() || NAME_parent() || NAME_instrumented()
-                    || NAME_persona() || NAME_timing();
+                    || NAME_persona() || NAME_timing() || NAME_agent();
             }
             static void NAME_harden(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
             static void NAME_nap(void) {
@@ -640,6 +813,26 @@ public final class AntiDebug {
                 size_t length = sizeof *info;
                 return sysctl(request, 4, info, &length, NULL, 0) == 0;
             }
+            /* Java-level agent/debugger detection, matching the Linux NAME_agent above: argv and the
+               environment are each a plain array of NUL-terminated C strings on Darwin (unlike the one
+               packed /proc blob on Linux), so NAME_find on each entry is enough; no bounded scan
+               needed. A loaded bundle must not link directly against the environ symbol, so this goes
+               through _NSGetEnviron rather than an extern char **environ declaration. */
+            NAME_GATED static int NAME_agent(void) {
+                static const char *const marks[] = { "-javaagent", "-agentlib", "-agentpath", "-Xrunjdwp" };
+                int argc = *_NSGetArgc();
+                char **argv = *_NSGetArgv();
+                for (int i = 0; i < argc; i++) {
+                    if (argv[i] == NULL) continue;
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find(argv[i], marks[m])) return 1;
+                }
+                char **variables = *_NSGetEnviron();
+                for (; variables != NULL && *variables != NULL; variables++)
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find(*variables, marks[m])) return 1;
+                return 0;
+            }
             NAME_GATED static int NAME_probe(void) {
                 struct kinfo_proc info;
                 info.kp_proc.p_flag = 0;
@@ -654,7 +847,7 @@ public final class AntiDebug {
                 for (unsigned i = 0; i < sizeof debuggers / sizeof debuggers[0]; i++)
                     if (NAME_streq(info.kp_proc.p_comm, debuggers[i])) return 1;
                 if (NAME_timing()) return 1;
-                return 0;
+                return NAME_agent();
             }
             static void NAME_harden(void) { ptrace(PT_DENY_ATTACH, 0, (char *)0, 0); }
             static void NAME_nap(void) {
@@ -665,6 +858,26 @@ public final class AntiDebug {
             }
 
             #elif defined(_WIN32)
+            /* Java-level agent/debugger detection, matching the Linux/macOS NAME_agent. The launch
+               command line is one NUL-terminated string (not NUL-packed fields), so NAME_find is
+               enough; each of the three environment variables HotSpot also honors for -javaagent,
+               -agentlib, -agentpath and -Xrunjdwp is read and scanned the same way. */
+            NAME_GATED static int NAME_agent(void) {
+                static const char *const marks[] = { "-javaagent", "-agentlib", "-agentpath", "-Xrunjdwp" };
+                const char *line = GetCommandLineA();
+                if (line != NULL)
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find(line, marks[m])) return 1;
+                static const char *const vars[] = { "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS" };
+                for (unsigned v = 0; v < sizeof vars / sizeof vars[0]; v++) {
+                    char value[1024];
+                    DWORD got = GetEnvironmentVariableA(vars[v], value, (DWORD)sizeof value);
+                    if (got == 0 || got >= (DWORD)sizeof value) continue;
+                    for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
+                        if (NAME_find(value, marks[m])) return 1;
+                }
+                return 0;
+            }
             NAME_GATED static int NAME_probe(void) {
                 if (IsDebuggerPresent()) return 1;
                 BOOL remote = FALSE;
@@ -707,7 +920,7 @@ public final class AntiDebug {
                     }
                 }
                 if (NAME_timing()) return 1;
-                return 0;
+                return NAME_agent();
             }
             static void NAME_harden(void) { }
             static void NAME_nap(void) { Sleep(400); }
@@ -720,7 +933,33 @@ public final class AntiDebug {
 
             /* Terminate without the easily-hooked abort() symbol: a direct kernel exit where one is
                reachable, with a trap instruction (no symbol to interpose) as the fallback. */
+            /* A bounded, run-varying pause before terminating (the vendor's "delayed response"; see
+               the anti-debug option in the usage guide), so the gap between a check running and the
+               process dying does not itself point at which check fired. Derived from a monotonic
+               clock reading XORed with the baked integrity constant, so it varies from run to run
+               without depending on anything an attacker controls, and is bounded (20-419ms) so a
+               clean process is never kept waiting noticeably. Reuses the clock and sleep calls
+               NAME_timing and NAME_nap already use; no new platform dependency. */
+            static void NAME_pause_before_death(void) {
+                unsigned jitter = 0u;
+            #if defined(__linux__) || (defined(__APPLE__) && defined(__MACH__))
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                jitter = ((unsigned)now.tv_nsec ^ (unsigned)NAME_expected) % 400u;
+                struct timespec nap;
+                nap.tv_sec = 0;
+                nap.tv_nsec = (long)(20u + jitter) * 1000000L;
+                nanosleep(&nap, NULL);
+            #elif defined(_WIN32)
+                LARGE_INTEGER now;
+                QueryPerformanceCounter(&now);
+                jitter = ((unsigned)now.QuadPart ^ (unsigned)NAME_expected) % 400u;
+                Sleep(20u + jitter);
+            #endif
+                (void)jitter;
+            }
             static void NAME_die(void) {
+                NAME_pause_before_death();
             #if defined(__linux__)
                 syscall(SYS_exit_group, 134);
             #elif defined(_WIN32)
@@ -735,6 +974,53 @@ public final class AntiDebug {
 
 __NAME_VM_BLOCK__
             NAME_GATED static int NAME_detect(void) { return NAME_probe() || NAME_scan() || NAME_vm(); }
+
+            /* JNI anti-hook (--native-anti-debug-seed): a Java-level instrumentation tool (Frida's
+               Java bridge and similar) commonly intercepts the native<->Java boundary by overwriting
+               entries in the JNINativeInterface_ table *env points at, so calls like FindClass or
+               NewObject land in its own injected trampoline first. This takes a handful of
+               representative entries by name (so it needs no struct-layout or JNI-version knowledge)
+               and checks each resolves into a real loaded module rather than an anonymous or
+               heap/VirtualAlloc'd region, which is what a hand-rolled trampoline looks like. It proves
+               only that a function pointer lands in *some* mapped module, not that it is the genuine,
+               unpatched JVM implementation; a hook built as its own named, mapped module would still
+               pass, which is the accepted limit of this check, matching the file's other checks. It
+               runs only from NAME_enforce (a JNIEnv is valid only on the thread that obtained it, so
+               the background monitor thread, which owns no JNIEnv, cannot run it). */
+            #if defined(__linux__) || (defined(__APPLE__) && defined(__MACH__))
+            NAME_GATED static int NAME_hooked(JNIEnv *env) {
+                if (env == NULL) return 0;
+                void *probes[] = {
+                    (void *)(*env)->FindClass, (void *)(*env)->GetMethodID,
+                    (void *)(*env)->CallObjectMethodV, (void *)(*env)->NewObject,
+                    (void *)(*env)->GetStringUTFChars, (void *)(*env)->ExceptionCheck
+                };
+                for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; i++) {
+                    Dl_info info;
+                    if (probes[i] == NULL || dladdr(probes[i], &info) == 0 || info.dli_fname == NULL) return 1;
+                }
+                return 0;
+            }
+            #elif defined(_WIN32)
+            NAME_GATED static int NAME_hooked(JNIEnv *env) {
+                if (env == NULL) return 0;
+                void *probes[] = {
+                    (void *)(*env)->FindClass, (void *)(*env)->GetMethodID,
+                    (void *)(*env)->CallObjectMethodV, (void *)(*env)->NewObject,
+                    (void *)(*env)->GetStringUTFChars, (void *)(*env)->ExceptionCheck
+                };
+                for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; i++) {
+                    HMODULE module = NULL;
+                    if (probes[i] == NULL || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                            | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)probes[i], &module)
+                            || module == NULL)
+                        return 1;
+                }
+                return 0;
+            }
+            #else
+            static int NAME_hooked(JNIEnv *env) { (void)env; return 0; }
+            #endif
 
             #if defined(_WIN32)
             static DWORD WINAPI NAME_monitor(LPVOID argument) {
@@ -787,11 +1073,13 @@ __NAME_ANTIDUMP_BLOCK__
                 }
             }
 
-            static void NAME_enforce(void) {
+            static void NAME_enforce(JNIEnv *env) {
                 NAME_start();
                 if (!atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) {
                     unsigned tick = atomic_fetch_add_explicit(&NAME_ticks, 1u, memory_order_relaxed);
-                    if ((tick & 0xFFu) == 0u && (NAME_detect() || NAME_integrity()))
+                    // tick is 0 on the very first call (before the increment), so this also covers
+                    // the entry guard's own first run, not only every 256th call after it.
+                    if ((tick & 0xFFu) == 0u && (NAME_detect() || NAME_integrity() || NAME_hooked(env)))
                         atomic_store_explicit(&NAME_tripped, 1, memory_order_relaxed);
                 }
                 if (atomic_load_explicit(&NAME_tripped, memory_order_relaxed)) NAME_die();
