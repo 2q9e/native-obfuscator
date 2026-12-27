@@ -230,20 +230,43 @@ public final class NativeStrings {
             + "#else\n#define NDBG_SK\n#endif\n";
     }
 
+    // Places a function in the same ndbgcode section the post-link seal hashes and the runtime
+    // NAME_integrity/key-fold recompute, so patching that function changes the baked hash and the
+    // folded key no longer cancels -- the VM program (and masked strings) then decrypt to garbage
+    // instead of the attacker recovering the plaintext stream from a patched decryptor. noinline
+    // keeps the executed bytes in the sealed out-of-line copy rather than an inlined, unsealed copy
+    // in a caller. Defined only when the key is bound (keyfold active); otherwise it is a no-op and
+    // the decryptor is an ordinary function, so a non-bound build is byte-for-byte unchanged. The
+    // #ifndef guard makes it safe to emit from both the string and the VM-program support paths.
+    static String ndbgCodeMacro() {
+        return "#ifndef NDBG_CODE\n"
+            + "#if defined(__APPLE__) && defined(__MACH__)\n"
+            + "#define NDBG_CODE __attribute__((noinline, section(\"__TEXT,ndbgcode\"), used))\n"
+            + "#elif defined(__linux__) || defined(_WIN32)\n"
+            + "#define NDBG_CODE __attribute__((noinline, section(\"ndbgcode\"), used))\n"
+            + "#else\n#define NDBG_CODE\n#endif\n"
+            + "#endif\n";
+    }
+
     static String chachaSupport() {
+        // chacha_rotate/chacha_quarter are forced inline so the entire round function folds into the
+        // sealed chacha_block below; otherwise an out-of-line copy of them in an unsealed section could
+        // be patched to alter the keystream without changing chacha_block's hash. chacha_block itself
+        // carries NDBG_CODE, binding the core keystream generator (used by both the masked-string and
+        // the VM-program decryptors) into the anti-tamper seal.
         return """
-            static uint32_t chacha_rotate(uint32_t value, int count) {
+            static inline __attribute__((always_inline)) uint32_t chacha_rotate(uint32_t value, int count) {
                 return (value << count) | (value >> (32 - count));
             }
 
-            static void chacha_quarter(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d) {
+            static inline __attribute__((always_inline)) void chacha_quarter(uint32_t *a, uint32_t *b, uint32_t *c, uint32_t *d) {
                 *a += *b; *d ^= *a; *d = chacha_rotate(*d, 16);
                 *c += *d; *b ^= *c; *b = chacha_rotate(*b, 12);
                 *a += *b; *d ^= *a; *d = chacha_rotate(*d, 8);
                 *c += *d; *b ^= *c; *b = chacha_rotate(*b, 7);
             }
 
-            static void chacha_block(const uint32_t input[16], uint32_t output[16]) {
+            NDBG_CODE static void chacha_block(const uint32_t input[16], uint32_t output[16]) {
                 for (int i = 0; i < 16; i++) output[i] = input[i];
                 for (int round = 0; round < 10; round++) {
                     chacha_quarter(&output[0], &output[4], &output[8], &output[12]);
@@ -269,6 +292,8 @@ public final class NativeStrings {
         // and Windows. The macro compiles to nothing when anti-debug is absent, so strings are then
         // unchanged. aligned(4) gives a reliable 44-byte stride (8 key + 3 nonce words) the seal walks.
         String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n" : ndbgSectionMacro();
+        // NDBG_CODE seals the ChaCha keystream core (see chachaSupport); a no-op when the key is unbound.
+        sectionMacro += keyfoldFn == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : ndbgCodeMacro();
         String foldDeclaration = keyfoldFn == null ? "" : "static uint32_t " + keyfoldFn + "(unsigned);\n";
         String foldTerm = keyfoldFn == null ? "" : " ^ " + keyfoldFn + "(i)";
         return sectionMacro + foldDeclaration + chachaSupport() + ("""

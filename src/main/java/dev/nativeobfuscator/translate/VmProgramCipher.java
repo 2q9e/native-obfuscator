@@ -80,8 +80,13 @@ public final class VmProgramCipher {
         String sectionGuard = keyfold == null
             ? "#ifndef NDBG_SK\n#define NDBG_SK\n#endif\n"
             : "#ifndef NDBG_SK\n" + NativeStrings.ndbgSectionMacro() + "#endif\n";
+        // Seal the VM-program decryptor (vm_program_chunk) and, when the string path did not already
+        // emit it, the ChaCha core, into the anti-tamper section. When the key is unbound NDBG_CODE is
+        // a no-op, so an unbound build is unchanged. Guarded, so it is safe if the string support path
+        // already defined NDBG_CODE earlier in the same unit.
+        sectionGuard += keyfold == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : NativeStrings.ndbgCodeMacro();
         return sectionGuard + foldDeclaration + (stringSupport ? "" : NativeStrings.chachaSupport()) + ("""
-            static void vm_program_chunk(const volatile uint32_t params[11], uint32_t counter,
+            NDBG_CODE static void vm_program_chunk(const volatile uint32_t params[11], uint32_t counter,
                                          uint32_t output[16]) {
                 uint32_t state[16] = { UINT32_C(0x61707865), UINT32_C(0x3320646e),
                                        UINT32_C(0x79622d32), UINT32_C(0x6b206574) };

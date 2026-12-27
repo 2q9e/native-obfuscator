@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+- Seal the VM program decryptor into the anti-tamper hash (real anti-devirtualization). The main
+  attack on a code-virtualization VM is to patch the interpreter's decrypt routine to log the
+  decrypted instruction stream and recover the original bytecode. The ChaCha keystream core
+  (`chacha_block`, with `chacha_rotate`/`chacha_quarter` forced inline so the whole round function
+  folds into it) and the VM-program chunk decryptor (`vm_program_chunk`) now carry a new `NDBG_CODE`
+  attribute placing them in the same `ndbgcode` section the post-link seal hashes and the runtime
+  `NAME_integrity`/key-fold recompute. A patch to any of those bytes changes the baked hash, so the
+  folded `vm_cipher` key no longer cancels and the VM program decrypts to garbage — the patched
+  decryptor dumps noise, not plaintext. This is correctness-safe by construction: the attributes do
+  not change computed results, and the seal hashes the actual section bytes at both bake time and run
+  time, so a clean build always cancels to the real key (the ChaCha core is pure arithmetic with no
+  load-time relocations, so its disk and in-memory bytes match). Active only when the key is already
+  bound (anti-debug + lazy-decrypt, or + string masking); `NDBG_CODE` is a no-op otherwise, so an
+  unbound build is byte-for-byte unchanged. `noinline` keeps the executed bytes in the sealed
+  out-of-line copy. No `TamperSeal` change was needed — it already hashes the whole section, so the
+  newly-placed functions are covered automatically.
+- Raise and vary the phantom (decoy) dispatch-handler density in the invocation-shuffled VM from
+  2-4 to 3-8 per method (still capped by available spare opcode tags). Phantoms never carry a real
+  program tag, so a larger decoy set only raises the cost of telling live handlers from dead ones;
+  real dispatch is unaffected by construction.
+- Mutate the rotate-dispatch handler table by 1 or 2 transpositions per trigger (the count taken
+  from the per-call random state) instead of always exactly one, on top of the already runtime-varying
+  swap interval. Neither the cadence nor the amount of mutation is now a fixed fingerprint. Each
+  transposition is the identical invariant-preserving swap (it swaps two distinct slots in the target
+  and tag tables and repairs the tag->slot map for both), so composing one or two still leaves every
+  tag resolving to its own handler.
+- Broaden the interleaved VM decoy predicates and bodies (predicate shapes 6->10, body shapes 4->8,
+  with a fourth derived constant). Each still reads and writes only the isolated, write-only
+  `vm_decoy` sink the method result never reads, so every shape is inert by construction; the wider
+  shape set makes the decoy class harder to filter by a single signature.
+- LLVM obfuscation passes reviewed for depth. The existing passes are already strong (a full MBA
+  table for add/sub/mul/and/or/xor/shifts in `native-mix`, modular-inverse encoding, two-path
+  diversification, comparison/select/switch rewrites, intrinsic lowering, and real control-flow
+  flattening via a shared switch dispatcher with RegToMem demotion, seeded block permutation,
+  XOR-masked labels and a 1-4 way partitioned router). The one genuine gap versus the competitor's
+  "computed-jump" claim is that the dispatcher is `switch`-based rather than an `indirectbr` /
+  `blockaddress` computed goto, which is harder for an optimizer or decompiler to recover. No code
+  was changed: writing unverified `indirectbr` lowering into a shipping obfuscator whose differential
+  verifier suite cannot be run in this environment (no LLVM/clang toolchain) risks silently
+  miscompiling customer binaries. An implementation-ready design is recorded for a toolchained build:
+  add an opt-in `jumps=indirect` option to `native-dispatch`, build a `blockaddress` table ordered by
+  decoded label and lower the single-router path to `CreateIndirectBr`, re-audit the address-taken
+  safety checks (`indirectbr` forces its targets address-taken, which the diversify/dispatch
+  eligibility checks currently treat as unsafe), ensure dispatch runs last, handle or reject the
+  partitioned path, and re-run the full differential suite on LLVM 22 and 23.
+- These VM/seal changes were **not** build-tested as generated C (no C/LLVM toolchain here); the Java
+  generator compiles (`gradle compileJava`). Run the VM exact-match suite (stack/register/dual),
+  the anti-debug/anti-vm/anti-dump/chacha/native-coverage suites and the six-target differential
+  before relying on them. The VM-decryptor sealing in particular should be checked by confirming a
+  clean build still decrypts correctly in every mode (a fold mistake would fail the VM exact-match
+  suite loudly) and, ideally, that a one-byte patch of `chacha_block` in the linked library makes a
+  virtualized method produce wrong output.
 - Detect a Java-level attacker in the anti-debug enforcer (`--native-anti-debug-seed`), not only a
   native one. A cracker studying JNI-protected bytecode is at least as likely to attach a JVMTI
   agent or a JDWP debugger as a native debugger, which none of the existing `ptrace`/PEB/`sysctl`

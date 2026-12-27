@@ -25,7 +25,7 @@ record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> p
         var spare = new ArrayList<Integer>();
         for (int tag = 0; tag < tagCount; tag++) if (!used.contains(tag)) spare.add(tag);
         Collections.shuffle(spare, random);
-        int phantomCount = spare.isEmpty() ? 0 : Math.min(spare.size(), 2 + random.nextInt(3));
+        int phantomCount = spare.isEmpty() ? 0 : Math.min(spare.size(), 3 + random.nextInt(6));
         var phantoms = List.copyOf(spare.subList(0, phantomCount));
         var slotTags = new ArrayList<>(real);
         slotTags.addAll(phantoms);
@@ -81,12 +81,14 @@ record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> p
 
     private void appendSwap(StringBuilder code) {
         // One relaxed counter update and table initialization per call. Each dispatch checks the
-        // countdown; the first dispatch and each time the countdown reaches zero afterward swap two
-        // distinct slots. The interval between swaps is not fixed: it is re-derived from the per-call
-        // random state on every swap (a value in [9, 40]), so the table mutates on a moving stride
-        // rather than a constant period a static or dynamic reader could lock onto. Any strictly
-        // positive interval preserves the swap invariant, so this changes only the cadence, never the
-        // tag->handler correctness the swap itself maintains.
+        // countdown; the first dispatch and each time the countdown reaches zero afterward it swaps
+        // slots. Two dimensions vary at run time so neither the cadence nor the amount of mutation is
+        // a fixed fingerprint: the interval before the next swap is re-derived from the per-call random
+        // state (a value in [9, 40]), and the number of distinct transpositions applied per trigger is
+        // 1 or 2 (a bit of the same state). Each transposition is the identical, invariant-preserving
+        // operation -- it swaps two distinct slots in the target and tag tables and repairs
+        // vm_dispatch_slots for both affected tags -- so composing one or two of them still leaves every
+        // tag resolving to its own handler. Only the cadence and the count change, never correctness.
         code.append("""
                         if (vm_dispatch_until_swap == 0U) {
                             vm_dispatch_state += UINT32_C(0x9e3779b9);
@@ -95,17 +97,22 @@ record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> p
                             vm_dispatch_random = (vm_dispatch_random ^ (vm_dispatch_random >> 13)) * UINT32_C(0xc2b2ae35);
                             vm_dispatch_random ^= vm_dispatch_random >> 16;
                             vm_dispatch_until_swap = 9U + (unsigned)((vm_dispatch_random * UINT32_C(0x2545f491)) >> 27);
-                            unsigned first = (vm_dispatch_random & 65535U) %% %dU;
-                            unsigned second = (vm_dispatch_random >> 16) %% %dU;
-                            second += second >= first;
-                            void *target = vm_dispatch_targets[first];
-                            vm_dispatch_targets[first] = vm_dispatch_targets[second];
-                            vm_dispatch_targets[second] = target;
-                            uint16_t tag = vm_dispatch_tags[first];
-                            vm_dispatch_tags[first] = vm_dispatch_tags[second];
-                            vm_dispatch_tags[second] = tag;
-                            vm_dispatch_slots[vm_dispatch_tags[first]] = first + 1U;
-                            vm_dispatch_slots[tag] = second + 1U;
+                            unsigned vm_dispatch_rounds = 1U + ((vm_dispatch_random >> 3) & 1U);
+                            uint32_t vm_dispatch_mix = vm_dispatch_random;
+                            for (unsigned vm_dispatch_round = 0U; vm_dispatch_round < vm_dispatch_rounds; vm_dispatch_round++) {
+                                unsigned first = (vm_dispatch_mix & 65535U) %% %dU;
+                                unsigned second = (vm_dispatch_mix >> 16) %% %dU;
+                                second += second >= first;
+                                void *target = vm_dispatch_targets[first];
+                                vm_dispatch_targets[first] = vm_dispatch_targets[second];
+                                vm_dispatch_targets[second] = target;
+                                uint16_t tag = vm_dispatch_tags[first];
+                                vm_dispatch_tags[first] = vm_dispatch_tags[second];
+                                vm_dispatch_tags[second] = tag;
+                                vm_dispatch_slots[vm_dispatch_tags[first]] = first + 1U;
+                                vm_dispatch_slots[tag] = second + 1U;
+                                vm_dispatch_mix = (vm_dispatch_mix ^ (vm_dispatch_mix >> 15)) * UINT32_C(0x2c1b3c6d);
+                            }
                         }
                         --vm_dispatch_until_swap;
                 """.formatted(slotTags.size(), slotTags.size() - 1));
