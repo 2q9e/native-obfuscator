@@ -41,7 +41,7 @@ jobs:
         env:
           EXPECTED_LLVM: ${{ matrix.llvm }}
         run: |
-          dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel lld llvm llvm-devel llvm-static make python3 tar xz
+          dnf install -y clang cmake gcc-c++ git gzip java-25-openjdk-devel lld llvm llvm-devel llvm-static make procps-ng python3 tar xz
           printf '/usr/lib64/llvm%s/bin\n' "$EXPECTED_LLVM" >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

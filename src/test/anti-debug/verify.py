@@ -81,7 +81,7 @@ def main():
         probes = set(re.findall(r"static int (antidbg_[0-9a-f]{16})_probe\(void\)", source))
         assert len(probes) == 1, probes
         probe = probes.pop()
-        assert f"{probe}_enforce();" in source, "entry enforcer missing"
+        assert f"{probe}_enforce(env);" in source, "entry enforcer missing"
         assert f"{probe}_monitor" in source and f"{probe}_spawn" in source, "background monitor missing"
         assert f"{probe}_scan" in source and f"{probe}_harden" in source, "self-scan or hardening missing"
         # Termination avoids the easily-hooked abort() symbol (raw exit syscall / TerminateProcess).

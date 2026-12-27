@@ -425,6 +425,11 @@ public final class AntiDebug {
             #include <dlfcn.h>
             extern long syscall(long, ...);
             extern int nanosleep(const struct timespec *, struct timespec *);
+            /* dladdr and Dl_info are __USE_GNU-gated in glibc's <dlfcn.h>, which this -std=c11 unit
+               does not enable, so declare them directly here matching glibc's layout (as with the
+               entry points above). macOS declares them through its own <dlfcn.h> below. */
+            typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
+            extern int dladdr(const void *, Dl_info *);
             #ifndef AT_FDCWD
             #define AT_FDCWD (-100)
             #endif
