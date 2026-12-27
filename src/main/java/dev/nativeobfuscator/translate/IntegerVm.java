@@ -1053,8 +1053,7 @@ public final class IntegerVm {
         }
         for (int phantom : handlerDispatch.phantomTags()) {
             handlerDispatch.appendHandler(code, phantom);
-            code.append("registers[destination] = vm_bar_i((uint32_t)registers[lhs] + UINT32_C(")
-                .append(phantomWord(mba, phantom)).append(")) ^ (uint32_t)registers[rhs]; break;\n");
+            code.append(registerPhantom(mba, phantom, wide)).append('\n');
         }
         return finishInterpreter(code, handlerDispatch, uncaught, exceptions.dispatch(members, arrays, uncaught,
             "registers[" + locals + "]", "", mba));
@@ -1226,8 +1225,7 @@ public final class IntegerVm {
         }
         for (int phantom : handlerDispatch.phantomTags()) {
             handlerDispatch.appendHandler(code, phantom);
-            code.append("stack[sp & 0U] = vm_bar_i((uint32_t)stack[sp & 0U] + UINT32_C(")
-                .append(phantomWord(mba, phantom)).append(")); break;\n");
+            code.append(stackPhantom(mba, phantom)).append('\n');
         }
         return finishInterpreter(code, handlerDispatch, uncaught,
             exceptions.dispatch(members, arrays, uncaught, "stack[0]", "sp = 1;", mba));
@@ -1533,9 +1531,38 @@ public final class IntegerVm {
         };
     }
 
-    // A per-phantom constant so the decoy handlers are not byte-identical to each other.
-    private static String phantomWord(long mba, int tag) {
-        return Integer.toUnsignedString((int)((mba * (tag * 2L + 1L)) ^ (mba >>> 29)));
+    // Decoy handler bodies are drawn from the same generators as the live handlers (mbaExpr / involve,
+    // the real left/right binding and the real register- and sp-relative access) so a static reader
+    // cannot cluster the phantoms by a shared template and discard them in one pass, as it could when
+    // every decoy was the same expression with only a different constant. No program row ever carries a
+    // phantom tag, so these never execute; only their compiled shape has to pass for a real handler.
+    private static String registerPhantom(long mba, int tag, boolean wide) {
+        long salt = (mba ^ (tag * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
+        String type = wide ? "uint64_t" : "uint32_t";
+        Op[] pool = wide
+            ? new Op[] {Op.LONG_ADD, Op.LONG_SUBTRACT, Op.LONG_AND, Op.LONG_OR, Op.LONG_XOR}
+            : new Op[] {Op.ADD, Op.SUBTRACT, Op.AND, Op.OR, Op.XOR};
+        int shape = (int) Long.remainderUnsigned(salt >>> 1, pool.length + 3);
+        String expr = shape < pool.length ? mbaExpr(pool[shape], salt)
+            : switch (shape - pool.length) {
+                case 0 -> involve("left * right", wide, salt, 1);
+                case 1 -> involve(wide ? "left << (right & 63U)" : "left << (right & 31U)", wide, salt, 2);
+                default -> involve(wide ? "sar_j(left, (unsigned)(right & 63U))" : "sar_i(left, right & 31U)", wide, salt, 3);
+            };
+        return "{ " + type + " left = registers[lhs], right = registers[rhs]; registers[destination] = "
+            + expr + "; break; }";
+    }
+
+    private static String stackPhantom(long mba, int tag) {
+        long salt = (mba ^ (tag * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
+        Op[] pool = {Op.ADD, Op.SUBTRACT, Op.AND, Op.OR, Op.XOR};
+        int shape = (int) Long.remainderUnsigned(salt >>> 1, pool.length + 2);
+        if (shape == pool.length + 1)
+            // A unary narrowing body, matching the shape of the real conversion handlers.
+            return "stack[sp - 1] = " + toByteExpr("stack[sp - 1]") + "; break;";
+        String expr = shape < pool.length ? mbaExpr(pool[shape], salt) : involve("left * right", false, salt, 1);
+        return "{ uint32_t right = stack[sp - 1]; uint32_t left = stack[sp - 2]; stack[sp - 1] = "
+            + expr + "; break; }";
     }
 
     // Integer narrowing without a readable mask or helper call: shift the low byte or
