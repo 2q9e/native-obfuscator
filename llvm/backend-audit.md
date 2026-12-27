@@ -71,6 +71,21 @@ and convergence. Outlining would introduce ABI, live-value, and exception
 handling decisions. Natural loop regions would need a partition policy for
 irreducible graphs. Those transformations are outside the implemented mode.
 
+## Computed-jump dispatch
+
+`native-dispatch<jumps=indirect>` replaces the single router's `switch` on a
+state word with one `indirectbr` over block addresses, so the flattened control
+flow carries no jump table a recovery tool can read back into a switch. Each
+block's token is `ptrtoint(blockaddress(block))`; the transition stores that
+token XOR a per-function key, and the router loads it, XORs the key back, and
+`inttoptr`s it into the `indirectbr`. The key XOR is a run-time instruction, so
+the live addresses never appear as a constant in the stored state. The block
+labels, layout shuffle, PHI and cross-block demotion, and the eligibility and
+size limits are the same as the switch dispatcher; only the routing mechanism
+changes, and the `indirectbr` lists every flattened block as a destination so
+the verifier sees a well-formed computed jump. This mode is opt-in and
+single-router: combined with `routers=2..4` the partitioned switch is kept.
+
 ## Composition and evidence
 
 Use `once=true` from the first invocation of a pass to limit successive

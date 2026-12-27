@@ -5,7 +5,9 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/CFG.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
@@ -266,7 +268,11 @@ static bool normalizeDuplicateEdges(llvm::Function &Function) {
 }
 
 constexpr llvm::StringLiteral DispatchMarker = "nativeobfuscator.dispatch";
-using DispatchLabels = llvm::DenseMap<llvm::BasicBlock *, llvm::ConstantInt *>;
+// A per-block dispatch token. In switch mode it is a 32-bit label (ConstantInt);
+// in indirectbr mode it is ptrtoint(blockaddress(block)) (a ConstantExpr). Both
+// are llvm::Constant, so transitionState's selects work either way; the switch
+// paths narrow back to ConstantInt where a case value is required.
+using DispatchLabels = llvm::DenseMap<llvm::BasicBlock *, llvm::Constant *>;
 
 static llvm::Value *transitionState(llvm::IRBuilder<> &Builder,
                                    llvm::Instruction *End,
@@ -314,7 +320,7 @@ static void buildPartitionedDispatch(llvm::BasicBlock &Entry, llvm::BasicBlock *
     auto *Block = Blocks[I];
     unsigned Index = I % RouterCount;
     Partition[Block] = Index;
-    Routers[Index].Switch->addCase(States.lookup(Block), Block);
+    Routers[Index].Switch->addCase(llvm::cast<llvm::ConstantInt>(States.lookup(Block)), Block);
   }
 
   auto &EntryRouter = Routers[Partition.lookup(First)];
@@ -458,28 +464,43 @@ bool rewriteDispatch(llvm::Function &Function,
       Blocks.push_back(&Block);
 
   uint64_t State = functionState(Function, Config.Seed);
+  // The computed-jump dispatcher is a single router; routers>1 keeps the switch.
+  bool Indirect = Config.Indirect && Config.RouterCount == 1;
   DispatchLabels States;
-  // Use a small linear table so every 32-bit label is valid. Older LLVM
-  // DenseSet implementations reserve two integers as internal sentinels.
-  llvm::SmallVector<uint32_t, 32> Used;
   llvm::IRBuilder<> Setup(Entry.getTerminator());
-  for (auto *Block : Blocks) {
-    uint32_t Label;
-    do {
-      Label = static_cast<uint32_t>(nextRandom(State));
-    } while (llvm::is_contained(Used, Label));
-    Used.push_back(Label);
-    States[Block] = Setup.getInt32(Label);
-  }
-  // Diversify the labels without changing the state graph. A single XOR
-  // mask preserves label uniqueness, and excluding the raw labels as mask
-  // choices keeps the final labels nonzero.
-  uint32_t LabelMask = static_cast<uint32_t>(nextRandom(State));
-  while (LabelMask == 0 || llvm::is_contained(Used, LabelMask))
-    LabelMask = static_cast<uint32_t>(nextRandom(State));
-  for (auto *Block : Blocks) {
-    auto Label = static_cast<uint32_t>(States.lookup(Block)->getZExtValue());
-    States[Block] = Setup.getInt32(Label ^ LabelMask);
+  uint64_t PointerKey = 0;
+  if (Indirect) {
+    // Each block's token is its own address, so routing needs no label table.
+    // The address is stored XOR-encoded (below) and decoded into one computed
+    // indirectbr, leaving no switch table for a recovery tool to read back.
+    PointerKey = nextRandom(State);
+    auto *Word = Setup.getInt64Ty();
+    for (auto *Block : Blocks)
+      States[Block] = llvm::ConstantExpr::getPtrToInt(
+          llvm::BlockAddress::get(&Function, Block), Word);
+  } else {
+    // Use a small linear table so every 32-bit label is valid. Older LLVM
+    // DenseSet implementations reserve two integers as internal sentinels.
+    llvm::SmallVector<uint32_t, 32> Used;
+    for (auto *Block : Blocks) {
+      uint32_t Label;
+      do {
+        Label = static_cast<uint32_t>(nextRandom(State));
+      } while (llvm::is_contained(Used, Label));
+      Used.push_back(Label);
+      States[Block] = Setup.getInt32(Label);
+    }
+    // Diversify the labels without changing the state graph. A single XOR
+    // mask preserves label uniqueness, and excluding the raw labels as mask
+    // choices keeps the final labels nonzero.
+    uint32_t LabelMask = static_cast<uint32_t>(nextRandom(State));
+    while (LabelMask == 0 || llvm::is_contained(Used, LabelMask))
+      LabelMask = static_cast<uint32_t>(nextRandom(State));
+    for (auto *Block : Blocks) {
+      auto Label = static_cast<uint32_t>(
+          llvm::cast<llvm::ConstantInt>(States.lookup(Block))->getZExtValue());
+      States[Block] = Setup.getInt32(Label ^ LabelMask);
+    }
   }
   // Keep the state labels stable and vary the layout using the same seed.
   for (auto Last = Blocks.size(); Last > 1; --Last)
@@ -489,6 +510,34 @@ bool rewriteDispatch(llvm::Function &Function,
 
   if (Config.RouterCount > 1) {
     buildPartitionedDispatch(Entry, First, Invalid, Blocks, States, Config.RouterCount, Statistics);
+  } else if (Indirect) {
+    auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", &Function, First);
+    auto *Slot = Setup.CreateAlloca(Setup.getInt64Ty(), nullptr, "dispatch.state");
+    auto *Key = Setup.getInt64(PointerKey);
+    auto Encode = [&](llvm::IRBuilder<> &Builder, llvm::Value *Target) {
+      // A run-time XOR keeps the live block addresses out of the stored token.
+      Builder.CreateStore(Builder.CreateXor(Target, Key), Slot);
+    };
+    Encode(Setup, States.lookup(First));
+    Entry.getTerminator()->setSuccessor(0, Dispatch);
+    llvm::IRBuilder<> Router(Dispatch);
+    auto *Decoded = Router.CreateXor(Router.CreateLoad(Router.getInt64Ty(), Slot), Key);
+    auto *Address = Router.CreateIntToPtr(Decoded, Router.getPtrTy());
+    auto *Branch = Router.CreateIndirectBr(Address, Blocks.size());
+    Branch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
+    for (auto *Block : Blocks)
+      Branch->addDestination(Block);
+    for (auto *Block : Blocks) {
+      auto *End = Block->getTerminator();
+      llvm::IRBuilder<> Transition(End);
+      Transition.SetCurrentDebugLocation(End->getDebugLoc());
+      if (auto *Next = transitionState(Transition, End, States)) {
+        Encode(Transition, Next);
+        Transition.CreateBr(Dispatch);
+        End->eraseFromParent();
+      }
+    }
+    ++Statistics.AddedRouters;
   } else {
     auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", &Function, First);
     auto *Slot = Setup.CreateAlloca(Setup.getInt32Ty(), nullptr, "dispatch.state");
@@ -500,7 +549,7 @@ bool rewriteDispatch(llvm::Function &Function,
                                        Invalid, Blocks.size());
     Switch->setMetadata(DispatchMarker, llvm::MDNode::get(Context, {}));
     for (auto *Block : Blocks) {
-      Switch->addCase(States.lookup(Block), Block);
+      Switch->addCase(llvm::cast<llvm::ConstantInt>(States.lookup(Block)), Block);
       auto *End = Block->getTerminator();
       llvm::IRBuilder<> Transition(End);
       Transition.SetCurrentDebugLocation(End->getDebugLoc());

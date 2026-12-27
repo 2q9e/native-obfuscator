@@ -17,6 +17,9 @@ struct TransformOptions {
   uint64_t Seed = 0;
   unsigned MaxSites;
   unsigned RouterCount = 1;
+  // Dispatch only: route the flattened blocks through a single computed
+  // indirectbr over XOR-encoded block addresses instead of a switch table.
+  bool Indirect = false;
 };
 
 struct RewriteStatistics {

@@ -125,6 +125,24 @@ def test(args, work):
             assert bodies(ir(repeated)) != transformed_bodies
 
     assert selected is not None
+
+    # Computed-jump dispatch: the flattened blocks are reached through one
+    # indirectbr over XOR-encoded block addresses, with no switch table for a
+    # control-flow recovery tool to read. Opt-in and single-router.
+    indirect = work / "indirect.bc"
+    opt("native-dispatch<seed=42;max=32;jumps=indirect>", original, indirect)
+    indirect_bodies = bodies(ir(indirect))
+    nested = indirect_bodies["method_nested"]
+    assert "indirectbr " in nested, nested
+    assert "blockaddress(@method_nested" in nested, nested
+    assert "dispatch.state" in nested, nested
+    assert "switch i32" not in nested, nested
+    assert indirect_bodies["method_timing_fence"] == before["method_timing_fence"]
+    linked(indirect, "indirect")
+    repeat_indirect = work / "indirect-repeat.bc"
+    opt("native-dispatch<seed=42;max=32;jumps=indirect>", original, repeat_indirect)
+    assert repeat_indirect.read_bytes() == indirect.read_bytes()
+
     no_opt_growth = ",".join(f"{name}<once=true;max=1;functions=method_direct_arithmetic>"
                              for name in ("native-diversify", "native-mix", "native-encode"))
     composed = work / "composed.bc"

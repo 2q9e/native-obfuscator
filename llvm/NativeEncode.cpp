@@ -123,6 +123,9 @@ bool readOptions(llvm::StringRef Name, PassConfig &Config) {
                !HasRouterCount && !Value.getAsInteger(10, Config.Rewrite.RouterCount) &&
                Config.Rewrite.RouterCount >= 1 && Config.Rewrite.RouterCount <= 4) {
       HasRouterCount = true;
+    } else if (Key == "jumps" && Config.Definition.Kind == Transform::Dispatch &&
+               !Config.Rewrite.Indirect && Value == "indirect") {
+      Config.Rewrite.Indirect = true;
     } else if (Key == "once" && !Config.Once && Value == "true") {
       Config.Once = true;
     } else if (Key == "prefix" && Config.Prefix.empty() && isSymbol(Value)) {
@@ -294,7 +297,7 @@ void registerPass(llvm::PassBuilder &Builder) {
                             ";functions=NAME+NAME or functions-file=BASENAME"
                             ";once=true";
             if (Definition.Kind == Transform::Dispatch)
-              llvm::errs() << ";routers=1..4";
+              llvm::errs() << ";routers=1..4;jumps=indirect";
             llvm::errs() << ">\n";
             return false;
           }
