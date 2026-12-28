@@ -225,18 +225,20 @@ public final class NativeRuntime {
         return digest;
     }
 
-    // When the archive carries an encrypted payload (an embedded payload seed), the stored library is
+    // When the archive carries an encrypted payload (an embedded seed resource), the stored library is
     // an opaque blob; decrypt it in memory so the existing extract + checksum path sees the plaintext
-    // image. Absent the seed resource the payload is the plain image and nothing is decrypted.
+    // image. The seed is masked with this loader's own class hash and the key is bound to that same
+    // hash, so tampering with the loader yields the wrong key and the payload decrypts to garbage.
+    // Absent the seed resource the payload is the plain image and nothing is decrypted.
     private static InputStream openLibrary(String path, String target, String targetKey) throws IOException {
-        byte[] seed = payloadSeed();
-        if (seed == null) return library(path, target);
-        byte[] key;
-        try {
-            key = payloadKey(seed, targetKey);
-        } finally {
-            Arrays.fill(seed, (byte) 0);
-        }
+        byte[] masked = payloadSeed();
+        if (masked == null) return library(path, target);
+        byte[] loaderHash = loaderHash();
+        byte[] seed = new byte[masked.length];
+        for (int i = 0; i < seed.length; i++) seed[i] = (byte) (masked[i] ^ loaderHash[i]);
+        Arrays.fill(masked, (byte) 0);
+        byte[] key = payloadKey(seed, loaderHash, targetKey);
+        Arrays.fill(seed, (byte) 0);
         try {
             byte[] data;
             try (InputStream stream = library(path, target)) {
@@ -246,6 +248,21 @@ public final class NativeRuntime {
             return new ByteArrayInputStream(data);
         } finally {
             Arrays.fill(key, (byte) 0);
+        }
+    }
+
+    // SHA-256 of this loader class's own bytes. The build folds the identical hash into the payload
+    // key, so any edit to the loader (to dump the image or skip a check) changes it and decryption fails.
+    private static byte[] loaderHash() throws IOException {
+        String resource = "/" + NativeRuntime.class.getName().replace('.', '/') + ".class";
+        try (InputStream input = NativeRuntime.class.getResourceAsStream(resource)) {
+            if (input == null) throw new IOException("Missing loader class resource");
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            byte[] chunk = new byte[16384];
+            for (int read; (read = input.read(chunk)) != -1;) sha.update(chunk, 0, read);
+            return sha.digest();
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IOException("SHA-256 unavailable for loader hash", failure);
         }
     }
 
@@ -282,20 +299,21 @@ public final class NativeRuntime {
     }
 
     private static byte[] payloadSeed() throws IOException {
-        try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("payload.seed"))) {
+        try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("layout.bin"))) {
             if (input == null) return null;
             byte[] seed = readUpTo(input, 9);
-            if (seed.length != 8) throw new IOException("Invalid native payload seed length");
+            if (seed.length != 8) throw new IOException("Invalid native payload resource length");
             return seed;
         }
     }
 
-    // Must match dev.nativeobfuscator.PayloadCipher#key: SHA-512(label || seed bytes || target key).
-    private static byte[] payloadKey(byte[] seed, String targetKey) throws IOException {
+    // Must match dev.nativeobfuscator.PayloadCipher#key: SHA-512(label || seed || loaderHash || target key).
+    private static byte[] payloadKey(byte[] seed, byte[] loaderHash, String targetKey) throws IOException {
         try {
             MessageDigest derivation = MessageDigest.getInstance("SHA-512");
-            derivation.update("Native Obfuscator payload v1\0".getBytes(StandardCharsets.US_ASCII));
+            derivation.update("Native Obfuscator payload v2\0".getBytes(StandardCharsets.US_ASCII));
             derivation.update(seed);
+            derivation.update(loaderHash);
             byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
             return Arrays.copyOf(digest, 32);
         } catch (NoSuchAlgorithmException failure) {

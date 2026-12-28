@@ -7,41 +7,51 @@ import java.util.Random;
 
 /**
  * Pins the at-rest payload cipher contract that the Java 8 runtime loader
- * ({@code dev.nativeobfuscator.runtime.NativeRuntime}) must reverse byte for byte. The reference
- * keystream below is recomputed from first principles so a change on either side is caught here.
+ * ({@code dev.nativeobfuscator.runtime.NativeRuntime}) must reverse byte for byte: the key is bound
+ * to the loader-class hash, so a patched loader derives a different key, and the reference keystream
+ * below is recomputed from first principles so a change on either side is caught here.
  */
 public final class PayloadCipherTest {
     public static void main(String[] args) throws Exception {
-        byte[] key = PayloadCipher.key(777L, "x86_64-windows");
+        byte[] loaderHash = sha256("loader class bytes".getBytes(StandardCharsets.UTF_8));
+        byte[] patched = sha256("tampered loader bytes".getBytes(StandardCharsets.UTF_8));
+
+        byte[] key = PayloadCipher.key(777L, loaderHash, "x86_64-windows");
         check(key.length == 32);
-        check(Arrays.equals(key, PayloadCipher.key(777L, "x86_64-windows")));   // deterministic
-        check(!Arrays.equals(key, PayloadCipher.key(777L, "aarch64-linux")));   // per-target
-        check(!Arrays.equals(key, PayloadCipher.key(778L, "x86_64-windows")));  // per-seed
+        check(Arrays.equals(key, PayloadCipher.key(777L, loaderHash, "x86_64-windows")));   // deterministic
+        check(!Arrays.equals(key, PayloadCipher.key(777L, loaderHash, "aarch64-linux")));   // per-target
+        check(!Arrays.equals(key, PayloadCipher.key(778L, loaderHash, "x86_64-windows")));  // per-seed
+        check(!Arrays.equals(key, PayloadCipher.key(777L, patched, "x86_64-windows")));     // bound to the loader
 
         for (int length : new int[] {0, 1, 31, 32, 33, 64, 200, 70000}) {
             byte[] plaintext = new byte[length];
             new Random(0x9E3779B9L * (length + 1)).nextBytes(plaintext);
-            byte[] cipher = PayloadCipher.encrypt(777L, "x86_64-windows", plaintext);
+            byte[] cipher = PayloadCipher.encrypt(777L, loaderHash, "x86_64-windows", plaintext);
             check(cipher.length == length);
-            if (length > 0) check(!Arrays.equals(cipher, plaintext));           // actually encrypted
-            check(Arrays.equals(cipher, reference(777L, "x86_64-windows", plaintext)));
-            byte[] recovered = PayloadCipher.apply(PayloadCipher.key(777L, "x86_64-windows"), cipher);
-            check(Arrays.equals(recovered, plaintext));                         // self-inverse
+            if (length > 0) check(!Arrays.equals(cipher, plaintext));                       // actually encrypted
+            check(Arrays.equals(cipher, reference(777L, loaderHash, "x86_64-windows", plaintext)));
+            byte[] recovered = PayloadCipher.apply(PayloadCipher.key(777L, loaderHash, "x86_64-windows"), cipher);
+            check(Arrays.equals(recovered, plaintext));                                     // self-inverse
         }
 
-        check(Arrays.equals(PayloadCipher.seedResource(0x0102030405060708L),
-            new byte[] {1, 2, 3, 4, 5, 6, 7, 8}));                              // big-endian seed bytes
+        // The stored resource is the eight seed bytes masked with the first loader-hash bytes.
+        byte[] masked = PayloadCipher.seedResource(0x0102030405060708L, loaderHash);
+        check(masked.length == 8);
+        byte[] seedBytes = new byte[8];
+        for (int i = 0; i < 8; i++) seedBytes[i] = (byte) (masked[i] ^ loaderHash[i]);
+        check(Arrays.equals(seedBytes, new byte[] {1, 2, 3, 4, 5, 6, 7, 8}));
 
         System.out.println("PayloadCipherTest OK");
     }
 
     /** Independent reimplementation of the exact keystream the loader reverses. */
-    private static byte[] reference(long seed, String target, byte[] data) throws Exception {
+    private static byte[] reference(long seed, byte[] loaderHash, String target, byte[] data) throws Exception {
         MessageDigest kdf = MessageDigest.getInstance("SHA-512");
-        kdf.update("Native Obfuscator payload v1\0".getBytes(StandardCharsets.US_ASCII));
+        kdf.update("Native Obfuscator payload v2\0".getBytes(StandardCharsets.US_ASCII));
         byte[] seedBytes = new byte[8];
         for (int i = 0; i < 8; i++) seedBytes[i] = (byte) (seed >>> (8 * (7 - i)));  // big-endian
         kdf.update(seedBytes);
+        kdf.update(loaderHash);
         byte[] key = Arrays.copyOf(kdf.digest(target.getBytes(StandardCharsets.UTF_8)), 32);
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[] output = new byte[data.length];
@@ -56,6 +66,10 @@ public final class PayloadCipherTest {
             for (int i = 0; i < span; i++) output[offset + i] = (byte) (data[offset + i] ^ keystream[i]);
         }
         return output;
+    }
+
+    private static byte[] sha256(byte[] data) throws Exception {
+        return MessageDigest.getInstance("SHA-256").digest(data);
     }
 
     private static void check(boolean result) {

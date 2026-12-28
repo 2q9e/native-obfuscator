@@ -527,6 +527,11 @@ final class Protector {
             var llvmTargets = new ArrayList<LlvmTargetReport>();
             String objdump = nativePlan == null ? null : AnalysisNative.objdump(config.clang);
             var bundled = new java.util.EnumMap<NativeTarget, byte[]>(NativeTarget.class);
+            // Bind the payload key to the loader's own (stripped, as-shipped) class bytes: patching the
+            // loader to dump the image or skip a check changes this hash, so the key derives wrong and
+            // the payload decrypts to garbage rather than the real library.
+            byte[] payloadLoaderHash = config.nativePayloadSeed != null
+                ? Archive.sha256().digest(packaged.get(loader + ".class")) : null;
             for (var result : buildTargets(workspace, c, config, selectedSymbols)) {
                 var target = result.target();
                 var build = result.build();
@@ -572,14 +577,15 @@ final class Protector {
                 byte[] checksum = HexFormat.of().formatHex(Archive.sha256().digest(binary))
                     .getBytes(StandardCharsets.US_ASCII);
                 byte[] stored = config.nativePayloadSeed != null
-                    ? PayloadCipher.encrypt(config.nativePayloadSeed, target.key, binary) : binary;
+                    ? PayloadCipher.encrypt(config.nativePayloadSeed, payloadLoaderHash, target.key, binary) : binary;
                 if (config.nativeBundle) bundled.put(target, stored);
                 else packaged.put(base, stored);
                 packaged.put(base + ".sha256", checksum);
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
             if (config.nativePayloadSeed != null)
-                packaged.put(RESOURCE + id + "/payload.seed", PayloadCipher.seedResource(config.nativePayloadSeed));
+                packaged.put(RESOURCE + id + "/" + PayloadCipher.SEED_RESOURCE,
+                    PayloadCipher.seedResource(config.nativePayloadSeed, payloadLoaderHash));
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
             }

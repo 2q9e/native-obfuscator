@@ -8,31 +8,44 @@ import java.util.Arrays;
 
 /**
  * Encrypts the compiled native library at rest so the staged archive carries an opaque blob rather
- * than a recognisable PE/ELF/Mach-O image. Each target derives its own key from the payload seed and
- * the target key, so the same seed never reuses a keystream across targets.
+ * than a recognisable PE/ELF/Mach-O image.
  *
- * <p>The keystream is SHA-256 run in counter mode (block i is {@code SHA-256(key || counter_i)}), and
- * the payload is simply XORed with it, so encryption and decryption are the same operation. This is
- * chosen over the JDK {@code ChaCha20} cipher because the decrypting half lives in the runtime loader
- * ({@code NativeRuntime}), which is compiled to a Java 8 baseline where that cipher does not exist;
- * the loader reimplements the identical construction with {@link MessageDigest} only, so no bespoke
- * block cipher and no JCE call ship in the loader. The key is necessarily present (the program must
- * load itself), exactly as with any self-decrypting packer; the goal is to defeat static triage of
- * the payload, not to withhold the key from a determined dynamic analyst.
+ * <p>The decryption key for each target is {@code SHA-512(label | seed | loaderHash | targetKey)}:
+ * <ul>
+ *   <li>the per-build {@code seed} varies output between builds;
+ *   <li>{@code loaderHash} is the SHA-256 of the runtime loader's own class bytes, so patching the
+ *       loader (for example to dump the decrypted image or skip the checksum) changes the hash, the
+ *       key derives wrong, and the payload decrypts to garbage — the same detect-and-corrupt stance
+ *       the VM-program cipher takes, but reached in pure Java before any native code runs;
+ *   <li>{@code targetKey} keeps per-target keystreams distinct so one seed never reuses a keystream.
+ * </ul>
+ *
+ * <p>The keystream is SHA-256 in counter mode (block i is {@code SHA-256(key | counter_i)}) and the
+ * payload is XORed with it, so encryption and decryption are one operation. This is chosen over the
+ * JDK {@code ChaCha20} cipher because the decrypting half lives in the runtime loader
+ * ({@code NativeRuntime}), compiled to a Java 8 baseline where that cipher does not exist; the loader
+ * reimplements the identical construction with {@link MessageDigest} only. The embedded seed is
+ * stored XORed with the loader hash rather than in the clear, so the archive carries no plainly
+ * recoverable key resource; as with any self-decrypting packer the material to decrypt is ultimately
+ * present, so the goal is to bind decryption to an untampered loader and defeat static triage, not to
+ * withhold the key from a determined dynamic analyst.
  */
 final class PayloadCipher {
     /** Domain-separation label; must match the copy in {@code NativeRuntime}. */
-    static final String LABEL = "Native Obfuscator payload v1\0";
+    static final String LABEL = "Native Obfuscator payload v2\0";
+    /** Archive resource holding the loader-masked seed; must match {@code NativeRuntime}. */
+    static final String SEED_RESOURCE = "layout.bin";
     private static final int BLOCK = 32;
 
     private PayloadCipher() {}
 
     /** Derives the 32-byte keystream key for a target. Must match {@code NativeRuntime}. */
-    static byte[] key(long seed, String targetKey) {
+    static byte[] key(long seed, byte[] loaderHash, String targetKey) {
         try {
             MessageDigest derivation = MessageDigest.getInstance("SHA-512");
             derivation.update(LABEL.getBytes(StandardCharsets.US_ASCII));
             derivation.update(ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
+            derivation.update(loaderHash);
             byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
             return Arrays.copyOf(digest, BLOCK);
         } catch (NoSuchAlgorithmException failure) {
@@ -61,9 +74,9 @@ final class PayloadCipher {
         }
     }
 
-    /** Encrypts {@code plaintext} for a target. */
-    static byte[] encrypt(long seed, String targetKey, byte[] plaintext) {
-        byte[] key = key(seed, targetKey);
+    /** Encrypts {@code plaintext} for a target, binding the key to the loader hash. */
+    static byte[] encrypt(long seed, byte[] loaderHash, String targetKey, byte[] plaintext) {
+        byte[] key = key(seed, loaderHash, targetKey);
         try {
             return apply(key, plaintext);
         } finally {
@@ -71,8 +84,10 @@ final class PayloadCipher {
         }
     }
 
-    /** The eight big-endian seed bytes embedded for the loader to re-derive the key. */
-    static byte[] seedResource(long seed) {
-        return ByteBuffer.allocate(Long.BYTES).putLong(seed).array();
+    /** The eight seed bytes, masked with the first eight loader-hash bytes, for the loader to recover. */
+    static byte[] seedResource(long seed, byte[] loaderHash) {
+        byte[] masked = ByteBuffer.allocate(Long.BYTES).putLong(seed).array();
+        for (int i = 0; i < masked.length; i++) masked[i] ^= loaderHash[i];
+        return masked;
     }
 }
