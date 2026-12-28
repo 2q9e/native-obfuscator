@@ -118,16 +118,19 @@ def checks(tool, work):
     assert b"SourceFile" not in decorated_files["Fixture.class"]
     assert decorated_files["fabric.mod.json"] == original_files["fabric.mod.json"]
     verbose = run(java_tool("javap"), "-v", "-classpath", decorated, alias.replace("/", "."))
-    source = re.search(r'^SourceFile: "(SyntheticDecoy__(?:[A-Z][a-z]+[A-Z][a-z]+__){8}[0-9a-f]{24}\.java)"$',
+    source = re.search(r'^SourceFile: "((?:[A-Z][a-z]+){3}[0-9a-f]{12}\.java)"$',
                        verbose, re.MULTILINE)
     assert source, verbose
-    assert 140 <= len(source[1]) <= 224, source[1]
+    assert 20 <= len(source[1]) <= 224, source[1]
+    assert "Synthetic" not in source[1] and "Decoy" not in source[1], source[1]
     resources = sorted(decorated_files.keys() - original_files.keys() - {alias_entry})
     assert len(resources) == 128, resources
     for path in resources:
-        assert re.fullmatch(r"META-INF/synthetic-decoy--(?:[a-z]+-[a-z]+--){7}[0-9a-z]{1,13}-[0-9a-z]{1,2}\.txt",
-                            path), path
-        assert 100 <= len(path.removeprefix("META-INF/")) <= 192, path
+        assert re.fullmatch(
+            r"META-INF/[a-z]+-[a-z]+\.[0-9a-f]{10}(?:-[0-9a-z]+)?\.(?:properties|cfg|json|index|bin|dat|list|meta)",
+            path), path
+        assert "synthetic" not in path and "decoy" not in path, path
+        assert 15 <= len(path.removeprefix("META-INF/")) <= 192, path
     assert all(0 < len(decorated_files[path]) <= 512 for path in resources)
     assert run(*jvm, decorated) == baseline
     run(tool, "verify-jvm", *common, "--staged", decorated)

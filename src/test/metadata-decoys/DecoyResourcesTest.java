@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 public final class DecoyResourcesTest {
     private static final long SEED = 0x12345678abcdefL;
     private static final Pattern RESOURCE_PATH = Pattern.compile(
-        "META-INF/synthetic-decoy--(?:[a-z]+-[a-z]+--){7}[0-9a-z]{1,13}-[0-9a-z]{1,2}(?:-[0-9a-z]{1,6})?\\.txt");
+        "META-INF/[a-z]+-[a-z]+\\.[0-9a-f]{10}(?:-[0-9a-z]+)?\\.(?:properties|cfg|json|index|bin|dat|list|meta)");
 
     public static void main(String[] args) throws Exception {
         checkEmptyAndBounds();
@@ -88,9 +88,11 @@ public final class DecoyResourcesTest {
     }
 
     private static void checkPath(String path) {
-        check(RESOURCE_PATH.matcher(path).matches(), "Resource path is not in the expected synthetic form");
+        check(RESOURCE_PATH.matcher(path).matches(), "Resource path is not in the expected form");
+        check(!path.contains("synthetic") && !path.contains("decoy"),
+            "Resource path still carries a fixed signature token");
         int filenameLength = path.length() - "META-INF/".length();
-        check(filenameLength >= 100 && filenameLength <= 192, "Resource filename length is out of bounds");
+        check(filenameLength >= 15 && filenameLength <= 192, "Resource filename length is out of bounds");
     }
 
     private static void expectIllegalArgument(Operation operation) throws Exception {

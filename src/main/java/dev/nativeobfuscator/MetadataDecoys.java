@@ -15,8 +15,6 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
 final class MetadataDecoys {
-    static final String ATTRIBUTE = "dev.nativeobfuscator.MetadataDecoy";
-
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
     private static final byte[] DOMAIN = "dev.nativeobfuscator.metadata-decoys.v1\0"
         .getBytes(StandardCharsets.US_ASCII);
@@ -28,6 +26,12 @@ final class MetadataDecoys {
         "Anvil", "Axolotl", "Badger", "Biscuit", "Cobbler", "Gasket",
         "Marmalade", "Pancake", "Saucer", "Sprocket", "Teapot", "Turnip"
     };
+    // Attribute-name suffixes so the decoy marker reads like ordinary framework metadata rather than a
+    // fixed, tool-identifying string an analyst can grep out in one pass.
+    private static final String[] SUFFIXES = {
+        "Metadata", "Attributes", "Descriptor", "Info", "Table", "Manifest"
+    };
+    private static final long NAME_SALT = 0x6b1e3f7a52c9d84fL;
     private static final int MAX_SOURCE_FILE_BYTES = 224;
     private static final int ATTRIBUTE_HEADER_BYTES = 3;
     private static final int MAX_ATTRIBUTE_BYTES = 256;
@@ -46,7 +50,7 @@ final class MetadataDecoys {
             byte[] payload = payload(key);
             node.sourceFile = sourceFile;
             var attributes = node.attrs == null ? new ArrayList<Attribute>() : new ArrayList<>(node.attrs);
-            attributes.add(new MetadataAttribute(payload));
+            attributes.add(new MetadataAttribute(attributeName(seed), payload));
             node.attrs = attributes;
 
             var writer = new ClassWriter(reader, 0);
@@ -83,6 +87,15 @@ final class MetadataDecoys {
         return annotations != null && annotations.stream().anyMatch(annotation -> MIXIN.equals(annotation.desc));
     }
 
+    // A per-build attribute name derived from the seed alone, so every protected class in one build
+    // carries the same plausible marker (like a real framework stamp) while two builds differ and the
+    // name never identifies this tool. Package-private for the decoy test to locate the attribute.
+    static String attributeName(long seed) {
+        byte[] key = Archive.sha256().digest(ByteBuffer.allocate(Long.BYTES).putLong(seed ^ NAME_SALT).array());
+        return word(ADJECTIVES, key[0]) + word(OBJECTS, key[1])
+            + SUFFIXES[Byte.toUnsignedInt(key[2]) % SUFFIXES.length];
+    }
+
     private static byte[] classKey(String entry, long seed) {
         var digest = Archive.sha256();
         digest.update(DOMAIN);
@@ -92,13 +105,11 @@ final class MetadataDecoys {
     }
 
     private static String sourceFile(byte[] key) throws IOException {
-        var name = new StringBuilder("SyntheticDecoy__");
-        for (int index = 0; index < 16; index += 2) {
-            name.append(word(ADJECTIVES, key[index]))
-                .append(word(OBJECTS, key[index + 1]))
-                .append("__");
-        }
-        name.append(HexFormat.of().formatHex(key, 16, 28)).append(".java");
+        // A plausible per-class source filename with no fixed prefix, so the SourceFile attribute does
+        // not announce itself as a generated decoy.
+        var name = new StringBuilder()
+            .append(word(ADJECTIVES, key[0])).append(word(OBJECTS, key[1])).append(word(OBJECTS, key[2]))
+            .append(HexFormat.of().formatHex(key, 3, 9)).append(".java");
         // All parts are ASCII, so the character count is also the encoded byte count.
         if (name.length() > MAX_SOURCE_FILE_BYTES)
             throw new IOException("Generated source file name exceeds its size limit");
@@ -106,10 +117,11 @@ final class MetadataDecoys {
     }
 
     private static byte[] payload(byte[] key) throws IOException {
-        var text = new StringBuilder("Synthetic metadata decoy");
+        // Dotted, framework-looking filler with no fixed header string to match on.
+        var text = new StringBuilder();
         for (int index = 16; index < key.length; index += 2) {
-            text.append(" | ").append(word(ADJECTIVES, key[index]))
-                .append(' ').append(word(OBJECTS, key[index + 1]));
+            if (index > 16) text.append('.');
+            text.append(word(ADJECTIVES, key[index])).append(word(OBJECTS, key[index + 1]));
         }
         byte[] content = text.toString().getBytes(StandardCharsets.UTF_8);
         if (content.length > MAX_ATTRIBUTE_BYTES - ATTRIBUTE_HEADER_BYTES)
@@ -126,8 +138,8 @@ final class MetadataDecoys {
     private static final class MetadataAttribute extends Attribute {
         private final byte[] payload;
 
-        MetadataAttribute(byte[] payload) {
-            super(ATTRIBUTE);
+        MetadataAttribute(String name, byte[] payload) {
+            super(name);
             this.payload = payload.clone();
         }
 
