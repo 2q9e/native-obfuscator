@@ -93,6 +93,7 @@ public final class Main {
                 --native-anti-vm-seed UINT64  Also abort when running under a virtual machine (requires --native-anti-debug-seed).
                 --native-anti-dump-seed UINT64  Harden the native library against memory dumping (requires --native-anti-debug-seed).
                 --native-payload-seed UINT64  Store the compiled native library encrypted at rest; the loader decrypts it in memory on load.
+                --native-key-password TEXT  Bind the string and payload keys to a passphrase supplied at run time via the NATIVE_OBFUSCATOR_KEY environment variable (or -Dnativeobfuscator.key), never stored in the JAR. The secret lives outside the artifact, so the keys cannot be reproduced from the file alone; the phrase must be present at launch or decryption fails.
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-lazy-decrypt    Encrypt VM words and decode only the current instruction chunk.

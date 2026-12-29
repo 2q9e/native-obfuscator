@@ -60,7 +60,7 @@ final class Protector {
                   boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
                   ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed,
-                  Long nativeAntiDumpSeed, Long nativePayloadSeed) {
+                  Long nativeAntiDumpSeed, Long nativePayloadSeed, String nativeKeyPassword) {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
@@ -78,7 +78,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null, null);
+                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null, null, null);
         }
 
         Config withOutput(Path replacement) {
@@ -90,7 +90,7 @@ final class Protector {
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
                 pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
-                nativeAntiDumpSeed, nativePayloadSeed);
+                nativeAntiDumpSeed, nativePayloadSeed, nativeKeyPassword);
         }
 
         byte[] intrinsicPolicy() {
@@ -498,7 +498,7 @@ final class Protector {
             files.putAll(outputs);
             files.putAll(registrationResources);
             if (maskRegistration) files.put(sharePath, stringShare);
-            files.put(loader + ".class", analysisPlan == null ? runtime(loader) : AnalysisRuntime.loader(loader));
+            files.put(loader + ".class", analysisPlan == null ? runtime(loader, config.nativeKeyPassword) : AnalysisRuntime.loader(loader));
             if (analysisPlan != null) {
                 files.put(manifestClass, AnalysisRuntime.manifest(loader));
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
@@ -579,7 +579,8 @@ final class Protector {
                 byte[] checksum = HexFormat.of().formatHex(Archive.sha256().digest(binary))
                     .getBytes(StandardCharsets.US_ASCII);
                 byte[] stored = config.nativePayloadSeed != null
-                    ? PayloadCipher.encrypt(config.nativePayloadSeed, payloadLoaderHash, target.key, binary) : binary;
+                    ? PayloadCipher.encrypt(config.nativePayloadSeed, payloadLoaderHash, target.key,
+                        LoaderObfuscation.passphraseMaterial(config.nativeKeyPassword), binary) : binary;
                 if (config.nativeBundle) bundled.put(target, stored);
                 else packaged.put(base, stored);
                 packaged.put(base + ".sha256", checksum);
@@ -1170,7 +1171,7 @@ final class Protector {
         return rewrite(node, loader, index, bindings, serialization);
     }
 
-    static byte[] runtime(String loader) throws IOException {
+    static byte[] runtime(String loader, String passphrase) throws IOException {
         try (InputStream input = NativeRuntime.class.getResourceAsStream("/" + RUNTIME + ".class")) {
             if (input == null) throw new IOException("Tool JAR is missing its runtime class");
             var writer = new ClassWriter(0);
@@ -1179,7 +1180,7 @@ final class Protector {
             // packaged bytecode does not spell out the resource scheme. Done after the rename so the
             // key matches the loader's run-time class name, and before the caller hashes these bytes
             // into the payload key, so the loader-binding check still passes.
-            return LoaderObfuscation.encryptStrings(writer.toByteArray(), loader);
+            return LoaderObfuscation.encryptStrings(writer.toByteArray(), loader, passphrase);
         }
     }
 

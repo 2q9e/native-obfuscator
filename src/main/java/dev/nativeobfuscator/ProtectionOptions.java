@@ -154,6 +154,9 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("--native-anti-dump-seed requires --native-anti-debug-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
         Long payloadSeed = ConfigOptions.unsignedOption(options, "--native-payload-seed");
+        String keyPassword = options.get("--native-key-password");
+        if (keyPassword != null && keyPassword.isEmpty())
+            throw new IllegalArgumentException("--native-key-password must not be empty");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
         boolean rotateExplicitOn = options.containsKey("--native-vm-rotate-dispatch");
@@ -212,7 +215,7 @@ final class ProtectionOptions {
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
-            applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed, payloadSeed);
+            applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed, payloadSeed, keyPassword);
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

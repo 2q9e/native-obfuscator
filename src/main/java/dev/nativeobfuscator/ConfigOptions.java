@@ -139,7 +139,7 @@ final class ConfigOptions {
             "native-vm-no-rotate-dispatch");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
             "native-anti-debug-seed", "native-anti-vm-seed", "native-anti-dump-seed", "native-payload-seed",
-            "max-native-bytes", "native-timeout-seconds", "native-retries");
+            "native-key-password", "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.LIST, Scope.BUILD, "native-target-optimization");
         options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes");
 

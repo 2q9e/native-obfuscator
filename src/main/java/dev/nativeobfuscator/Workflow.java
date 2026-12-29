@@ -443,7 +443,11 @@ final class Workflow {
                 errors.add("Generated runtime class is missing: " + runtimePath);
             } else {
                 verifyRuntimeClass(runtimeBytes, loader, analysis.enabled(), errors);
-                byte[] trustedRuntime = analysis.enabled() ? AnalysisRuntime.loader(loader) : Protector.runtime(loader);
+                // No passphrase here: --native-key-password is an out-of-artifact secret that is not
+                // stored, so staged verify of a passphrase-bound build must be given it the same way
+                // the build was (not yet wired through the verify options); without it the loader
+                // bytes differ and verification reports a mismatch, which is correct-but-conservative.
+                byte[] trustedRuntime = analysis.enabled() ? AnalysisRuntime.loader(loader) : Protector.runtime(loader, null);
                 if (!sameClass(DebugMetadata.stripClass(runtimePath, trustedRuntime, fabric), runtimeBytes))
                     errors.add("Generated runtime class does not match trusted implementation");
                 verifyRegistrations(stagedEntries, runtimeId, loader, addedNative,

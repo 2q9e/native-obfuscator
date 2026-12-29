@@ -1,6 +1,8 @@
 package dev.nativeobfuscator;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -37,14 +39,26 @@ final class LoaderObfuscation {
 
     private LoaderObfuscation() {}
 
-    /** Returns {@code classBytes} with the loader's string constants rewritten, keyed by its own name. */
-    static byte[] encryptStrings(byte[] classBytes, String loaderInternalName) {
+    /**
+     * Returns {@code classBytes} with the loader's string constants rewritten, keyed by its own name and,
+     * when {@code passphrase} is non-null, by an out-of-artifact secret the runtime reads from the
+     * environment ({@code --native-key-password}). The passphrase itself is never stored; only its effect
+     * on the keystream is. A null or empty passphrase leaves the keystream byte-for-byte identical to the
+     * name-only derivation, so builds without one are unchanged.
+     */
+    static byte[] encryptStrings(byte[] classBytes, String loaderInternalName, String passphrase) {
         var node = new ClassNode();
         new ClassReader(classBytes).accept(node, 0);
-        long key = fnv1a(loaderInternalName.replace('/', '.'));
+        long key = fnv1a(loaderInternalName.replace('/', '.')) ^ fold(passphrase);
         for (MethodNode method : node.methods) {
             // decode/stringKey must keep their own literals and must not call themselves recursively.
-            if (method.name.equals("decode") || method.name.equals("stringKey") || method.instructions == null)
+            // passphraseFold/passphraseMaterial sit on stringKey's call path, so if their literals were
+            // wrapped in decode() the result would be decode -> stringKey -> passphraseFold ->
+            // passphraseMaterial -> decode, an infinite recursion. Their literals (the env-var name,
+            // "SHA-256") are not secret, so they stay in clear like decode/stringKey.
+            if (method.name.equals("decode") || method.name.equals("stringKey")
+                    || method.name.equals("passphraseFold") || method.name.equals("passphraseMaterial")
+                    || method.instructions == null)
                 continue;
             for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn instanceof LdcInsnNode ldc && ldc.cst instanceof String text && text.length() >= MIN_LENGTH) {
@@ -67,6 +81,33 @@ final class LoaderObfuscation {
             hash *= 0x100000001b3L;
         }
         return hash;
+    }
+
+    // Folds a passphrase into the string keystream seed. Must match NativeRuntime#passphraseFold byte for
+    // byte: SHA-256 of the UTF-8 phrase, then XOR the 32 digest bytes into one 64-bit word. A null or
+    // empty passphrase contributes zero, leaving the name-only keystream unchanged.
+    static long fold(String passphrase) {
+        if (passphrase == null || passphrase.isEmpty()) return 0L;
+        byte[] material;
+        try {
+            material = MessageDigest.getInstance("SHA-256").digest(passphrase.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable for key passphrase", unavailable);
+        }
+        long value = 0L;
+        for (int i = 0; i < material.length; i++) value ^= (long) (material[i] & 0xff) << (8 * (i % 8));
+        return value;
+    }
+
+    // SHA-256 of the UTF-8 passphrase, or null when none; mixed into the payload key the same way the
+    // runtime loader does. Kept here so the build has one passphrase-to-material routine.
+    static byte[] passphraseMaterial(String passphrase) {
+        if (passphrase == null || passphrase.isEmpty()) return null;
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(passphrase.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable for key passphrase", unavailable);
+        }
     }
 
     // Mirrors NativeRuntime#decode byte for byte: xorshift64 from the name-derived key, one step per

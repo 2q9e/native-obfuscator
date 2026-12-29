@@ -327,7 +327,36 @@ public final class NativeRuntime {
             hash ^= name.charAt(i);
             hash *= 0x100000001b3L;
         }
-        return hash;
+        return hash ^ passphraseFold();                  // external secret, when the build bound one
+    }
+
+    // Optional out-of-artifact secret (--native-key-password). Unlike the class name and the loader
+    // bytes, this is never stored in the jar: it is supplied at run time through the environment, so a
+    // reader who only has the artifact cannot reproduce the key. Absent (unset or empty), both the
+    // string keystream and the payload key fall back byte-for-byte to the self-contained derivation, so
+    // builds made without a passphrase are unchanged and nothing here runs for them. Supplied, it is
+    // folded identically on the build side; a wrong or missing phrase simply derives the wrong key and
+    // decryption fails closed. It raises the ceiling from "recoverable from the file" to "needs a secret
+    // the file does not contain"; it is not stored, verified or transmitted anywhere.
+    private static byte[] passphraseMaterial() {
+        String phrase = System.getenv("NATIVE_OBFUSCATOR_KEY");
+        if (phrase == null || phrase.isEmpty()) phrase = System.getProperty("nativeobfuscator.key", "");
+        if (phrase.isEmpty()) return null;
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(phrase.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException unavailable) {
+            return null;
+        }
+    }
+
+    // Folds the 32-byte passphrase digest into one 64-bit word for the string keystream seed. Must
+    // match dev.nativeobfuscator.LoaderObfuscation#fold byte for byte.
+    private static long passphraseFold() {
+        byte[] material = passphraseMaterial();
+        if (material == null) return 0L;
+        long fold = 0L;
+        for (int i = 0; i < material.length; i++) fold ^= (long) (material[i] & 0xff) << (8 * (i % 8));
+        return fold;
     }
 
     private static String decode(String hex) {
@@ -381,6 +410,8 @@ public final class NativeRuntime {
             derivation.update("Native Obfuscator payload v2\0".getBytes(StandardCharsets.US_ASCII));
             derivation.update(seed);
             derivation.update(loaderHash);
+            byte[] passphrase = passphraseMaterial();    // external secret, when the build bound one
+            if (passphrase != null) derivation.update(passphrase);
             byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
             return Arrays.copyOf(digest, 32);
         } catch (NoSuchAlgorithmException failure) {

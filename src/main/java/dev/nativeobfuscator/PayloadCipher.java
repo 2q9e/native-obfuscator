@@ -39,13 +39,20 @@ final class PayloadCipher {
 
     private PayloadCipher() {}
 
-    /** Derives the 32-byte keystream key for a target. Must match {@code NativeRuntime}. */
-    static byte[] key(long seed, byte[] loaderHash, String targetKey) {
+    /**
+     * Derives the 32-byte keystream key for a target. Must match {@code NativeRuntime}. When
+     * {@code passphrase} is non-null (the SHA-256 of the {@code --native-key-password} secret) it is
+     * mixed in after the loader hash, exactly as the runtime loader does from the environment, so the
+     * key depends on a secret that does not ship in the artifact. A null passphrase leaves the digest
+     * identical to the self-contained derivation.
+     */
+    static byte[] key(long seed, byte[] loaderHash, String targetKey, byte[] passphrase) {
         try {
             MessageDigest derivation = MessageDigest.getInstance("SHA-512");
             derivation.update(LABEL.getBytes(StandardCharsets.US_ASCII));
             derivation.update(ByteBuffer.allocate(Long.BYTES).putLong(seed).array());
             derivation.update(loaderHash);
+            if (passphrase != null) derivation.update(passphrase);
             byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
             return Arrays.copyOf(digest, BLOCK);
         } catch (NoSuchAlgorithmException failure) {
@@ -74,9 +81,9 @@ final class PayloadCipher {
         }
     }
 
-    /** Encrypts {@code plaintext} for a target, binding the key to the loader hash. */
-    static byte[] encrypt(long seed, byte[] loaderHash, String targetKey, byte[] plaintext) {
-        byte[] key = key(seed, loaderHash, targetKey);
+    /** Encrypts {@code plaintext} for a target, binding the key to the loader hash and optional passphrase. */
+    static byte[] encrypt(long seed, byte[] loaderHash, String targetKey, byte[] passphrase, byte[] plaintext) {
+        byte[] key = key(seed, loaderHash, targetKey, passphrase);
         try {
             return apply(key, plaintext);
         } finally {

@@ -487,6 +487,28 @@ limited to 1 MiB and must omit document type declarations.
   hash, which the decoder folds back in at run time; an intact build cancels to the
   real key, and a patched detector yields garbage (see the anti-debug option above).
   Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
+- `--native-key-password TEXT` binds both the loader's string keystream and the
+  payload key (`--native-payload-seed`) to a passphrase that is **not stored in the
+  JAR**. This is the one thing that raises either key above obfuscation: every other
+  input to those keys — the loader's per-build class name, its own class bytes, the
+  masked seed in `layout.bin`, the per-target key — ships in the artifact, so a reader
+  who only has the file can recompute the key exactly as the loader does (loader-hash
+  binding stops a *patched* loader, not a read). The passphrase is folded in as
+  `SHA-256` of its UTF-8 bytes — XORed into the string keystream seed and mixed into
+  the payload key's `SHA-512` preimage — so the keys become a function of a secret the
+  file does not contain. At run time the loader reads it from the `NATIVE_OBFUSCATOR_KEY`
+  environment variable (or `-Dnativeobfuscator.key`); hand it to licensed users
+  out-of-band. A missing or wrong phrase derives the wrong key and the build fails
+  closed (the loader cannot resolve its own resource names or decrypt the payload). It
+  needs no server and does not tie the build to one machine, so a single artifact is
+  still distributable. Honest limits: it is not a license check and nothing verifies
+  the phrase — a correct guess simply works; the passphrase lives in the launch
+  environment, so a dynamic attacker who can read that environment, or dump the process
+  after launch, still reaches the plaintext; and it is the operator's job to keep the
+  phrase off the command line and out of logs. Leaving it unset reproduces the earlier
+  self-contained build byte for byte. The staged `verify`/`apply` path does not yet
+  take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
+  `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
   from the seed, full method identity, generated symbol, instruction index, and
