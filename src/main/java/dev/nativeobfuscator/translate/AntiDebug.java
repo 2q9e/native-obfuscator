@@ -31,7 +31,13 @@ import java.util.HexFormat;
  *       against a raw PEB {@code BeingDebugged}/{@code NtGlobalFlag} read, three
  *       {@code NtQueryInformationProcess} vectors, and the {@code Dr7}-enabled hardware-breakpoint
  *       registers, hides its monitor thread with {@code ThreadHideFromDebugger}, and terminates
- *       with {@code TerminateProcess}.
+ *       with {@code TerminateProcess}. It also enumerates running processes through a dynamically
+ *       resolved {@code CreateToolhelp32Snapshot} and matches their executable names against a fixed
+ *       list of dedicated reverse-engineering tools (x64dbg, OllyDbg, IDA, WinDbg, dnSpy, de4dot,
+ *       Scylla, PE-sieve, Cheat Engine, Cutter and similar), catching an analysis tool open
+ *       alongside the process rather than only one that is its parent or an attached debugger;
+ *       dual-use sysadmin and network tools are deliberately excluded so a clean machine is not
+ *       terminated.
  *   <li><b>macOS</b> reads the {@code P_TRACED} flag and the parent process name through
  *       {@code sysctl} and sets {@code PT_DENY_ATTACH}.
  *   <li><b>All platforms</b> also check for a Java-level attacker, not just a native one: the
@@ -458,6 +464,7 @@ public final class AntiDebug {
             #endif
             #elif defined(_WIN32)
             #include <windows.h>
+            #include <tlhelp32.h>
             #if defined(__x86_64__)
             #include <intrin.h>
             #endif
@@ -751,7 +758,7 @@ public final class AntiDebug {
             NAME_GATED static int NAME_instrumented(void) {
                 long fd = NAME_raw_open("/proc/self/maps");
                 if (fd < 0) return 0;
-                static const char *const marks[] = { "frida", "gum-js-loop" };
+                static const char *const marks[] = { "frida", "gum-js-loop", "linjector" };
                 char buf[8192];
                 long carry = 0;
                 int found = 0;
@@ -883,8 +890,53 @@ public final class AntiDebug {
                 }
                 return 0;
             }
+            /* Enumerate running processes for dedicated reverse-engineering tools that are present
+               alongside this process rather than as its parent or an attached debugger (the common
+               Windows RE setup: open the target, then attach x64dbg / inspect in IDA). Toolhelp is
+               resolved dynamically so the import table carries no give-away, exe names are matched
+               case-insensitively against a fixed list restricted to clearly-RE tools (dual-use
+               sysadmin and network tools are deliberately excluded so a clean machine is not killed).
+               A failed snapshot contributes nothing (fail open, like every other signal here). */
+            NAME_GATED static int NAME_tooling(void) {
+                HMODULE k32 = GetModuleHandleA("kernel32.dll");
+                if (k32 == NULL) return 0;
+                typedef HANDLE (WINAPI *snap_t)(DWORD, DWORD);
+                typedef BOOL (WINAPI *walk_t)(HANDLE, LPPROCESSENTRY32);
+                snap_t snap = (snap_t)(void *)GetProcAddress(k32, "CreateToolhelp32Snapshot");
+                walk_t first = (walk_t)(void *)GetProcAddress(k32, "Process32First");
+                walk_t next = (walk_t)(void *)GetProcAddress(k32, "Process32Next");
+                if (snap == NULL || first == NULL || next == NULL) return 0;
+                HANDLE h = snap(0x00000002u /* TH32CS_SNAPPROCESS */, 0);
+                if (h == INVALID_HANDLE_VALUE) return 0;
+                static const char *const tools[] = {
+                    "x64dbg", "x32dbg", "x96dbg", "ollydbg", "ida", "ida64", "idaq", "idaq64",
+                    "idag", "idaw", "windbg", "windbgx", "immunitydebugger", "dnspy", "dnspy-x86",
+                    "de4dot", "pe-sieve", "pe-sieve64", "scylla", "scylla_x64", "scylla_x86",
+                    "cheatengine", "cheatengine-x86_64", "cheatengine-i386", "cutter", "radare2",
+                    "reclass", "reclass.net", "megadumper", "hyperdbg", "x64dbgpy" };
+                PROCESSENTRY32 entry;
+                entry.dwSize = sizeof entry;
+                int found = 0;
+                if (first(h, &entry)) {
+                    do {
+                        char name[260];
+                        unsigned k = 0;
+                        for (; entry.szExeFile[k] != '\\0' && k < (unsigned)(sizeof name - 1); k++) {
+                            char c = entry.szExeFile[k];
+                            name[k] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+                        }
+                        name[k] = '\\0';
+                        if (k > 4u && NAME_streq(name + k - 4u, ".exe")) name[k - 4u] = '\\0';
+                        for (unsigned t = 0; t < sizeof tools / sizeof tools[0]; t++)
+                            if (NAME_streq(name, tools[t])) { found = 1; break; }
+                    } while (!found && next(h, &entry));
+                }
+                CloseHandle(h);
+                return found;
+            }
             NAME_GATED static int NAME_probe(void) {
                 if (IsDebuggerPresent()) return 1;
+                if (NAME_tooling()) return 1;
                 BOOL remote = FALSE;
                 if (CheckRemoteDebuggerPresent(GetCurrentProcess(), &remote) && remote) return 1;
             #if defined(__x86_64__)

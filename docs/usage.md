@@ -308,8 +308,13 @@ limited to 1 MiB and must omit document type declarations.
   - **Windows** cross-checks `IsDebuggerPresent` and
     `CheckRemoteDebuggerPresent` against a raw PEB `BeingDebugged`/`NtGlobalFlag`
     read, three `NtQueryInformationProcess` vectors, and the `Dr0`–`Dr3`
-    hardware-breakpoint registers via `GetThreadContext`, and hides its monitor
-    thread with `ThreadHideFromDebugger`.
+    hardware-breakpoint registers via `GetThreadContext`, hides its monitor
+    thread with `ThreadHideFromDebugger`, and enumerates running processes
+    through a dynamically resolved `CreateToolhelp32Snapshot` for dedicated
+    reverse-engineering tools running alongside it (x64dbg, OllyDbg, IDA,
+    WinDbg, dnSpy, de4dot, Scylla, PE-sieve, Cheat Engine, Cutter and similar),
+    excluding dual-use sysadmin and network tools so a clean machine is not
+    terminated.
   - **macOS** reads the `P_TRACED` flag and the parent process name
     (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
   - **All platforms** also time a tiny deterministic block: under single-step or
