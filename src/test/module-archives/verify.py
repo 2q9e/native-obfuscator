@@ -2,6 +2,7 @@
 """Exercise JPMS and multi-release inputs through the installed CLI."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -129,7 +130,7 @@ public class App {
 
     with ZipFile(protected_app) as a, ZipFile(protected_library) as b:
         packages = [{path.rsplit("/", 1)[0] for path in z.namelist()
-                     if path.startswith("dev/nativeobfuscator/runtime/") and path.endswith(".class")}
+                     if path.endswith(".class") and re.search(r"Runtime[0-9a-f]{32}", path.rsplit("/", 1)[-1])}
                     for z in (a, b)]
         assert all(packages) and not packages[0] & packages[1], packages
     target_dir = work / "targets"

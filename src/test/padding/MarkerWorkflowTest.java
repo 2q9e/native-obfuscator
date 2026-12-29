@@ -45,7 +45,7 @@ public final class MarkerWorkflowTest {
         Archive.write(marked, candidate);
         reject(Workflow.verify(original, candidate, expected, targets, 0, 0, 7, 123), "Arbitrary marker payload accepted");
         var alteredRuntime = new LinkedHashMap<>(staged);
-        String runtimePath = "dev/nativeobfuscator/runtime/" + runtimeId + ".class";
+        String runtimePath = ModuleArchives.runtimePackage(runtimeId) + runtimeId + ".class";
         var node = new ClassNode();
         new ClassReader(alteredRuntime.get(runtimePath)).accept(node, 0);
         node.fields.add(new org.objectweb.asm.tree.FieldNode(ACC_PUBLIC | ACC_STATIC, "unexpected", "I", null, null));
@@ -62,7 +62,7 @@ public final class MarkerWorkflowTest {
     private static Set<String> natives(Map<String, byte[]> entries) {
         var result = new TreeSet<String>();
         entries.forEach((name, bytes) -> {
-            if (!name.endsWith(".class") || name.startsWith("dev/nativeobfuscator/runtime/")) return;
+            if (!name.endsWith(".class") || ModuleArchives.RUNTIME_CLASS.matcher(name).matches()) return;
             var node = new ClassNode();
             new ClassReader(bytes).accept(node, 0);
             node.methods.stream().filter(m -> (m.access & ACC_NATIVE) != 0)

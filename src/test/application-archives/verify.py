@@ -3,6 +3,7 @@
 from hashlib import sha1
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -176,7 +177,7 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
             assert output.getinfo(second_library).comment == unpack and output.read(second_library) == data
             registration, = (n for n in output.namelist() if n.startswith(resource_root) and n.endswith("/registration/0.bin"))
             assert registration.encode("utf-8") in output.read(layers)
-            assert any(n.startswith(f"{root}/classes/dev/nativeobfuscator/runtime/") for n in output.namelist())
+            assert any(n.startswith(f"{root}/classes/") and re.search(r"/Runtime[0-9a-f]{32}\.class$", n) for n in output.namelist())
         assert runtime(work, native, root, first_library) == "application-message:42:keep-this-literal"
 
         split = work / f"split-{extension}"

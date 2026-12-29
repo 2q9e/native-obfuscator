@@ -2,6 +2,7 @@
 """Build a Java 8 application and check both generated loader variants."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -69,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="native-java8-runtime-") as directory:
         run(tool, "verify", *common, *flags, "--staged", artifact)
         with ZipFile(artifact) as archive:
             templates = [path for path in archive.namelist()
-                         if path.startswith("dev/nativeobfuscator/runtime/") and path.endswith(".class")]
+                         if path.endswith(".class") and re.search(r"Runtime[0-9a-f]{32}", path.rsplit("/", 1)[-1])]
             assert len(templates) == (2 if profile == "analysis" else 1), templates
             for path in templates:
                 assert int.from_bytes(archive.read(path)[6:8], "big") == 52, path

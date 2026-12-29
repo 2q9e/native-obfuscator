@@ -173,7 +173,7 @@ assert len(set(native_names)) == len(native_names) == 21, native_names
 with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / "padded.jar") as padded:
     original_classes = {name for name in original.namelist() if name.endswith(".class")}
     added_classes = {name for name in padded.namelist() if name.endswith(".class")} - original_classes
-    runtime = {name for name in added_classes if re.fullmatch(r"dev/nativeobfuscator/runtime/Runtime[0-9a-f]{32}\.class", name)}
+    runtime = {name for name in added_classes if re.fullmatch(r"(?:[^/]+/)+Runtime[0-9a-f]{32}\.class", name)}
     generated = added_classes - runtime
     assert len(runtime) == 1 and len(generated) == 12, added_classes
     assert not any("/padding/" in name for name in padded.namelist())

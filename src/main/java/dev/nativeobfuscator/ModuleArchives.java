@@ -12,16 +12,38 @@ import org.objectweb.asm.tree.ClassNode;
 
 final class ModuleArchives {
     private static final String DESCRIPTOR = "module-info.class";
+    // Template package of the runtime class before it is remapped into a per-build package.
     static final String RUNTIME_ROOT = "dev/nativeobfuscator/runtime/";
+    // The loader lives in a per-build package, so discover it by the Runtime<hash> class name
+    // at any depth; callers confirm the full path against module.loader(id).
     static final Pattern RUNTIME_CLASS = Pattern.compile(
-        "^" + RUNTIME_ROOT + "(?:m[0-9a-f]{32}/)?(Runtime[0-9a-f]{32})\\.class$");
+        "^(?:[^/]+/)+(Runtime[0-9a-f]{32})\\.class$");
+    private static final String RUNTIME_PREFIX = "Runtime";
+    // Pronounceable CVCVCV segments derived from the build id. Alternating consonant/vowel
+    // syllables are never Java keywords, and the package differs for every distinct build.
+    private static final char[] PKG_CONSONANTS = "bcdfghjklmnprstv".toCharArray();
+    private static final char[] PKG_VOWELS = "aeiou".toCharArray();
+
+    static String runtimePackage(String id) {
+        String hex = id.substring(RUNTIME_PREFIX.length());
+        var pkg = new StringBuilder();
+        int cursor = 0;
+        for (int segment = 0; segment < 2; segment++) {
+            if (segment > 0) pkg.append('/');
+            for (int syllable = 0; syllable < 3; syllable++) {
+                pkg.append(PKG_CONSONANTS[Character.digit(hex.charAt(cursor++), 16)]);
+                pkg.append(PKG_VOWELS[Character.digit(hex.charAt(cursor++), 16) % PKG_VOWELS.length]);
+            }
+        }
+        return pkg.append('/').toString();
+    }
 
     private ModuleArchives() {}
 
     record Layout(Set<String> descriptors, boolean named, boolean multiRelease) {
         String loader(String id) {
             // Distinct protected named modules must be able to share one class loader.
-            return RUNTIME_ROOT + (named ? "m" + id.substring("Runtime".length()) + "/" : "") + id;
+            return runtimePackage(id) + (named ? "m" + id.substring(RUNTIME_PREFIX.length()) + "/" : "") + id;
         }
 
         byte[] addPackages(String path, byte[] original, Set<String> packages) throws IOException {

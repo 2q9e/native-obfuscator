@@ -15,7 +15,10 @@ final class FilePadding {
     private record Candidate(byte[] bytes, PaddingFit.Shape fit, Map<String, String> selected,
                              List<MethodNode> methods, Companion companion) {}
     private record Fingerprints(String shape, Set<String> bodies, Set<String> retained, boolean unique) {}
-    private static final String CALIBRATION_LOADER = "dev/nativeobfuscator/runtime/Runtime0123456789abcdef0123456789abcdef";
+    private static final String CALIBRATION_ID = "Runtime0123456789abcdef0123456789abcdef";
+    // Derive the calibration package the same way real builds do, so stub-size estimation
+    // stays length-accurate as the per-build loader package scheme evolves.
+    private static final String CALIBRATION_LOADER = ModuleArchives.runtimePackage(CALIBRATION_ID) + CALIBRATION_ID;
     private static final int MAX_CLASS_ATTEMPTS = 128;
     private static final int MAX_RETAINED_REPETITIONS = 2;
     private static final String[] FIRST = {"Range", "Index", "Window", "Value", "Sample", "Batch", "Buffer", "Sequence", "Bucket", "Interval", "Segment", "Vector", "Stream", "Record", "Block", "Page", "Entry", "Offset", "Count", "Point", "Span", "Grid", "Frame", "Table", "Metric", "Limit", "Bound", "Slice", "Chunk", "Group", "Series", "Scale"};

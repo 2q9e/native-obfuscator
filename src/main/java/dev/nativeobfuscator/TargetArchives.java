@@ -341,7 +341,7 @@ final class TargetArchives {
             String id = match.group(1);
             if (runtime != null) throw new IOException("Input JAR contains multiple generated native runtimes");
             String loader = name.substring(0, name.length() - ".class".length());
-            if (!loader.equals(module.loader(id)) && !loader.equals(ModuleArchives.RUNTIME_ROOT + id))
+            if (!loader.equals(module.loader(id)))
                 throw new IOException("Generated native runtime has an unexpected module package");
             requireClassName(entries.get(name), loader);
             runtime = new RuntimeEntry(id, loader);
