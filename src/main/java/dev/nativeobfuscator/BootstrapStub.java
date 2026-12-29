@@ -35,13 +35,19 @@ final class BootstrapStub {
     static final String BINARY_LINUX = "libbootstrap.so";
     static final String BINARY_MACOS = "libbootstrap.dylib";
 
-    /** The single native entry point, mangled to the per-build loader class name. */
+    /** JNI export prefix ({@code Java_<mangled loader>_}) shared by the stub's entry points. */
+    static String prefix(String loaderInternalName) {
+        return "Java_" + loaderInternalName.replace("_", "_1").replace('/', '_') + "_";
+    }
+
+    /** The decrypt-to-buffer entry point, mangled to the per-build loader class name. */
     static String export(String loaderInternalName) {
-        return "Java_" + loaderInternalName.replace("_", "_1").replace('/', '_') + "_bootstrap0";
+        return prefix(loaderInternalName) + "bootstrap0";
     }
 
     static String source(String loaderInternalName) {
-        return TEMPLATE.replace("$EXPORT$", export(loaderInternalName));
+        return TEMPLATE.replace("$EXPORT$", export(loaderInternalName))
+            .replace("$EXPORT2$", prefix(loaderInternalName) + "inmemory0");
     }
 
     /** The resource file name (per machine-platform directory) the stub is packaged under. */
@@ -83,9 +89,11 @@ final class BootstrapStub {
     private static final String MAC_LABEL = "Native Obfuscator payload MAC v1";
 
     private static final String TEMPLATE = """
+        #define _GNU_SOURCE
         #include <jni.h>
         #include <stdint.h>
         #include <string.h>
+        #include <stdlib.h>
 
         /* ---- FIPS 180-4 SHA-256 ---- */
         typedef struct { uint32_t h[8]; uint64_t len; unsigned char buf[64]; size_t n; } sha256_ctx;
@@ -337,6 +345,222 @@ final class BootstrapStub {
             if (lh != NULL) (*env)->ReleaseByteArrayElements(env, loader_hash, lh, JNI_ABORT);
             if (mseed != NULL) (*env)->ReleaseByteArrayElements(env, masked_seed, mseed, JNI_ABORT);
             if (cbytes != NULL) (*env)->ReleaseByteArrayElements(env, ciphertext, cbytes, JNI_ABORT);
+        }
+
+        /* ---- in-memory payload loading: no decrypted library on disk ---- */
+        /* reflective_load maps the plaintext payload image into memory and returns an opaque module
+           handle, or NULL to signal that the caller should fall back to the on-disk temp path. */
+        #if defined(_WIN32)
+        #include <windows.h>
+        static void *reflective_load(const unsigned char *image, size_t len) {
+            if (len < 0x40) return NULL;
+            DWORD e_lfanew = *(DWORD *)(image + 0x3c);
+            if ((size_t)e_lfanew + 0x108 > len) return NULL;
+            const unsigned char *nt = image + e_lfanew;
+            if (*(DWORD *)nt != 0x00004550u) return NULL;            /* "PE\\0\\0" */
+            WORD nsec = *(WORD *)(nt + 6);
+            WORD optsz = *(WORD *)(nt + 20);
+            const unsigned char *opt = nt + 24;
+            if (*(WORD *)opt != 0x20b) return NULL;                  /* PE32+ only */
+            ULONGLONG want_base = *(ULONGLONG *)(opt + 24);
+            DWORD size_image = *(DWORD *)(opt + 56);
+            DWORD size_headers = *(DWORD *)(opt + 60);
+            DWORD entry = *(DWORD *)(opt + 16);
+            const unsigned char *dir = opt + 112;
+            unsigned char *base = (unsigned char *)VirtualAlloc(NULL, size_image, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (!base) return NULL;
+            memcpy(base, image, size_headers);
+            const unsigned char *sh = opt + optsz;
+            for (int i = 0; i < nsec; i++) {
+                const unsigned char *s = sh + i * 40;
+                DWORD va = *(DWORD *)(s + 12), rawsz = *(DWORD *)(s + 16), rawptr = *(DWORD *)(s + 20);
+                if (rawsz && (size_t)rawptr + rawsz <= len) memcpy(base + va, image + rawptr, rawsz);
+            }
+            ULONGLONG delta = (ULONGLONG)(uintptr_t)base - want_base;
+            DWORD reloc_rva = *(DWORD *)(dir + 5 * 8), reloc_sz = *(DWORD *)(dir + 5 * 8 + 4);
+            if (delta && reloc_rva) {
+                unsigned char *p = base + reloc_rva, *end = p + reloc_sz;
+                while (p + 8 <= end) {
+                    DWORD page = *(DWORD *)p, blk = *(DWORD *)(p + 4);
+                    if (blk < 8) break;
+                    WORD *ent = (WORD *)(p + 8); int n = (int)((blk - 8) / 2);
+                    for (int i = 0; i < n; i++) {
+                        WORD type = (WORD)(ent[i] >> 12), off = (WORD)(ent[i] & 0xfff);
+                        if (type == 10) *(ULONGLONG *)(base + page + off) += delta;   /* IMAGE_REL_BASED_DIR64 */
+                    }
+                    p += blk;
+                }
+            }
+            DWORD imp_rva = *(DWORD *)(dir + 1 * 8);
+            if (imp_rva) {
+                unsigned char *imp = base + imp_rva;
+                while (*(DWORD *)(imp + 12)) {
+                    HMODULE h = LoadLibraryA((const char *)(base + *(DWORD *)(imp + 12)));
+                    if (!h) { VirtualFree(base, 0, MEM_RELEASE); return NULL; }
+                    DWORD oft = *(DWORD *)imp, ft = *(DWORD *)(imp + 16);
+                    ULONGLONG *look = (ULONGLONG *)(base + (oft ? oft : ft));
+                    ULONGLONG *slot = (ULONGLONG *)(base + ft);
+                    for (; *look; look++, slot++) {
+                        FARPROC fn = (*look & 0x8000000000000000ULL)
+                            ? GetProcAddress(h, (LPCSTR)(ULONG_PTR)(*look & 0xffff))
+                            : GetProcAddress(h, (const char *)(base + (*look & 0x7fffffffu) + 2));
+                        if (!fn) { VirtualFree(base, 0, MEM_RELEASE); return NULL; }
+                        *slot = (ULONGLONG)(uintptr_t)fn;
+                    }
+                    imp += 20;
+                }
+            }
+            for (int i = 0; i < nsec; i++) {
+                const unsigned char *s = sh + i * 40;
+                DWORD va = *(DWORD *)(s + 12), vsz = *(DWORD *)(s + 8), ch = *(DWORD *)(s + 36);
+                int x = (ch & 0x20000000) != 0, w = (ch & 0x80000000) != 0;
+                DWORD prot = x ? (w ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ) : (w ? PAGE_READWRITE : PAGE_READONLY);
+                DWORD old;
+                if (vsz) VirtualProtect(base + va, vsz, prot, &old);
+            }
+            FlushInstructionCache(GetCurrentProcess(), base, size_image);
+            DWORD exc_rva = *(DWORD *)(dir + 3 * 8), exc_sz = *(DWORD *)(dir + 3 * 8 + 4);
+            if (exc_rva && exc_sz)
+                RtlAddFunctionTable((PRUNTIME_FUNCTION)(base + exc_rva), exc_sz / 12u, (DWORD64)(uintptr_t)base);
+            DWORD tls_rva = *(DWORD *)(dir + 9 * 8);
+            if (tls_rva) {
+                ULONGLONG cbs = *(ULONGLONG *)(base + tls_rva + 24);     /* AddressOfCallBacks */
+                if (cbs) { ULONGLONG *cb = (ULONGLONG *)(uintptr_t)cbs;
+                    for (; *cb; cb++) ((void (*)(void *, DWORD, void *))(uintptr_t)(*cb))(base, DLL_PROCESS_ATTACH, NULL); }
+            }
+            if (entry) {
+                BOOL (*dllmain)(void *, DWORD, void *) = (BOOL (*)(void *, DWORD, void *))(base + entry);
+                if (!dllmain(base, DLL_PROCESS_ATTACH, NULL)) { VirtualFree(base, 0, MEM_RELEASE); return NULL; }
+            }
+            return base;
+        }
+        static void *resolve_export(void *base_v, const char *want) {
+            unsigned char *base = (unsigned char *)base_v;
+            DWORD e_lfanew = *(DWORD *)(base + 0x3c);
+            const unsigned char *dir = base + e_lfanew + 24 + 112;
+            DWORD exp_rva = *(DWORD *)dir;
+            if (!exp_rva) return NULL;
+            unsigned char *ed = base + exp_rva;
+            DWORD nnames = *(DWORD *)(ed + 24);
+            DWORD *names = (DWORD *)(base + *(DWORD *)(ed + 32));
+            WORD *ords = (WORD *)(base + *(DWORD *)(ed + 36));
+            DWORD *funcs = (DWORD *)(base + *(DWORD *)(ed + 28));
+            for (DWORD i = 0; i < nnames; i++)
+                if (strcmp((const char *)(base + names[i]), want) == 0) return base + funcs[ords[i]];
+            return NULL;
+        }
+        #elif defined(__linux__)
+        #include <dlfcn.h>
+        #include <unistd.h>
+        #include <sys/syscall.h>
+        static void *reflective_load(const unsigned char *image, size_t len) {
+            long fd = syscall(SYS_memfd_create, "p", 1u /* MFD_CLOEXEC */);
+            if (fd < 0) return NULL;
+            size_t off = 0;
+            while (off < len) {
+                long w = write((int)fd, image + off, len - off);
+                if (w <= 0) { close((int)fd); return NULL; }
+                off += (size_t)w;
+            }
+            char path[48]; char *p = path; const char *pre = "/proc/self/fd/";
+            while (*pre) *p++ = *pre++;
+            char tmp[16]; int t = 0; int v = (int)fd;
+            if (v == 0) tmp[t++] = '0';
+            while (v) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+            while (t) *p++ = tmp[--t];
+            *p = 0;
+            void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+            close((int)fd);
+            return h;
+        }
+        static void *resolve_export(void *h, const char *want) { return dlsym(h, want); }
+        #else
+        static void *reflective_load(const unsigned char *image, size_t len) { (void)image; (void)len; return NULL; }
+        static void *resolve_export(void *h, const char *want) { (void)h; (void)want; return NULL; }
+        #endif
+
+        /* Link the JVM's native methods to the in-memory payload's exports. */
+        static int register_payload(JNIEnv *env, jclass loader, void *mod, const char *prefix) {
+            char nm[320]; size_t pl = strlen(prefix);
+            if (pl > 256) return 0;
+            memcpy(nm, prefix, pl);
+            strcpy(nm + pl, "register0");
+            void *reg = resolve_export(mod, nm);
+            if (!reg) return 0;
+            JNINativeMethod m; m.name = (char *)"register0"; m.signature = (char *)"(Ljava/lang/Class;I[B[B)V"; m.fnPtr = reg;
+            if ((*env)->RegisterNatives(env, loader, &m, 1) != 0) return 0;
+            strcpy(nm + pl, "installStringShare0");
+            void *iss = resolve_export(mod, nm);
+            if (iss) {
+                JNINativeMethod s; s.name = (char *)"installStringShare0"; s.signature = (char *)"([B[B)V"; s.fnPtr = iss;
+                if ((*env)->RegisterNatives(env, loader, &s, 1) != 0) return 0;
+            }
+            return 1;
+        }
+
+        /* Decrypt and load the payload entirely in memory, then register its natives. Returns JNI_TRUE
+           when the payload is live with nothing written to disk; JNI_FALSE tells Java to fall back to the
+           temp-file path (platforms or inputs where in-memory loading is unavailable). */
+        JNIEXPORT jboolean JNICALL $EXPORT2$(JNIEnv *env, jclass cls, jbyteArray ciphertext,
+                jbyteArray masked_seed, jbyteArray loader_hash, jbyteArray passphrase, jbyteArray mac_tag,
+                jstring target_key, jclass loader, jstring prefix_s) {
+            (void)cls;
+            static const char PAYLOAD_LABEL[] = "Native Obfuscator payload v2";
+            static const char MAC_LABEL[] = "Native Obfuscator payload MAC v1";
+            jsize clen = (*env)->GetArrayLength(env, ciphertext);
+            jsize slen = (*env)->GetArrayLength(env, masked_seed);
+            jsize hlen = (*env)->GetArrayLength(env, loader_hash);
+            jsize pplen = passphrase == NULL ? 0 : (*env)->GetArrayLength(env, passphrase);
+            jsize taglen = (*env)->GetArrayLength(env, mac_tag);
+            if (slen != 8 || hlen != 32 || taglen != 32 || clen <= 0) return JNI_FALSE;
+            unsigned char *plain = (unsigned char *)malloc((size_t)clen);
+            if (!plain) return JNI_FALSE;
+            jbyte *cbytes = (*env)->GetByteArrayElements(env, ciphertext, NULL);
+            jbyte *mseed = (*env)->GetByteArrayElements(env, masked_seed, NULL);
+            jbyte *lh = (*env)->GetByteArrayElements(env, loader_hash, NULL);
+            jbyte *pp = pplen ? (*env)->GetByteArrayElements(env, passphrase, NULL) : NULL;
+            jbyte *tag = (*env)->GetByteArrayElements(env, mac_tag, NULL);
+            const char *tkey = (*env)->GetStringUTFChars(env, target_key, NULL);
+            const char *prefix = (*env)->GetStringUTFChars(env, prefix_s, NULL);
+            jboolean ok = JNI_FALSE;
+            if (cbytes && mseed && lh && tag && tkey && prefix && (!pplen || pp)) {
+                size_t tklen = strlen(tkey);
+                unsigned char seed[8];
+                for (int i = 0; i < 8; i++) seed[i] = (unsigned char)(mseed[i] ^ lh[i]);
+                unsigned char pk[32], mk[32];
+                derive_key(PAYLOAD_LABEL, sizeof(PAYLOAD_LABEL), seed, (unsigned char *)lh,
+                    (unsigned char *)pp, (size_t)pplen, tkey, tklen, pk);
+                derive_key(MAC_LABEL, sizeof(MAC_LABEL), seed, (unsigned char *)lh,
+                    (unsigned char *)pp, (size_t)pplen, tkey, tklen, mk);
+                unsigned char computed[32];
+                hmac_sha256(mk, 32, (const unsigned char *)cbytes, (size_t)clen, computed);
+                unsigned char diff = 0;
+                for (int i = 0; i < 32; i++) diff |= (unsigned char)(computed[i] ^ (unsigned char)tag[i]);
+                memset(mk, 0, sizeof(mk)); memset(computed, 0, sizeof(computed));
+                if (diff == 0) {
+                    unsigned char ctr[8], ks[32]; uint64_t blk = 0;
+                    for (jsize off = 0; off < clen; off += 32, blk++) {
+                        for (int i = 0; i < 8; i++) ctr[i] = (unsigned char)(blk >> (8 * i));
+                        sha256_ctx c; sha256_init(&c);
+                        sha256_update(&c, pk, 32); sha256_update(&c, ctr, 8); sha256_final(&c, ks);
+                        jsize span = clen - off; if (span > 32) span = 32;
+                        for (jsize i = 0; i < span; i++) plain[off + i] = (unsigned char)(cbytes[off + i] ^ ks[i]);
+                    }
+                    memset(ks, 0, sizeof(ks));
+                    void *mod = reflective_load(plain, (size_t)clen);
+                    if (mod && register_payload(env, loader, mod, prefix)) ok = JNI_TRUE;
+                }
+                memset(seed, 0, sizeof(seed)); memset(pk, 0, sizeof(pk));
+            }
+            memset(plain, 0, (size_t)clen); free(plain);
+            if (prefix) (*env)->ReleaseStringUTFChars(env, prefix_s, prefix);
+            if (tkey) (*env)->ReleaseStringUTFChars(env, target_key, tkey);
+            if (tag) (*env)->ReleaseByteArrayElements(env, mac_tag, tag, JNI_ABORT);
+            if (pp) (*env)->ReleaseByteArrayElements(env, passphrase, pp, JNI_ABORT);
+            if (lh) (*env)->ReleaseByteArrayElements(env, loader_hash, lh, JNI_ABORT);
+            if (mseed) (*env)->ReleaseByteArrayElements(env, masked_seed, mseed, JNI_ABORT);
+            if (cbytes) (*env)->ReleaseByteArrayElements(env, ciphertext, cbytes, JNI_ABORT);
+            return ok;
         }
         """;
 }

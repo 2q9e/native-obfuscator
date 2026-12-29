@@ -521,7 +521,15 @@ limited to 1 MiB and must omit document type declarations.
   verified before any decryption, so a tampered payload is rejected before it becomes a runnable
   image. The stub ships in clear (it is the one thing that must), so this raises recovery to
   native reverse-engineering; it is not a wall, and only `--native-key-password` removes a key
-  input from the artifact outright. Inert without `--native-payload-seed` (plain builds ship no stub).
+  input from the artifact outright. By default the stub also maps the decrypted payload **entirely
+  in memory**, so no decrypted library is written to disk: on Windows through a built-in reflective
+  PE loader (sections, base relocations, imports, the x64 exception table, TLS callbacks and
+  `DllMain`), on Linux through an anonymous `memfd_create` descriptor `dlopen`'d from
+  `/proc/self/fd`. It then links the payload's JNI entry points with `RegisterNatives`, since an
+  in-memory image is invisible to by-name native resolution. Where in-memory mapping is unavailable
+  (currently macOS, or any mapping failure) it falls back to the earlier behavior — a locked,
+  owner-only, delete-on-exit temp that POSIX unlinks the instant it is loaded — so nothing breaks,
+  it only loses the no-disk property there. Inert without `--native-payload-seed` (plain builds ship no stub).
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
   from the seed, full method identity, generated symbol, instruction index, and

@@ -68,6 +68,13 @@ public final class NativeRuntime {
     private static native void bootstrap0(byte[] ciphertext, byte[] maskedSeed, byte[] loaderHash,
         byte[] passphrase, byte[] macTag, String targetKey, java.nio.ByteBuffer out);
 
+    // Also implemented by the stub: decrypt and map the payload entirely in memory, then RegisterNatives
+    // its entry points on this loader class, so no decrypted library is ever written to disk. Returns
+    // true when the payload is live in memory; false to tell the caller to fall back to the temp path
+    // (platforms or inputs where in-memory mapping is unavailable).
+    private static native boolean inmemory0(byte[] ciphertext, byte[] maskedSeed, byte[] loaderHash,
+        byte[] passphrase, byte[] macTag, String targetKey, Class<?> loader, String prefix);
+
     private static void installStringShare() {
         String path = resourceRoot().concat("string-material.bin");
         try (InputStream input = NativeRuntime.class.getResourceAsStream(path)) {
@@ -124,11 +131,26 @@ public final class NativeRuntime {
             String kernelTool = System.getProperty("nativeobfuscator.integrity.tool");
             Path directory = extractionDirectory();
             directory.toFile().deleteOnExit();
-            Path file = directory.resolve(binary);
-            try {
+            byte[] maskedSeed = payloadSeed();
+            if (maskedSeed != null) {
+                // Load the unencrypted stub once; both the in-memory and fallback paths use it.
                 String stubResource = resourceRoot().concat(machine).concat("-").concat(platform)
                     .concat("/").concat(binary.replace("protected", "bootstrap"));
-                byte[] decrypted = decryptedPayload(directory, stubResource, libraryPath, targetPath, machine + "-" + platform);
+                loadBootstrapStub(directory, stubResource);
+                // Preferred path: decrypt and map the payload entirely in memory - nothing on disk.
+                if (loadInMemory(maskedSeed, libraryPath, targetPath, machine + "-" + platform)) {
+                    try {
+                        Files.deleteIfExists(directory);
+                    } catch (IOException transientCleanup) {
+                        // deleteOnExit remains registered as a fallback.
+                    }
+                    return;
+                }
+            }
+            Path file = directory.resolve(binary);
+            try {
+                byte[] decrypted = maskedSeed != null
+                    ? decryptToBuffer(maskedSeed, libraryPath, targetPath, machine + "-" + platform) : null;
                 try (OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
                     if (decrypted != null) {
@@ -263,22 +285,39 @@ public final class NativeRuntime {
         return digest;
     }
 
-    // When the archive carries an encrypted payload (an embedded seed resource), the stored library is
-    // an opaque blob; decrypt it in memory so the existing extract + checksum path sees the plaintext
-    // image. The seed is masked with this loader's own class hash and the key is bound to that same
-    // hash, so tampering with the loader yields the wrong key and the payload decrypts to garbage.
-    // Absent the seed resource the payload is the plain image and nothing is decrypted.
-    // Returns the decrypted payload image, or null when the archive carries a plain (unencrypted)
-    // library and the caller should stream it straight from the resource. The returned buffer is the
-    // sole heap copy of the plaintext; the caller writes it out and zeroes it immediately so a heap
-    // dump taken after extraction cannot recover the payload from a lingering, GC-pending array.
-    private static byte[] decryptedPayload(Path directory, String stubResource, String path, String target,
-            String targetKey) throws IOException {
-        byte[] masked = payloadSeed();
-        if (masked == null) return null;
-        // Load the unencrypted stub, then let it unmask the seed, derive the key, verify the MAC and
-        // decrypt - all in native code. The key never crosses back into the JVM.
-        loadBootstrapStub(directory, stubResource);
+    // When the archive carries an encrypted payload (an embedded seed resource), the stored library is an
+    // opaque blob. The unencrypted stub derives the key, authenticates and decrypts it; the key never
+    // crosses into the JVM. The seed is masked with this loader's own class hash and the key is bound to
+    // that same hash, so tampering with the loader yields the wrong key and decryption fails. Absent the
+    // seed resource the payload is the plain image and nothing is decrypted.
+    //
+    // In-memory path: the stub decrypts and maps the payload and registers its natives on this class,
+    // so no decrypted library is written to disk. Returns false when the platform cannot map in memory,
+    // so the caller falls back to the temp-file path. The stub must already be loaded.
+    private static boolean loadInMemory(byte[] maskedSeed, String path, String target, String targetKey)
+            throws IOException {
+        byte[] loaderHash = loaderHash();
+        byte[] passphrase = passphraseMaterial();
+        byte[] macTag = payloadMac(path);
+        byte[] data;
+        try (InputStream stream = library(path, target)) {
+            data = drain(stream);
+        }
+        try {
+            // JNI export prefix of this (renamed) loader class, matching the payload's export names.
+            String prefix = "Java_" + NativeRuntime.class.getName().replace("_", "_1").replace('.', '_') + "_";
+            return inmemory0(data, maskedSeed, loaderHash, passphrase, macTag, targetKey, NativeRuntime.class, prefix);
+        } finally {
+            Arrays.fill(data, (byte) 0);
+            if (passphrase != null) Arrays.fill(passphrase, (byte) 0);
+        }
+    }
+
+    // Fallback path: the stub decrypts the payload into an off-heap buffer, which the caller writes to a
+    // locked temp file and loads. Used only when in-memory mapping is unavailable. The stub must already
+    // be loaded. The key never crosses back into the JVM.
+    private static byte[] decryptToBuffer(byte[] maskedSeed, String path, String target, String targetKey)
+            throws IOException {
         byte[] loaderHash = loaderHash();
         byte[] passphrase = passphraseMaterial();
         byte[] macTag = payloadMac(path);
@@ -288,12 +327,11 @@ public final class NativeRuntime {
         }
         java.nio.ByteBuffer out = java.nio.ByteBuffer.allocateDirect(data.length);
         try {
-            bootstrap0(data, masked, loaderHash, passphrase, macTag, targetKey, out);
+            bootstrap0(data, maskedSeed, loaderHash, passphrase, macTag, targetKey, out);
             byte[] plaintext = new byte[data.length];
             out.get(plaintext);
             return plaintext;
         } finally {
-            Arrays.fill(masked, (byte) 0);
             Arrays.fill(data, (byte) 0);
             if (passphrase != null) Arrays.fill(passphrase, (byte) 0);
             out.clear();                                 // wipe the off-heap plaintext copy

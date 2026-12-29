@@ -386,7 +386,10 @@ enum NativeTarget {
         MacToolchain mac = macos() ? macToolchain(config, directory, timeout) : null;
         var flags = new ArrayList<>(List.of("-std=c11", "-Os", "-ffp-contract=off", "-fno-fast-math",
             "-fvisibility=hidden", "-I", headers.toString(), "-I", directory.toString()));
-        if (linux) flags.add("-fPIC");
+        if (linux) {
+            flags.add("-fPIC");
+            flags.add("-ldl");   // the in-memory loader uses dlopen/dlsym (libdl; a no-op stub on glibc 2.34+)
+        }
         link(config, source, output, flags, linux, mac, null);
         return readLibrary(output, config.nativeLimits().maxLibraryBytes());
     }
