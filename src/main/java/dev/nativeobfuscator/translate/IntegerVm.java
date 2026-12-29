@@ -733,8 +733,10 @@ public final class IntegerVm {
         while (position < descriptor.length() && descriptor.charAt(position) != ')') {
             int next = descriptorEnd(descriptor, position, false);
             Type type = Type.getType(descriptor.substring(position, next));
-            if (!VmArrays.reference(type) && "IJFD".indexOf(descriptor.charAt(position)) < 0)
-                throw new Unsupported("numeric VM requires int, long, float, double, or reference arguments");
+            // boolean/byte/char/short arguments are int-sized on the JVM stack and are marshalled as
+            // their JNI primitive, widened into an int cell on entry, exactly like an int argument.
+            if (!VmArrays.reference(type) && "ZBCSIJFD".indexOf(descriptor.charAt(position)) < 0)
+                throw new Unsupported("numeric VM requires a primitive or reference argument");
             arguments.add(type);
             slots += type.getSize();
             if (slots > MAX_LOCALS) throw new Unsupported("integer VM parameter limit exceeded");

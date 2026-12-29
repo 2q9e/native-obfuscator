@@ -767,6 +767,23 @@ public final class MethodCompiler {
         }
     }
 
+    /** Typed stack frames plus the sites where a reference was widened across a control-flow join. */
+    record TypedFrames(Frame<BasicValue>[] frames, Set<AbstractInsnNode> joinAssignments) {}
+
+    /**
+     * Runs the same typed verification the native translator uses, exposing the frames and the join
+     * widenings so other translators (the VM constructor rewriter) can plan from exact reference types.
+     */
+    static TypedFrames analyzeTyped(ClassNode owner, MethodNode method, ReferenceHierarchy hierarchy) throws Unsupported {
+        var verifier = new TypedVerifier(owner, hierarchy);
+        try {
+            Frame<BasicValue>[] frames = new Analyzer<>(verifier).analyze(owner.name, method);
+            return new TypedFrames(frames, verifier.joinAssignments);
+        } catch (AnalyzerException | RuntimeException e) {
+            throw new Unsupported("bytecode verification failed: " + e.getMessage());
+        }
+    }
+
     /** Keeps exact descriptor types without loading application classes into the tool VM. */
     private static final class TypedVerifier extends BasicVerifier {
         private static final int MAX_REFERENCE_ALTERNATIVES = 16;

@@ -79,7 +79,7 @@ final class VmMembers {
     }
 
     MethodNode rewriteConstructors() throws Unsupported {
-        constructors = VmConstructors.rewrite(owner, caller, bridges);
+        constructors = VmConstructors.rewrite(owner, caller, bridges, hierarchy);
         return constructors.body();
     }
 
@@ -106,8 +106,10 @@ final class VmMembers {
         MethodNode constructor = constructors == null ? null : constructors.sites().get(insn);
         Site site;
         if (constructor != null) {
-            // Pure pushes make the original constructor call the peak of this sequence.
-            if (stackWords + 2 > caller.maxStack)
+            // For the plain path the bridge replaces NEW+DUP+args, so the original call peaks two cells
+            // above the pushed arguments. The expression path outlines the whole allocation into the
+            // bridge and only pushes captured locals, so the verifier's own peak already bounds it.
+            if (!constructors.expressionCalls().contains(insn) && stackWords + 2 > caller.maxStack)
                 throw new Unsupported("integer VM stack exceeds declared maxStack at original constructor call");
             site = callBridge(constructor, Kind.STATIC_CALL);
         } else {

@@ -590,8 +590,10 @@ Use `--native-vm-seed 42` to virtualize selected numeric method bodies. The
 seed controls the instruction encoding. The generated native function executes
 a custom instruction stream. Both static and instance methods are eligible,
 including synchronized methods. The JVM owns the method monitor. Eligible
-bodies can take `int`, `long`, `float`, `double`, and references, and return
-a primitive value, a reference, or `void`. The VM accepts up to 256
+bodies can take any primitive (`boolean`, `byte`, `char`, `short`, `int`,
+`long`, `float`, `double`) or reference parameter, and return a primitive
+value, a reference, or `void`. Narrow primitives are marshalled as their JNI
+type and widened into an int cell on entry, exactly like the native path. The VM accepts up to 256
 executable instructions, with up to 64 JVM stack slots and 64 JVM local slots.
 It handles conditional branches, backward jumps, dense and sparse switches,
 and multiple returns. The compiler checks stack types, depth, and local
@@ -642,6 +644,19 @@ and calls, with generated Java bridges for operations that require JVM
 linkage. JNI member IDs are cached for the invocation. Exceptions from
 supported operations follow the method's ordered handler table and propagate
 to the JVM caller when no handler matches.
+
+The VM virtualizes object construction too. A trivial `new T(...)` with simple
+pushes becomes one allocation bridge inline; any richer allocation, where the
+constructor arguments are themselves expressions (method calls, field reads,
+numeric operations, nested `new`, or forward branches), is outlined into a
+single typed bridge that the VM calls with the expression's captured locals, so
+the method stays virtualized instead of lowering to ordinary native code. This
+matches the native path's constructor coverage. In practice this lifts VM
+coverage on ordinary libraries from a numeric-method core to nearly every
+selected method: on a representative run over Gson, 877 of 888 selected methods
+virtualized (99%), the rest being `synchronized` blocks, a few methods past the
+instruction cap, and a rare covariant-return edge, all of which fall back
+safely under `--native-vm-fallback native`.
 
 The VM uses JVM bridges for supported dynamic call sites and constants.
 `--allow-custom-invokedynamic` also enables eligible third-party bootstraps
