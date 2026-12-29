@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 
 final class TargetArchives {
-    private static final String RESOURCE_ROOT = "META-INF/native-obfuscator/";
+    private static final String RESOURCE_ROOT = "META-INF/";
     private static final String CHECKSUM = ".sha256";
     private static final Pattern RUNTIME = Pattern.compile("Runtime[0-9a-f]{32}");
     private static final Pattern REGISTRATION = Pattern.compile("registration/(0|[1-9][0-9]{0,8})\\.bin");

@@ -41,7 +41,8 @@ import static org.objectweb.asm.Opcodes.*;
 
 final class Protector {
     private static final String RUNTIME = Type.getInternalName(NativeRuntime.class);
-    private static final String RESOURCE = "META-INF/native-obfuscator/";
+    private static final String RESOURCE = "META-INF/";
+    private static final Pattern RESOURCE_NAMESPACE = Pattern.compile("^META-INF/Runtime[0-9a-f]{32}/");
     static final String VM_OPTIONS = "vm-options.sha256";
     static final String INTRINSIC_OPTIONS = "intrinsics-options.sha256";
 
@@ -239,9 +240,9 @@ final class Protector {
         var archiveLayout = ApplicationArchives.nativeLayout(original.entries().keySet());
         var outer = ClassPaths.remap(original.entries(), config.classPaths, config.applicationProfile);
         var files = archiveLayout.application(outer);
-        if (files.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE))
-                || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> name.startsWith(RESOURCE)))
-            throw new IOException("Input already uses the native-obfuscator resource namespace");
+        if (files.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find())
+                || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find()))
+            throw new IOException("Input already uses the generated runtime resource namespace");
         var exclusions = config.applicationProfile.nativeKeeps(files);
         var jvmCandidates = config.jvmTransforms.candidates(files, config.applicationProfile);
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());

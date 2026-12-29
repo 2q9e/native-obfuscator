@@ -50,11 +50,12 @@ import static org.objectweb.asm.Opcodes.INVOKESTATIC;
 
 final class Workflow {
     private static final Pattern NATIVE_LIBRARY = Pattern.compile(
-        "^META-INF/native-obfuscator/(Runtime[0-9a-f]{32})/"
+        "^META-INF/(Runtime[0-9a-f]{32})/"
             + "((?:x86_64|aarch64)-(?:linux|windows|macos))/"
             + "(libprotected\\.(?:so|dylib)|protected\\.dll)$");
     private static final Pattern REGISTRATION = Pattern.compile(
-        "^META-INF/native-obfuscator/(Runtime[0-9a-f]{32})/registration/(0|[1-9][0-9]*)\\.bin$");
+        "^META-INF/(Runtime[0-9a-f]{32})/registration/(0|[1-9][0-9]*)\\.bin$");
+    private static final Pattern RESOURCE_NAMESPACE = Pattern.compile("^META-INF/Runtime[0-9a-f]{32}/");
     private static final int REGISTRATION_LIMIT = 16 * 1024 * 1024;
 
     private Workflow() {}
@@ -204,7 +205,7 @@ final class Workflow {
                 List.of(), 0, List.of(), Set.of(), List.of("Staged JAR: " + failure.getMessage()), null, List.of());
         }
         var bundlePaths = stagedEntries.keySet().stream()
-            .filter(name -> name.startsWith("META-INF/native-obfuscator/") && name.endsWith("/" + NativeBundle.NAME))
+            .filter(name -> RESOURCE_NAMESPACE.matcher(name).find() && name.endsWith("/" + NativeBundle.NAME))
             .toList();
         if (bundlePaths.size() != (nativeBundle ? 1 : 0))
             errors.add("Unexpected native bundle count: " + bundlePaths.size());
@@ -363,7 +364,7 @@ final class Workflow {
 
             Matcher library = NATIVE_LIBRARY.matcher(entry.getKey());
             if (!library.matches()) {
-                if (entry.getKey().startsWith("META-INF/native-obfuscator/")
+                if (RESOURCE_NAMESPACE.matcher(entry.getKey()).find()
                     && (entry.getKey().endsWith(".so") || entry.getKey().endsWith(".dll")
                         || entry.getKey().endsWith(".dylib")))
                     errors.add("Unrecognized native library path: " + entry.getKey());
@@ -448,7 +449,7 @@ final class Workflow {
                 verifyRegistrations(stagedEntries, runtimeId, loader, addedNative,
                     registrationResources, nativeStringSeed, errors);
             }
-            String resourceRoot = "META-INF/native-obfuscator/" + runtimeId + "/";
+            String resourceRoot = "META-INF/" + runtimeId + "/";
             String vmOptionsPath = resourceRoot + Protector.VM_OPTIONS;
             if (!Arrays.equals(stagedEntries.get(vmOptionsPath), vmPolicy))
                 errors.add("Missing, unexpected or mismatched staged VM options");

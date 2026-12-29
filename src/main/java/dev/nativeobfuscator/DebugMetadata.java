@@ -44,7 +44,7 @@ final class DebugMetadata {
                 String lower = name.toLowerCase(Locale.ROOT);
                 if (lower.endsWith(".jar") || lower.endsWith(".zip"))
                     throw new IOException("Strict path cleanup requires nested archives to be handled separately");
-                if (lower.startsWith("meta-inf/synthetic-decoy--") || lower.startsWith("meta-inf/native-obfuscator/"))
+                if (lower.matches("meta-inf/runtime[0-9a-f]{32}/.*"))
                     throw new IOException("Run strict path cleanup on the input JAR before adding native libraries or decoys");
                 if (name.equalsIgnoreCase(MANIFEST_PATH)) bytes = stripManifestProvenance(bytes);
             }

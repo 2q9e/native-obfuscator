@@ -17,9 +17,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
 
 final class ReleaseAudit {
+    private static final Pattern RESOURCE_NAMESPACE = Pattern.compile("^META-INF/Runtime[0-9a-f]{32}/");
     private static final int MAX_RULE_BYTES = 64 * 1024;
     private static final int MAX_RULES = Long.SIZE;
     private static final int MAX_LITERAL_LENGTH = 512;
@@ -101,7 +103,7 @@ final class ReleaseAudit {
             } else if (nativeMatcher != null && isNative(name)) {
                 matched |= nativeMatcher.matches(bytes);
                 nativeLibraries++;
-            } else if (nativeMatcher != null && name.startsWith("META-INF/native-obfuscator/")
+            } else if (nativeMatcher != null && RESOURCE_NAMESPACE.matcher(name).find()
                     && name.endsWith("/" + NativeBundle.NAME)) {
                 Map<String, byte[]> libraries;
                 try {

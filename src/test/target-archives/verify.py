@@ -14,8 +14,8 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
-LIBRARY = re.compile(r"META-INF/native-obfuscator/Runtime[0-9a-f]{32}/([^/]+)/(libprotected\.(?:so|dylib)|protected\.dll)")
-BUNDLE = re.compile(r"META-INF/native-obfuscator/Runtime[0-9a-f]{32}/libraries\.zip")
+LIBRARY = re.compile(r"META-INF/Runtime[0-9a-f]{32}/([^/]+)/(libprotected\.(?:so|dylib)|protected\.dll)")
+BUNDLE = re.compile(r"META-INF/Runtime[0-9a-f]{32}/libraries\.zip")
 
 
 def run(*args, expected=0):

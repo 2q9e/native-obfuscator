@@ -350,7 +350,7 @@ public final class NativeRuntime {
 
     private static String resourceRoot() {
         String name = NativeRuntime.class.getName();
-        return new StringBuilder("/META-INF/native-obfuscator/")
+        return new StringBuilder("/META-INF/")
             .append(name, name.lastIndexOf('.') + 1, name.length()).append('/').toString();
     }
 

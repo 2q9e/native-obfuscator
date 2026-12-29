@@ -170,7 +170,7 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         staged = json.loads(run(tool, "harden", *native_options, "--output", native).splitlines()[-1])
         assert staged["verification"]["verifiedMethods"] == ["example/App#kernel()I"], staged
         run(tool, "verify", *native_options, "--staged", native)
-        resource_root = f"{root}/classes/META-INF/native-obfuscator/"
+        resource_root = f"{root}/classes/META-INF/"
         with ZipFile(native) as output:
             assert output.read(launcher) == (classes / launcher).read_bytes()
             assert output.getinfo(second_library).comment == unpack and output.read(second_library) == data

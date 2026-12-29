@@ -48,7 +48,7 @@ final class AnalysisNativeVerification {
                 continue;
             }
             String entry = librariesByTarget.get(targetKey);
-            String expectedEntry = "META-INF/native-obfuscator/" + runtimeId + "/" + target.key + "/" + target.file;
+            String expectedEntry = "META-INF/" + runtimeId + "/" + target.key + "/" + target.file;
             var helpers = expectedEntry.equals(entry)
                 ? verifyLibrary(nativeHelpers, target, entry, staged.get(entry), objdump)
                 : nativeHelpers.unavailable("staged library path does not match the expected runtime and target");

@@ -39,7 +39,7 @@ final class AnalysisVerification {
 
             @Override
             public void accept(String name, long expandedBytes) throws IOException {
-                String prefix = "META-INF/native-obfuscator/";
+                String prefix = "META-INF/";
                 if (!name.startsWith(prefix)) return;
                 int scopeEnd = name.indexOf('/', prefix.length());
                 if (scopeEnd < 0 || !name.startsWith(AnalysisManifest.PREFIX, scopeEnd + 1)) return;

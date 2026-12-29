@@ -15,7 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build"
-RESOURCE_ROOT = "META-INF/native-obfuscator/"
+RESOURCE_ROOT = "META-INF/"
 MANIFEST = "analysis/manifest.bin"
 MAX_SEED = "18446744073709551615"
 BALANCED = ["--analysis-resistance", "balanced", "--analysis-seed", MAX_SEED]

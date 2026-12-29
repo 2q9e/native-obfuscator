@@ -16,7 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build"
-RESOURCE_ROOT = "META-INF/native-obfuscator/"
+RESOURCE_ROOT = "META-INF/"
 TARGETS = {
     "x86_64-linux": ("libprotected.so", "elf64-x86-64"),
     "aarch64-linux": ("libprotected.so", "elf64-littleaarch64"),

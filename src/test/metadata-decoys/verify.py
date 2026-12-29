@@ -165,7 +165,7 @@ def checks(tool, work):
     altered = work / "altered.jar"
     native_files = entries(native)
     native_decoys = sorted(name for name in native_files.keys() - original_files.keys()
-                           if name.startswith("META-INF/") and not name.startswith("META-INF/native-obfuscator/"))
+                           if name.startswith("META-INF/") and not name.startswith("META-INF/Runtime"))
     assert len(native_decoys) == 160, native_decoys
     native_files[native_decoys[0]] = b"changed"
     write_jar(altered, native_files)

@@ -22,16 +22,16 @@ public final class MarkerWorkflowTest {
         var targets = new TreeSet<String>();
         String runtimeId = null;
         for (String name : staged.keySet()) {
-            if (name.startsWith("META-INF/native-obfuscator/") && (name.endsWith(".dll") || name.endsWith(".so"))) {
+            if (name.startsWith("META-INF/Runtime") && (name.endsWith(".dll") || name.endsWith(".so"))) {
                 String[] parts = name.split("/");
-                runtimeId = parts[2];
-                targets.add(parts[3]);
+                runtimeId = parts[1];
+                targets.add(parts[2]);
             }
         }
         require(runtimeId != null, "No generated runtime");
         Path unchanged = Path.of(args[1]);
         require(Workflow.verify(original, unchanged, expected, targets).structurallyValid(), "Base JAR invalid");
-        String markerPath = "META-INF/native-obfuscator/" + runtimeId + "/markers.txt";
+        String markerPath = "META-INF/" + runtimeId + "/markers.txt";
         var marked = new LinkedHashMap<>(staged);
         marked.put(markerPath, Protector.markers(runtimeId, 7, 123));
         Path candidate = work.resolve("marked.jar");

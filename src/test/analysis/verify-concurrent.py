@@ -56,7 +56,7 @@ def check_protection(report, jar, work):
         names = archive.namelist()
     manifest = "analysis/manifest.bin"
     manifests = [name for name in names
-                 if name.startswith("META-INF/native-obfuscator/") and name.endswith("/" + manifest)]
+                 if name.startswith("META-INF/Runtime") and name.endswith("/" + manifest)]
     if len(manifests) != 1:
         raise AssertionError(f"Expected one balanced runtime manifest: {manifests}")
     registration_root = manifests[0].removesuffix(manifest) + "registration/"
