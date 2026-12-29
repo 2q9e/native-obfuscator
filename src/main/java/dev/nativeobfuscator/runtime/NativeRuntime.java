@@ -137,6 +137,17 @@ public final class NativeRuntime {
                 if (posix != null) posix.setPermissions(PosixFilePermissions.fromString("r--------"));
                 verifyExtracted(file, expected);
                 System.load(file.toAbsolutePath().toString());
+                if (posix != null && kernelTool == null) {
+                    // On POSIX an unlinked library stays mapped for this process, so drop the
+                    // decrypted image from the filesystem the instant it is loaded. (Windows keeps
+                    // the loaded file locked, so it falls back to the delete-on-exit temp above.)
+                    try {
+                        Files.deleteIfExists(file);
+                        Files.deleteIfExists(directory);
+                    } catch (IOException transientCleanup) {
+                        // deleteOnExit remains registered as a fallback.
+                    }
+                }
             } catch (IOException | NoSuchAlgorithmException | LinkageError | RuntimeException failure) {
                 try {
                     Files.deleteIfExists(file);
@@ -154,7 +165,13 @@ public final class NativeRuntime {
     }
 
     private static Path extractionDirectory() throws IOException {
-        Path parent = Paths.get(System.getProperty("nativeobfuscator.integrity.directory", System.getProperty("java.io.tmpdir")));
+        String override = System.getProperty("nativeobfuscator.integrity.directory");
+        Path parent = override != null ? Paths.get(override) : Paths.get(System.getProperty("java.io.tmpdir"));
+        if (override == null && System.getProperty("os.name", "").equalsIgnoreCase("Linux")) {
+            // Prefer a RAM-backed tmpfs so the decrypted image never reaches persistent storage.
+            Path shm = Paths.get("/dev/shm");
+            if (Files.isDirectory(shm) && Files.isWritable(shm)) parent = shm;
+        }
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
             return Files.createTempDirectory(parent, "native-obfuscator-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
