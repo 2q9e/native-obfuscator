@@ -346,6 +346,51 @@ enum NativeTarget {
         return Files.readAllBytes(path);
     }
 
+    /**
+     * Compile the unencrypted bootstrap stub for this target. It carries only self-contained crypto
+     * and one JNI export, so it skips the LLVM protection passes and the anti-tamper seal the payload
+     * gets - a plain stripped shared library, cross-compiled by the same toolchain as the payload.
+     * Returns the linked bytes to be packaged in clear beside the encrypted payload.
+     */
+    byte[] compileBootstrap(Path workspace, Protector.Config config, String loaderInternalName)
+            throws IOException, InterruptedException {
+        Path directory = workspace.resolve(key);
+        Files.createDirectories(directory);
+        Path source = directory.resolve("bootstrap.c");
+        Files.writeString(source, BootstrapStub.source(loaderInternalName));
+        Path output = directory.resolve(BootstrapStub.binary(this));
+        Path headers = Path.of(System.getProperty("java.home"), "include");
+        if (!Files.isRegularFile(headers.resolve("jni.h")))
+            throw new IOException("Run the tool with a JDK containing include/jni.h");
+        Path platformHeaders = directory.resolve("jni_md.h");
+        if (!Files.isRegularFile(platformHeaders))
+            Files.writeString(platformHeaders, """
+                #ifndef NATIVE_OBFUSCATOR_JNI_MD_H
+                #define NATIVE_OBFUSCATOR_JNI_MD_H
+                #if defined(_WIN32)
+                #define JNIEXPORT __declspec(dllexport)
+                #define JNIIMPORT __declspec(dllimport)
+                #define JNICALL
+                #else
+                #define JNIEXPORT __attribute__((visibility("default")))
+                #define JNIIMPORT
+                #define JNICALL
+                #endif
+                typedef int jint;
+                typedef long long jlong;
+                typedef signed char jbyte;
+                #endif
+                """);
+        int timeout = config.nativeLimits().timeoutSeconds();
+        boolean linux = key.endsWith("-linux");
+        MacToolchain mac = macos() ? macToolchain(config, directory, timeout) : null;
+        var flags = new ArrayList<>(List.of("-std=c11", "-Os", "-ffp-contract=off", "-fno-fast-math",
+            "-fvisibility=hidden", "-I", headers.toString(), "-I", directory.toString()));
+        if (linux) flags.add("-fPIC");
+        link(config, source, output, flags, linux, mac, null);
+        return readLibrary(output, config.nativeLimits().maxLibraryBytes());
+    }
+
     private MacToolchain macToolchain(Protector.Config config, Path directory, int timeout)
             throws IOException, InterruptedException {
         if (config.zig() == null) {

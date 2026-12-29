@@ -509,6 +509,19 @@ limited to 1 MiB and must omit document type declarations.
   self-contained build byte for byte. The staged `verify`/`apply` path does not yet
   take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
   `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
+- With `--native-payload-seed`, the key derivation and decryption no longer run in the Java
+  loader. The build ships a small, stripped, **unencrypted** native bootstrap stub
+  (`bootstrap.dll` / `libbootstrap.so` / `libbootstrap.dylib`) beside the payload; the loader
+  loads it and hands it the stored blob and key material, and the stub derives the key,
+  authenticates the container and decrypts, all in compiled machine code. The loader itself no
+  longer contains the SHA-512 key derivation or the counter-mode decryption, so that logic has no
+  readable-bytecode form to lift and replay — recovering it means reverse-engineering the stub.
+  The container is authenticated encrypt-then-MAC: a `bootstrap.dll`-side `HMAC-SHA256` tag over
+  the ciphertext (keyed by an independent SHA-512 derivation, stored as `protected.*.mac`) is
+  verified before any decryption, so a tampered payload is rejected before it becomes a runnable
+  image. The stub ships in clear (it is the one thing that must), so this raises recovery to
+  native reverse-engineering; it is not a wall, and only `--native-key-password` removes a key
+  input from the artifact outright. Inert without `--native-payload-seed` (plain builds ship no stub).
 - The CLI uses [RFC 8439 ChaCha20](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3)
   through Java's cryptography provider. SHA-512 derives the per-site key and nonce
   from the seed, full method identity, generated symbol, instruction index, and

@@ -61,6 +61,13 @@ public final class NativeRuntime {
 
     private static native void installStringShare0(byte[] share, byte[] digest);
 
+    // Implemented by the unencrypted bootstrap stub (loaded from the same target directory). It derives
+    // the payload key, authenticates the ciphertext (encrypt-then-MAC) and decrypts it into the direct
+    // output buffer, entirely in native code - so the key derivation has no readable-bytecode form here
+    // to replay. Throws UnsatisfiedLinkError (failing closed) on bad material or a failed MAC.
+    private static native void bootstrap0(byte[] ciphertext, byte[] maskedSeed, byte[] loaderHash,
+        byte[] passphrase, byte[] macTag, String targetKey, java.nio.ByteBuffer out);
+
     private static void installStringShare() {
         String path = resourceRoot().concat("string-material.bin");
         try (InputStream input = NativeRuntime.class.getResourceAsStream(path)) {
@@ -119,7 +126,9 @@ public final class NativeRuntime {
             directory.toFile().deleteOnExit();
             Path file = directory.resolve(binary);
             try {
-                byte[] decrypted = decryptedPayload(libraryPath, targetPath, machine + "-" + platform);
+                String stubResource = resourceRoot().concat(machine).concat("-").concat(platform)
+                    .concat("/").concat(binary.replace("protected", "bootstrap"));
+                byte[] decrypted = decryptedPayload(directory, stubResource, libraryPath, targetPath, machine + "-" + platform);
                 try (OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
                     if (decrypted != null) {
@@ -263,24 +272,57 @@ public final class NativeRuntime {
     // library and the caller should stream it straight from the resource. The returned buffer is the
     // sole heap copy of the plaintext; the caller writes it out and zeroes it immediately so a heap
     // dump taken after extraction cannot recover the payload from a lingering, GC-pending array.
-    private static byte[] decryptedPayload(String path, String target, String targetKey) throws IOException {
+    private static byte[] decryptedPayload(Path directory, String stubResource, String path, String target,
+            String targetKey) throws IOException {
         byte[] masked = payloadSeed();
         if (masked == null) return null;
+        // Load the unencrypted stub, then let it unmask the seed, derive the key, verify the MAC and
+        // decrypt - all in native code. The key never crosses back into the JVM.
+        loadBootstrapStub(directory, stubResource);
         byte[] loaderHash = loaderHash();
-        byte[] seed = new byte[masked.length];
-        for (int i = 0; i < seed.length; i++) seed[i] = (byte) (masked[i] ^ loaderHash[i]);
-        Arrays.fill(masked, (byte) 0);
-        byte[] key = payloadKey(seed, loaderHash, targetKey);
-        Arrays.fill(seed, (byte) 0);
+        byte[] passphrase = passphraseMaterial();
+        byte[] macTag = payloadMac(path);
+        byte[] data;
+        try (InputStream stream = library(path, target)) {
+            data = drain(stream);
+        }
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocateDirect(data.length);
         try {
-            byte[] data;
-            try (InputStream stream = library(path, target)) {
-                data = drain(stream);
-            }
-            decrypt(data, key);
-            return data;
+            bootstrap0(data, masked, loaderHash, passphrase, macTag, targetKey, out);
+            byte[] plaintext = new byte[data.length];
+            out.get(plaintext);
+            return plaintext;
         } finally {
-            Arrays.fill(key, (byte) 0);
+            Arrays.fill(masked, (byte) 0);
+            Arrays.fill(data, (byte) 0);
+            if (passphrase != null) Arrays.fill(passphrase, (byte) 0);
+            out.clear();                                 // wipe the off-heap plaintext copy
+            while (out.hasRemaining()) out.put((byte) 0);
+        }
+    }
+
+    // Extract the unencrypted bootstrap stub next to the payload and load it, so its native bootstrap0
+    // resolves before the first call. The stub is not secret (it is the one thing that must ship in
+    // clear), so it is not decrypted or checksummed here; its integrity is not a cryptographic boundary.
+    private static void loadBootstrapStub(Path directory, String resourcePath) throws IOException {
+        String name = resourcePath.substring(resourcePath.lastIndexOf('/') + 1);
+        Path file = directory.resolve(name);
+        try (InputStream input = resource(resourcePath)) {
+            byte[] bytes = drain(input);
+            try (OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE)) {
+                output.write(bytes);
+            }
+        }
+        file.toFile().deleteOnExit();
+        System.load(file.toAbsolutePath().toString());
+    }
+
+    private static byte[] payloadMac(String path) throws IOException {
+        try (InputStream input = resource(path.concat(".mac"))) {
+            byte[] tag = readUpTo(input, 33);
+            if (tag.length != 32) throw new IOException("Invalid native payload MAC length");
+            return tag;
         }
     }
 
@@ -374,48 +416,12 @@ public final class NativeRuntime {
         return new String(data, StandardCharsets.UTF_8);
     }
 
-    // Reverses dev.nativeobfuscator.PayloadCipher#apply: XOR with the SHA-256 counter-mode keystream
-    // (block i is SHA-256(key || littleEndian(i)), 32 bytes each). Its own inverse.
-    private static void decrypt(byte[] data, byte[] key) throws IOException {
-        try {
-            MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            byte[] counter = new byte[8];
-            long block = 0;
-            for (int offset = 0; offset < data.length; offset += 32, block++) {
-                for (int i = 0; i < 8; i++) counter[i] = (byte) (block >>> (8 * i));
-                sha.update(key);
-                sha.update(counter);
-                byte[] keystream = sha.digest();
-                int span = Math.min(32, data.length - offset);
-                for (int i = 0; i < span; i++) data[offset + i] ^= keystream[i];
-            }
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IOException("SHA-256 unavailable for payload decryption", failure);
-        }
-    }
-
     private static byte[] payloadSeed() throws IOException {
         try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("layout.bin"))) {
             if (input == null) return null;
             byte[] seed = readUpTo(input, 9);
             if (seed.length != 8) throw new IOException("Invalid native payload resource length");
             return seed;
-        }
-    }
-
-    // Must match dev.nativeobfuscator.PayloadCipher#key: SHA-512(label || seed || loaderHash || target key).
-    private static byte[] payloadKey(byte[] seed, byte[] loaderHash, String targetKey) throws IOException {
-        try {
-            MessageDigest derivation = MessageDigest.getInstance("SHA-512");
-            derivation.update("Native Obfuscator payload v2\0".getBytes(StandardCharsets.US_ASCII));
-            derivation.update(seed);
-            derivation.update(loaderHash);
-            byte[] passphrase = passphraseMaterial();    // external secret, when the build bound one
-            if (passphrase != null) derivation.update(passphrase);
-            byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
-            return Arrays.copyOf(digest, 32);
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IOException("Cannot derive native payload key: " + failure.getMessage(), failure);
         }
     }
 

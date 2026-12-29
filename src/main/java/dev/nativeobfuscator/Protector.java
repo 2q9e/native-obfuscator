@@ -584,6 +584,15 @@ final class Protector {
                 if (config.nativeBundle) bundled.put(target, stored);
                 else packaged.put(base, stored);
                 packaged.put(base + ".sha256", checksum);
+                if (config.nativePayloadSeed != null) {
+                    // The unencrypted bootstrap stub derives the key and decrypts the payload in native
+                    // code, so that logic has no readable-bytecode form to replay; it authenticates the
+                    // ciphertext (encrypt-then-MAC) before decrypting. Shipped in clear beside the payload.
+                    packaged.put(base + ".mac", BootstrapStub.macTag(config.nativePayloadSeed, payloadLoaderHash,
+                        target.key, LoaderObfuscation.passphraseMaterial(config.nativeKeyPassword), stored));
+                    packaged.put(RESOURCE + id + "/" + target.key + "/" + BootstrapStub.binary(target),
+                        target.compileBootstrap(workspace, config, loader));
+                }
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
             if (config.nativePayloadSeed != null)
