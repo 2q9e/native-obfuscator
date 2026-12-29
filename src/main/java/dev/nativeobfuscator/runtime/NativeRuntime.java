@@ -1,6 +1,5 @@
 package dev.nativeobfuscator.runtime;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -120,15 +119,28 @@ public final class NativeRuntime {
             directory.toFile().deleteOnExit();
             Path file = directory.resolve(binary);
             try {
-                try (InputStream input = openLibrary(libraryPath, targetPath, machine + "-" + platform);
-                     OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
+                byte[] decrypted = decryptedPayload(libraryPath, targetPath, machine + "-" + platform);
+                try (OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
-                    byte[] buffer = new byte[16384];
-                    long total = 0;
-                    for (int read; (read = input.read(buffer)) != -1;) {
-                        total += read;
-                        if (total > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
-                        output.write(buffer, 0, read);
+                    if (decrypted != null) {
+                        try {
+                            if (decrypted.length > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
+                            output.write(decrypted);
+                        } finally {
+                            // Zero the plaintext image the instant it is on disk: it must not survive on
+                            // the heap, where a dump of the running JVM could otherwise recover it.
+                            Arrays.fill(decrypted, (byte) 0);
+                        }
+                    } else {
+                        try (InputStream input = library(libraryPath, targetPath)) {
+                            byte[] buffer = new byte[16384];
+                            long total = 0;
+                            for (int read; (read = input.read(buffer)) != -1;) {
+                                total += read;
+                                if (total > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
+                                output.write(buffer, 0, read);
+                            }
+                        }
                     }
                 }
                 file.toFile().deleteOnExit();
@@ -247,9 +259,13 @@ public final class NativeRuntime {
     // image. The seed is masked with this loader's own class hash and the key is bound to that same
     // hash, so tampering with the loader yields the wrong key and the payload decrypts to garbage.
     // Absent the seed resource the payload is the plain image and nothing is decrypted.
-    private static InputStream openLibrary(String path, String target, String targetKey) throws IOException {
+    // Returns the decrypted payload image, or null when the archive carries a plain (unencrypted)
+    // library and the caller should stream it straight from the resource. The returned buffer is the
+    // sole heap copy of the plaintext; the caller writes it out and zeroes it immediately so a heap
+    // dump taken after extraction cannot recover the payload from a lingering, GC-pending array.
+    private static byte[] decryptedPayload(String path, String target, String targetKey) throws IOException {
         byte[] masked = payloadSeed();
-        if (masked == null) return library(path, target);
+        if (masked == null) return null;
         byte[] loaderHash = loaderHash();
         byte[] seed = new byte[masked.length];
         for (int i = 0; i < seed.length; i++) seed[i] = (byte) (masked[i] ^ loaderHash[i]);
@@ -262,7 +278,7 @@ public final class NativeRuntime {
                 data = drain(stream);
             }
             decrypt(data, key);
-            return new ByteArrayInputStream(data);
+            return data;
         } finally {
             Arrays.fill(key, (byte) 0);
         }
