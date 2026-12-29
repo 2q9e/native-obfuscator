@@ -257,11 +257,12 @@ with tempfile.TemporaryDirectory(prefix="native-obfuscator-integer-vm-") as dire
             assert staged_lazy.read_bytes() == replica.read_bytes()
 
     rotate = "--native-vm-rotate-dispatch"
+    no_rotate = "--native-vm-no-rotate-dispatch"
     lazy = "--native-vm-lazy-decrypt"
     missing_seed = run(tool, "analyze", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
                        rotate, expected=2)
     assert "requires --native-vm-seed" in missing_seed.stderr
-    expect_vm_policy_mismatch(stage, *common, rotate)
+    expect_vm_policy_mismatch(stage, *common, no_rotate)
 
     # Exercise long loops, backward exception handlers and simultaneous calls to one interpreter.
     run(jdk / "javac", "--release", "21", "-cp", classpath, "-d", work,
@@ -339,7 +340,7 @@ public final class VmRotationFixture {
             run(tool, "verify", *flags, "--staged", rotated)
             result = run(jdk / "java", *native_opts, "-jar", rotated, "native")
             assert result.stdout == rotation_baseline and "WARNING" not in result.stderr, (mode, encryption, result)
-            expect_vm_policy_mismatch(rotated, *options, *encryption)
+            expect_vm_policy_mismatch(rotated, *options, *encryption, no_rotate)
             if encryption:
                 expect_vm_policy_mismatch(rotated, *options, rotate)
             if mode == "dual":
@@ -353,11 +354,15 @@ public final class VmRotationFixture {
         includes = [part for method in sorted(selected) for part in ("--include", method)]
         emit = [tool, "protect", "--input", original, *includes, "--max-jvm-bridge-instructions", "0",
                 "--target", target, "--emit-c", "--output", emitted]
-        run(*emit, "--native-vm-seed", seed)
+        run(*emit, "--native-vm-seed", seed, no_rotate)
         tables = instruction_tables(emitted)
         assert len(tables) == len(selected), "generated C is missing a VM instruction table"
         source = emitted.read_text(encoding="utf-8")
+        # The opt-out path keeps the plain switch and no chunk cipher; rotating dispatch is the default.
         assert "vm_program_chunk" not in source and "vm_dispatch_targets" not in source
+        run(*emit, "--native-vm-seed", seed)
+        assert "vm_dispatch_targets" in emitted.read_text(encoding="utf-8"), \
+            "rotating, decoy-seeded dispatch must be the VM default"
         lazy_c = work / "vm-lazy.c"
         run(tool, "protect", "--input", original, "--include", "VirtualFixture#vmLoop(II)I",
             "--target", target, "--emit-c", "--output", lazy_c, "--native-vm-seed", seed,

@@ -156,7 +156,8 @@ final class ProtectionOptions {
         Long payloadSeed = ConfigOptions.unsignedOption(options, "--native-payload-seed");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
-        boolean vmRotateDispatch = options.containsKey("--native-vm-rotate-dispatch");
+        boolean rotateExplicitOn = options.containsKey("--native-vm-rotate-dispatch");
+        boolean rotateExplicitOff = options.containsKey("--native-vm-no-rotate-dispatch");
         int vmRatio = percentage(options.getOrDefault("--native-vm-ratio", "100"), "--native-vm-ratio");
         String registerRatioOption = options.get("--native-vm-register-ratio");
         Integer vmRegisterRatio = registerRatioOption == null ? null
@@ -173,8 +174,13 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("VM mode, fallback, ratio and filters require --native-vm-seed");
         if (vmSeed == null && vmLazyDecrypt)
             throw new IllegalArgumentException("--native-vm-lazy-decrypt requires --native-vm-seed");
-        if (vmSeed == null && vmRotateDispatch)
+        if (rotateExplicitOn && rotateExplicitOff)
+            throw new IllegalArgumentException("--native-vm-rotate-dispatch and --native-vm-no-rotate-dispatch cannot be combined");
+        if (vmSeed == null && (rotateExplicitOn || rotateExplicitOff))
             throw new IllegalArgumentException("--native-vm-rotate-dispatch requires --native-vm-seed");
+        // Rotating, decoy-seeded dispatch is the default whenever the VM runs; the plain switch is
+        // opt-in via --native-vm-no-rotate-dispatch (lower runtime overhead, more portable C).
+        boolean vmRotateDispatch = vmSeed != null && !rotateExplicitOff;
         if (vmRegisterRatio != null && options.containsKey("--native-vm-mode"))
             throw new IllegalArgumentException("--native-vm-register-ratio cannot be combined with --native-vm-mode");
         var vmMode = VmRouting.parseMode(options.getOrDefault("--native-vm-mode", "stack"), "--native-vm-mode");

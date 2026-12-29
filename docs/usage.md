@@ -617,9 +617,13 @@ With `--native-vm-mode dual`, each method has both implementations and alternate
 between them using a thread-safe counter. Measure size and throughput on your
 own workload before choosing a mode.
 
-Use `--native-vm-rotate-dispatch` (`native.vmRotateDispatch` in JSON) with
-`--native-vm-seed` to give each invocation its own handler table. The generated
-dispatcher swaps handler slots at entry and repeatedly as it runs. The interval
+Rotating dispatch is the VM default: whenever `--native-vm-seed` is set, each
+invocation gets its own computed-jump handler table seeded with decoy handlers,
+rather than a plain `switch`. Pass `--native-vm-no-rotate-dispatch`
+(`native.vmRotateDispatch: false` in JSON) to fall back to the plain switch,
+which emits lower-overhead and more portable C; `--native-vm-rotate-dispatch`
+still names the default explicitly and the two flags cannot be combined. The
+generated dispatcher swaps handler slots at entry and repeatedly as it runs. The interval
 between swaps is not a fixed period: it is re-derived from the per-call random
 state at each swap (a value in roughly the 9–40 dispatch range), so the table
 mutates on a moving stride rather than a constant one a static or dynamic reader

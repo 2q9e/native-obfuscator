@@ -96,7 +96,7 @@ public final class Main {
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-lazy-decrypt    Encrypt VM words and decode only the current instruction chunk.
-                --native-vm-rotate-dispatch Shuffle the VM handler table during each invocation.
+                --native-vm-no-rotate-dispatch  Use a plain dispatch switch; the rotating, decoy-seeded handler table is the VM default.
                 --native-vm-fallback MODE policy (default) or native for methods outside the VM subset.
                 --native-vm-include GLOB, --native-vm-exclude GLOB  Filter selected methods for the VM. Repeatable.
                 --native-vm-include-annotation NAME, --native-vm-exclude-annotation NAME

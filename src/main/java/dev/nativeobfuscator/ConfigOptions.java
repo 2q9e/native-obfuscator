@@ -135,7 +135,8 @@ final class ConfigOptions {
         value("native", Scope.COVERAGE, "native-layout", "native-string-seed", "native-vm-seed", "native-vm-mode", "native-vm-fallback",
             "native-vm-ratio", "native-vm-register-ratio", "native-vm-dual-ratio", "native-intrinsics",
             "native-vm-include-annotation", "native-vm-exclude-annotation", "native-vm-annotation-match");
-        options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt", "native-vm-rotate-dispatch");
+        options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt", "native-vm-rotate-dispatch",
+            "native-vm-no-rotate-dispatch");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
             "native-anti-debug-seed", "native-anti-vm-seed", "native-anti-dump-seed", "native-payload-seed",
             "max-native-bytes", "native-timeout-seconds", "native-retries");
