@@ -125,12 +125,23 @@ def checks(tool, work):
     assert "Synthetic" not in source[1] and "Decoy" not in source[1], source[1]
     resources = sorted(decorated_files.keys() - original_files.keys() - {alias_entry})
     assert len(resources) == 128, resources
+    # Old greppable family: META-INF/<word>-<word>.<10 hex>.<ext>. No decoy may match it any more.
+    legacy = re.compile(
+        r"META-INF/[a-z]+-[a-z]+\.[0-9a-f]{10}(?:-[0-9a-z]+)?\.(?:properties|cfg|json|index|bin|dat|list|meta)")
+    families = set()
     for path in resources:
-        assert re.fullmatch(
-            r"META-INF/[a-z]+-[a-z]+\.[0-9a-f]{10}(?:-[0-9a-z]+)?\.(?:properties|cfg|json|index|bin|dat|list|meta)",
-            path), path
+        tail = path.removeprefix("META-INF/")
+        assert path.startswith("META-INF/") and not path.startswith("META-INF/Runtime"), path
+        assert not legacy.fullmatch(path), f"decoy still matches the old shape: {path}"
         assert "synthetic" not in path and "decoy" not in path, path
-        assert 15 <= len(path.removeprefix("META-INF/")) <= 192, path
+        assert ".." not in path and not path.endswith("/"), path
+        assert 15 <= len(tail) <= 192, path
+        if tail.startswith(("services/", "maven/", "native-image/", "spring/")):
+            families.add(tail.split("/", 1)[0])
+        else:
+            families.add(tail.rsplit(".", 1)[-1].rstrip("0123456789_"))
+    # A realistic archive carries many resource shapes, not one. Require real variety.
+    assert len(families) >= 5, f"decoys are not diverse enough: {sorted(families)}"
     assert all(0 < len(decorated_files[path]) <= 512 for path in resources)
     assert run(*jvm, decorated) == baseline
     run(tool, "verify-jvm", *common, "--staged", decorated)

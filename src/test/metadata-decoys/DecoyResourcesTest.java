@@ -10,16 +10,21 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 public final class DecoyResourcesTest {
     private static final long SEED = 0x12345678abcdefL;
-    private static final Pattern RESOURCE_PATH = Pattern.compile(
+    // The decoys must NOT be one greppable family any more: this is the old fixed shape, and no
+    // generated path may match it.
+    private static final Pattern LEGACY_SHAPE = Pattern.compile(
         "META-INF/[a-z]+-[a-z]+\\.[0-9a-f]{10}(?:-[0-9a-z]+)?\\.(?:properties|cfg|json|index|bin|dat|list|meta)");
+    private static final Pattern ASCII_PATH = Pattern.compile("[0-9A-Za-z./_-]+");
 
     public static void main(String[] args) throws Exception {
         checkEmptyAndBounds();
         checkDeterministicBoundedResources();
+        checkHeterogeneity();
         checkFileAndDirectoryCollisions();
         System.out.println("Resource decoy checks passed");
     }
@@ -62,6 +67,45 @@ public final class DecoyResourcesTest {
         check(changedForSeed, "Changing the seed did not change any payload");
     }
 
+    /** The population must span many resource shapes, come from few coherent vendors, and never
+     *  collapse back to the old single greppable family. */
+    private static void checkHeterogeneity() throws Exception {
+        Map<String, byte[]> decoys = DecoyResources.generate(Set.of(), SEED, DecoyResources.MAX_COUNT);
+        var families = new HashSet<String>();
+        var vendors = new TreeSet<String>();
+        for (String path : decoys.keySet()) {
+            check(!LEGACY_SHAPE.matcher(path).matches(), "Decoy still matches the old greppable shape: " + path);
+            families.add(family(path));
+            vendors.add(vendor(path));
+        }
+        check(families.size() >= 5, "Decoys are not diverse enough: only families " + families);
+        // Coherent dependency set, not a hundred unrelated fake vendors: the reverse-domain roots
+        // seen across every path stay bounded by the per-build library count.
+        check(vendors.size() <= 24, "Decoys reference too many distinct vendors to look coherent: " + vendors.size());
+        check(vendors.size() >= 2, "Decoys all share one vendor: " + vendors);
+    }
+
+    private static String family(String path) {
+        String tail = path.substring("META-INF/".length());
+        if (tail.startsWith("services/")) return "services";
+        if (tail.startsWith("maven/")) return "maven";
+        if (tail.startsWith("native-image/")) return "native-image";
+        if (tail.startsWith("spring/")) return "spring";
+        int dot = tail.lastIndexOf('.');
+        return dot < 0 ? "none" : tail.substring(dot + 1).replaceAll("[0-9_]+$", "");
+    }
+
+    /** The reverse-domain "tld.org" root a path is built around, for the coherence check. */
+    private static String vendor(String path) {
+        String tail = path.substring("META-INF/".length());
+        for (String prefix : new String[]{"services/", "spring/"})
+            if (tail.startsWith(prefix)) tail = tail.substring(prefix.length());
+        if (tail.startsWith("maven/")) tail = tail.substring("maven/".length());
+        if (tail.startsWith("native-image/")) tail = tail.substring("native-image/".length());
+        String[] parts = tail.split("[./]");
+        return parts.length >= 2 ? parts[0] + '.' + parts[1] : tail;
+    }
+
     private static void checkFileAndDirectoryCollisions() throws Exception {
         var original = DecoyResources.generate(Set.of(), SEED, 1).entrySet().iterator().next();
         String candidate = original.getKey();
@@ -88,11 +132,14 @@ public final class DecoyResourcesTest {
     }
 
     private static void checkPath(String path) {
-        check(RESOURCE_PATH.matcher(path).matches(), "Resource path is not in the expected form");
+        check(path.startsWith("META-INF/"), "Resource path is not under META-INF: " + path);
+        check(!path.startsWith("META-INF/Runtime"), "Resource path collides with the runtime namespace: " + path);
+        check(ASCII_PATH.matcher(path).matches(), "Resource path has unexpected characters: " + path);
+        check(!path.contains("..") && !path.endsWith("/"), "Resource path is not a plain file path: " + path);
         check(!path.contains("synthetic") && !path.contains("decoy"),
             "Resource path still carries a fixed signature token");
         int filenameLength = path.length() - "META-INF/".length();
-        check(filenameLength >= 15 && filenameLength <= 192, "Resource filename length is out of bounds");
+        check(filenameLength >= 15 && filenameLength <= 192, "Resource filename length is out of bounds: " + path);
     }
 
     private static void expectIllegalArgument(Operation operation) throws Exception {
