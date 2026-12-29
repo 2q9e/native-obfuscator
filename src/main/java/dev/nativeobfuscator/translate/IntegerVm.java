@@ -138,16 +138,53 @@ public final class IntegerVm {
     }
     private record RegisterProgram(List<RegisterInstruction> instructions, List<SwitchTable> switches,
                                    List<Long> constants, VmExceptions exceptions) {}
-    private record WordEncoding(int headerSlot, int base, int step, int operandMask, VmProgramCipher cipher) {
+    /**
+     * Encodes the per-instruction header and operand words. The decode key for an instruction is a
+     * running fold over every prior encoded word of the program (a self-verifying chain), not the old
+     * closed-form {@code base + step*pc}. That removes any per-{@code pc} formula an analyst could
+     * solve offline to strip the whole table at once, and it makes the program tamper-evident: altering
+     * one virtual instruction changes the chain from that point on, so every later instruction in the
+     * method decodes to garbage. The key stays a pure function of {@code pc} (and the fixed table), so
+     * it is identical however control flow reaches an instruction -- correct at every branch and join.
+     * The chunk cipher ({@code --native-vm-lazy-decrypt}) keeps its own ChaCha scheme; the chain and
+     * the cipher are mutually exclusive on a method, so the two never interleave.
+     */
+    private static final class WordEncoding {
+        private final int headerSlot;
+        private final int base;
+        private final int step;
+        private final int operandMask;
+        private final VmProgramCipher cipher;
+        private final boolean chained;
+        private int chain;
+
+        private WordEncoding(int headerSlot, int base, int step, int operandMask, VmProgramCipher cipher) {
+            this.headerSlot = headerSlot;
+            this.base = base;
+            this.step = step;
+            this.operandMask = operandMask;
+            this.cipher = cipher;
+            this.chained = cipher == null;
+            this.chain = base;
+        }
+
         static WordEncoding forMethod(long seed, String symbol, boolean lazyDecrypt, int instructions) {
             var random = new SplittableRandom(seed ^ symbol.hashCode() ^ 0x6f381c2b49ad0275L);
             var cipher = lazyDecrypt ? new VmProgramCipher(seed, symbol, instructions) : null;
             return new WordEncoding(random.nextInt(2), random.nextInt(), random.nextInt() | 1, random.nextInt(), cipher);
         }
 
+        // Folds one stored instruction into the running key. Must match the C precompute in appendKeySetup
+        // bit for bit: Java int and uint32_t arithmetic both wrap at 32 bits, >>> matches an unsigned >>.
+        private static int mix(int chain, int first, int second) {
+            int t = Integer.rotateLeft(chain ^ first, 7);
+            int c = t * 0x9E3779B1 + second;
+            return c ^ (c >>> 15);
+        }
+
         void appendRow(StringBuilder code, int pc, int header, int operand) {
             // Java int and the generated uint32_t arithmetic both wrap at 32 bits.
-            int key = base + step * pc;
+            int key = chained ? chain : base + step * pc;
             int encodedHeader = header ^ key;
             int encodedOperand = operand ^ Integer.rotateLeft(key, 13) ^ operandMask;
             int first = headerSlot == 0 ? encodedHeader : encodedOperand;
@@ -156,6 +193,8 @@ public final class IntegerVm {
                 first = cipher.word(pc, 0, first);
                 second = cipher.word(pc, 1, second);
             }
+            // Advance the chain over the words exactly as written, so the interpreter rebuilds the same key.
+            if (chained) chain = mix(chain, first, second);
             code.append("        {").append(cUnsigned(first)).append(", ").append(cUnsigned(second)).append("},\n");
         }
 
@@ -165,10 +204,27 @@ public final class IntegerVm {
             VmProgramCipher.appendLocals(code);
         }
 
+        // Rebuilds the per-instruction key chain from the stored program once per call, before dispatch.
+        void appendKeySetup(StringBuilder code, String table) {
+            if (!chained) return;
+            String count = "sizeof " + table + " / sizeof " + table + "[0]";
+            code.append("    uint32_t vm_key[").append(count).append("];\n")
+                .append("    { uint32_t vm_chain = ").append(cUnsigned(base)).append(";\n")
+                .append("      for (unsigned vi = 0; vi < ").append(count).append("; vi++) {\n")
+                .append("        vm_key[vi] = vm_chain;\n")
+                .append("        uint32_t vm_f = ").append(table).append("[vi][0], vm_s = ").append(table).append("[vi][1];\n")
+                .append("        uint32_t vm_t = vm_chain ^ vm_f; vm_t = (vm_t << 7) | (vm_t >> 25);\n")
+                .append("        vm_chain = vm_t * UINT32_C(2654435761) + vm_s; vm_chain ^= vm_chain >> 15;\n")
+                .append("      } }\n");
+        }
+
         void appendKey(StringBuilder code) {
             if (cipher != null) VmProgramCipher.appendChunk(code);
-            code.append("        uint32_t key = ").append(cUnsigned(base))
-                .append(" + (uint32_t)pc * ").append(cUnsigned(step)).append(";\n");
+            if (chained)
+                code.append("        uint32_t key = vm_key[pc];\n");
+            else
+                code.append("        uint32_t key = ").append(cUnsigned(base))
+                    .append(" + (uint32_t)pc * ").append(cUnsigned(step)).append(";\n");
         }
 
         String header() { return encodedWord(headerSlot) + " ^ key"; }
@@ -1077,6 +1133,7 @@ public final class IntegerVm {
             local += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
+        encoding.appendKeySetup(code, "register_program");
         code.append(decoy(mba, 0, false)).append(decoy(mba, 1, false));
         code.append("""
                 for (unsigned pc = 0; pc < sizeof register_program / sizeof register_program[0];) {
@@ -1265,6 +1322,7 @@ public final class IntegerVm {
             slot += argument.getSize();
         }
         handlerDispatch.appendLocals(code);
+        encoding.appendKeySetup(code, "program");
         code.append(decoy(mba, 0, false)).append(decoy(mba, 1, false));
         code.append("""
                 unsigned sp = 0;
