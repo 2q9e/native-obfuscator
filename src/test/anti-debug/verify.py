@@ -186,6 +186,14 @@ def main():
         for technique in ("1u << 31", "0x40000000u", "VMwareVMware", "KVMKVMKVM", "XenVMMXenVMM",
                           "/sys/class/dmi/id/sys_vendor", "Virtual Machine", "/dev/vboxguest"):
             assert technique in vsrc, f"missing {technique} VM detection"
+        # Microsoft's hypervisor runs the OS itself on bare-metal Windows (Hyper-V, VBS, WSL2,
+        # Credential Guard), so the hypervisor-present bit and the "Microsoft Hv" vendor must not on
+        # their own be scored as a guest, or the detector aborts on most real Windows hosts. The
+        # emit must distinguish the Hyper-V root partition (CreatePartitions privilege, CPUID leaf
+        # 0x40000003) from a guest child partition, and must still recognize Microsoft Hv.
+        assert "0x40000003u" in vsrc, "Hyper-V root/guest partition discriminator missing"
+        assert "Microsoft Hv" in vsrc, "Microsoft Hv vendor no longer recognized"
+        assert '"Microsoft Hv", "TCGTCGTCGTCG"' not in vsrc, "Microsoft Hv wrongly grouped with unconditional foreign-VMM signatures"
         assert "__NAME_VM_BLOCK__" not in vsrc and "NAME_vm" not in vsrc, "unsubstituted token leaked into the VM block"
 
         # Anti-vm requires anti-debug: it shares the enforcer, the kill path and the seal.

@@ -407,9 +407,20 @@ limited to 1 MiB and must omit document type declarations.
   independent signals into a conservative score; a clean bare-metal host scores
   zero and is never aborted. On x86-64 it checks the CPUID hypervisor-present bit
   (leaf 1), the hypervisor vendor leaf `0x40000000` (VMware, KVM, VirtualBox, Xen,
-  Hyper-V, QEMU/TCG, bhyve, Parallels), the CPU brand string, and CPUID VM-exit
+  QEMU/TCG, bhyve, Parallels, ACRN), the CPU brand string, and CPUID VM-exit
   timing — CPUID always traps under hardware virtualization, so its latency far
-  exceeds a non-trapping RDTSC baseline. The timing check is the signal the
+  exceeds a non-trapping RDTSC baseline. Microsoft's hypervisor is handled apart
+  from the others, because modern Windows runs the host OS itself on it whenever
+  Hyper-V, VBS, WSL2, Credential Guard or memory integrity is enabled — the default
+  on most Windows 10 and 11 machines — so the hypervisor-present bit and a
+  `Microsoft Hv` vendor are not on their own evidence of a guest. The detector reads
+  the Hyper-V partition-privilege leaf (`0x40000003`): the root (parent) partition
+  that is the bare-metal host holds the `CreatePartitions` privilege and scores
+  nothing, while a Hyper-V guest lacks it and is scored (and corroborated by the
+  SMBIOS `Virtual Machine` string). On a Microsoft-hypervisor root the timing probe
+  is skipped, since the hypervisor synthesizes CPUID for the host too; it still runs
+  everywhere else, so a stealth guest that hides its hypervisor bit and vendor is
+  caught by latency alone. The timing check is the signal the
   VM-hiding tools cannot remove, because they rewrite static artifacts (registry,
   DMI, firmware) and not instruction latency; it compares minima against a floor
   and a large multiple of the measurement overhead to stay portable across

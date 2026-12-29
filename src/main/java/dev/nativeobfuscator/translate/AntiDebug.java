@@ -143,19 +143,46 @@ public final class AntiDebug {
                 {
                     uint32_t r[4];
                     NAME_cpuid(1u, 0u, r);
-                    if (r[2] & (1u << 31)) score += 2;            /* hypervisor-present bit */
-                    NAME_cpuid(0x40000000u, 0u, r);               /* hypervisor vendor leaf */
+                    int hv_bit = (r[2] & (1u << 31)) != 0; /* hypervisor-present bit */
                     char vendor[13];
-                    memcpy(vendor + 0, &r[1], 4);
-                    memcpy(vendor + 4, &r[2], 4);
-                    memcpy(vendor + 8, &r[3], 4);
-                    vendor[12] = '\\0';
-                    static const char *const sigs[] = {
-                        "VMwareVMware", "KVMKVMKVM", "VBoxVBoxVBox", "XenVMMXenVMM",
-                        "Microsoft Hv", "TCGTCGTCGTCG", "prl hyperv", "bhyve bhyve",
-                        "ACRNACRNACRN" };
-                    for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
-                        if (NAME_find(vendor, sigs[i])) { score += 3; break; }
+                    vendor[0] = '\\0';
+                    int ms_hv = 0, foreign_hv = 0;
+                    if (hv_bit) {
+                        NAME_cpuid(0x40000000u, 0u, r);           /* hypervisor vendor leaf */
+                        memcpy(vendor + 0, &r[1], 4);
+                        memcpy(vendor + 4, &r[2], 4);
+                        memcpy(vendor + 8, &r[3], 4);
+                        vendor[12] = '\\0';
+                        if (NAME_find(vendor, "Microsoft Hv")) {
+                            ms_hv = 1;
+                        } else {
+                            /* A non-Microsoft hypervisor identifying itself to us means this
+                               process runs inside that monitor as a guest: none of these is ever
+                               the VMM of a host that would run a protected desktop application. */
+                            static const char *const sigs[] = {
+                                "VMwareVMware", "KVMKVMKVM", "VBoxVBoxVBox", "XenVMMXenVMM",
+                                "TCGTCGTCGTCG", "prl hyperv", "bhyve bhyve", "ACRNACRNACRN" };
+                            for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+                                if (NAME_find(vendor, sigs[i])) { foreign_hv = 1; break; }
+                        }
+                    }
+                    /* Microsoft's hypervisor runs the OS itself on modern Windows (Hyper-V, VBS,
+                       WSL2, Credential Guard, memory integrity), all on bare metal, so "Microsoft Hv"
+                       and the hypervisor-present bit are not on their own evidence of a guest -
+                       scoring them was aborting on the majority of real Windows hosts. The Hyper-V
+                       root (parent) partition is granted the CreatePartitions privilege; a guest
+                       child partition is not. CPUID leaf 0x40000003 EBX bit 0 (low bit of the high
+                       dword of HV_PARTITION_PRIVILEGE_MASK) carries it, so it distinguishes the
+                       bare-metal host from a Hyper-V VM. */
+                    int hv_root = 0;
+                    if (ms_hv) {
+                        NAME_cpuid(0x40000003u, 0u, r);
+                        if (r[1] & 1u) hv_root = 1;
+                    }
+                    int benign = ms_hv && hv_root;
+                    if (foreign_hv) score += 3;                   /* definitively a guest */
+                    else if (ms_hv && !hv_root) score += 2;       /* Hyper-V child partition */
+                    if (hv_bit && !ms_hv) score += 1;             /* a root partition explains its own bit */
                     char brand[49];
                     for (unsigned i = 0; i < 3u; i++) {
                         NAME_cpuid(0x80000002u + i, 0u, r);
@@ -167,23 +194,28 @@ public final class AntiDebug {
                     brand[48] = '\\0';
                     if (NAME_find(brand, "QEMU") || NAME_find(brand, "Virtual")) score += 2;
                     /* VM-exit timing: CPUID always traps under hardware virtualization, so its
-                       latency dwarfs a non-trapping RDTSC baseline. Comparing minima stays
-                       hardware-portable; flag only when CPUID is far above a floor AND a large
-                       multiple of the measurement overhead, so a slow bare-metal core is safe. */
-                    uint64_t base = (uint64_t)-1, trap = (uint64_t)-1;
-                    for (unsigned i = 0; i < 64u; i++) {
-                        uint64_t a = NAME_rdtsc();
-                        uint64_t b = NAME_rdtsc();
-                        if (b - a < base) base = b - a;
+                       latency dwarfs a non-trapping RDTSC baseline. It still fires when a stealth
+                       guest hides its hypervisor bit and vendor, so it is kept for every case except
+                       a positively identified bare-metal Hyper-V root: there Microsoft's hypervisor
+                       synthesizes CPUID for the host too, which would make the timing misread. Flag
+                       only when CPUID is far above a floor AND a large multiple of the measurement
+                       overhead, so a slow bare-metal core is safe. */
+                    if (!benign) {
+                        uint64_t base = (uint64_t)-1, trap = (uint64_t)-1;
+                        for (unsigned i = 0; i < 64u; i++) {
+                            uint64_t a = NAME_rdtsc();
+                            uint64_t b = NAME_rdtsc();
+                            if (b - a < base) base = b - a;
+                        }
+                        for (unsigned i = 0; i < 64u; i++) {
+                            uint32_t t[4];
+                            uint64_t a = NAME_rdtsc();
+                            NAME_cpuid(0u, 0u, t);
+                            uint64_t b = NAME_rdtsc();
+                            if (b - a < trap) trap = b - a;
+                        }
+                        if (trap > 1000u && base != 0u && trap > base * 50u) score += 3;
                     }
-                    for (unsigned i = 0; i < 64u; i++) {
-                        uint32_t t[4];
-                        uint64_t a = NAME_rdtsc();
-                        NAME_cpuid(0u, 0u, t);
-                        uint64_t b = NAME_rdtsc();
-                        if (b - a < trap) trap = b - a;
-                    }
-                    if (trap > 1000u && base != 0u && trap > base * 50u) score += 3;
                 }
             #endif
             #if defined(__linux__)
