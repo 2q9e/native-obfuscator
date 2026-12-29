@@ -43,6 +43,9 @@ public final class IntegerVm {
     private static final int MAX_LOCALS = 64;
     private static final int MAX_SUPERINSTRUCTIONS = 12;
     private static final int MAX_SUPERINSTRUCTION_LENGTH = 5;
+    // Extra stack cells the stack interpreter reserves for the transient of inserted junk sequences
+    // (each is stack-neutral overall but peaks at most two cells above the insertion depth).
+    private static final int JUNK_HEADROOM = 2;
 
     public enum Mode { STACK, REGISTER, DUAL }
 
@@ -350,7 +353,7 @@ public final class IntegerVm {
         if (mode == Mode.DUAL) {
             String stack = symbol + "_vm_stack";
             String registers = symbol + "_vm_register";
-            return new Compilation(helperSource + emit(stack, seed, signature, locals, verified.peak(), wide, floating,
+            return new Compilation(helperSource + emit(stack, seed, signature, locals, verified.peak() + JUNK_HEADROOM, wide, floating,
                 optimized, members, arrays, lazyDecrypt, rotateDispatch)
                 + emitRegister(registers, seed, signature, locals, locals + verified.peak() + 1, wide, floating,
                     lowerRegisters(program, verified.depths(), locals, verified.peak(), members, arrays), members, arrays,
@@ -358,7 +361,7 @@ public final class IntegerVm {
                 + emitDual(symbol, stack, registers, signature), members.bridges(), members.protectedStrings(),
                 protectedLookups);
         }
-        return new Compilation(helperSource + emit(symbol, seed, signature, locals, verified.peak(), wide, floating, optimized,
+        return new Compilation(helperSource + emit(symbol, seed, signature, locals, verified.peak() + JUNK_HEADROOM, wide, floating, optimized,
             members, arrays, lazyDecrypt, rotateDispatch), members.bridges(), members.protectedStrings(), protectedLookups);
     }
 
@@ -601,6 +604,8 @@ public final class IntegerVm {
         var source = program.instructions();
         var entry = branchTargets(program);
         var random = new SplittableRandom(seed);
+        // Junk draws from a separate stream so adding it does not shift the fusion decisions above.
+        var junkRandom = new SplittableRandom(seed ^ 0x2f1b9a7c6d85e03bL);
         int[] remap = new int[source.size()];
         var fused = new ArrayList<Instruction>(source.size());
         var superinstructions = new ArrayList<List<Instruction>>();
@@ -626,6 +631,13 @@ public final class IntegerVm {
             } else {
                 fused.add(first);
             }
+            // Insert a dead, stack-neutral computation between this instruction and the next, but only
+            // where this one falls through (so the junk is reachable and runs) and never before the
+            // last instruction. A branch to i+1 resolves to remap[i+1], which lands past the junk, so
+            // only the fall-through path executes it. Junk is seeded, so the build stays reproducible.
+            Op tail = source.get(i).op();
+            if (i + 1 < source.size() && tail != Op.JUMP && tail.returnType() == 0 && junkRandom.nextInt(3) == 0)
+                appendJunk(fused, junkRandom);
         }
         fused.replaceAll(insn -> insn.op().jumps()
             ? new Instruction(insn.op(), remap[insn.operand()]) : insn);
@@ -637,6 +649,48 @@ public final class IntegerVm {
         var exceptions = program.exceptions().remap(pc -> remap[pc] + (program.referenceCleanups().containsKey(pc) ? 1 : 0),
             pc -> remap[pc]);
         return new StackProgram(new Program(fused, tables, program.constants(), Map.of(), exceptions), superinstructions);
+    }
+
+    // Non-throwing integer binary ops used to build junk that resembles real arithmetic.
+    private static final Op[] JUNK_BINARY = {Op.ADD, Op.SUBTRACT, Op.MULTIPLY, Op.AND, Op.OR, Op.XOR,
+        Op.SHIFT_LEFT, Op.SHIFT_RIGHT, Op.SHIFT_UNSIGNED};
+
+    /**
+     * Appends a dead, stack-neutral integer computation to the program stream. Each form pushes
+     * values, combines them and pops the result, so its net stack effect is zero and its transient
+     * peak is at most {@link #JUNK_HEADROOM} cells above the insertion depth (which is why the stack
+     * interpreter reserves that many extra cells). Every op is non-throwing and low-ordinal, so it
+     * always has an emitted handler, and the result is discarded, so a devirtualizer must prove the
+     * value unused to strip it. This is the "inserted instructions" dimension of instruction
+     * diversity: it inflates the program, breaks instruction-count and opcode-frequency fingerprints,
+     * and (with the chained key) perturbs every later instruction's decode.
+     */
+    private static void appendJunk(List<Instruction> fused, SplittableRandom random) {
+        Op binary = JUNK_BINARY[random.nextInt(JUNK_BINARY.length)];
+        switch (random.nextInt(5)) {
+            case 0 -> fused.add(new Instruction(Op.NOP, 0));
+            case 1 -> {
+                fused.add(new Instruction(Op.CONSTANT, random.nextInt()));
+                fused.add(new Instruction(Op.POP, 0));
+            }
+            case 2 -> {
+                fused.add(new Instruction(Op.CONSTANT, random.nextInt()));
+                fused.add(new Instruction(Op.NEGATE, 0));
+                fused.add(new Instruction(Op.POP, 0));
+            }
+            case 3 -> {
+                fused.add(new Instruction(Op.CONSTANT, random.nextInt()));
+                fused.add(new Instruction(Op.CONSTANT, random.nextInt()));
+                fused.add(new Instruction(binary, 0));
+                fused.add(new Instruction(Op.POP, 0));
+            }
+            default -> {
+                fused.add(new Instruction(Op.CONSTANT, random.nextInt()));
+                fused.add(new Instruction(Op.DUP, 0));
+                fused.add(new Instruction(binary, 0));
+                fused.add(new Instruction(Op.POP, 0));
+            }
+        }
     }
 
     private static int superinstructionEnd(Program program, BitSet entry, int start, SplittableRandom random) {
