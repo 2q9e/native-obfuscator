@@ -1117,7 +1117,11 @@ final class Protector {
             if (input == null) throw new IOException("Tool JAR is missing its runtime class");
             var writer = new ClassWriter(0);
             new ClassReader(input).accept(new ClassRemapper(writer, new SimpleRemapper(ASM9, Map.of(RUNTIME, loader))), 0);
-            return writer.toByteArray();
+            // Encrypt the loader's revealing string constants, keyed by its per-build name, so the
+            // packaged bytecode does not spell out the resource scheme. Done after the rename so the
+            // key matches the loader's run-time class name, and before the caller hashes these bytes
+            // into the payload key, so the loader-binding check still passes.
+            return LoaderObfuscation.encryptStrings(writer.toByteArray(), loader);
         }
     }
 

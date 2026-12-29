@@ -311,6 +311,40 @@ public final class NativeRuntime {
         return buffer.toByteArray();
     }
 
+    // Build-time string hardening. dev.nativeobfuscator.LoaderObfuscation rewrites this loader's
+    // revealing string constants (resource names, the payload key label, system-property names) into
+    // hex-encoded ciphertext plus a call to decode here, so the bytecode no longer spells the resource
+    // scheme out in clear for a decompiler or a grep. The key rides on this class's own per-build name
+    // (the loader is renamed Runtime<hex> per build), so the ciphertext differs every build and there is
+    // no separate constant to lift; the build folds the identical hash into the payload key, so the
+    // obfuscated bytes still verify. It is not cryptographic - a loader must decrypt itself - but it
+    // removes the static roadmap and breaks cross-release matching of the loader. decode is invoked only
+    // from sites the build rewrites, so it is dormant in an un-obfuscated build.
+    private static long stringKey() {
+        String name = NativeRuntime.class.getName();
+        long hash = 0xcbf29ce484222325L;                 // FNV-1a 64 over the runtime class name
+        for (int i = 0; i < name.length(); i++) {
+            hash ^= name.charAt(i);
+            hash *= 0x100000001b3L;
+        }
+        return hash;
+    }
+
+    private static String decode(String hex) {
+        int length = hex.length() / 2;
+        byte[] data = new byte[length];
+        for (int i = 0; i < length; i++)
+            data[i] = (byte) (Character.digit(hex.charAt(2 * i), 16) << 4 | Character.digit(hex.charAt(2 * i + 1), 16));
+        long key = stringKey();
+        for (int i = 0; i < length; i++) {
+            key ^= key << 13;                            // xorshift64 keystream, one step per byte
+            key ^= key >>> 7;
+            key ^= key << 17;
+            data[i] ^= (byte) key;
+        }
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
     // Reverses dev.nativeobfuscator.PayloadCipher#apply: XOR with the SHA-256 counter-mode keystream
     // (block i is SHA-256(key || littleEndian(i)), 32 bytes each). Its own inverse.
     private static void decrypt(byte[] data, byte[] key) throws IOException {
