@@ -691,10 +691,15 @@ that narrow virtualization within the normal method selection. Exclusions
 override VM inclusions. Other selected methods use ordinary JNI. Set
 `--native-vm-fallback native` to try ordinary JNI if a method in the VM scope
 uses an unsupported operation. Its report includes the VM rejection reason.
-`--native-vm-ratio 50` deterministically virtualizes approximately half of the
-methods left in that scope; the rest use ordinary JNI. Selection is stable for
-the same seed and method signature, and staged verification binds the ratio.
-Use an integer from 0 to 100. The default is 100. A ratio below 100 can be
+`--native-vm-ratio 50` deterministically virtualizes about half of the methods
+left in that scope; the rest use ordinary JNI. Below 100, the selection is
+value-weighted: the methods in scope are ranked by complexity (instruction
+count weighted by branch count) and the budget covers the most complex ones
+first, so a partial VM budget protects the logic worth protecting rather than a
+uniform random subset. The ranking is a pure function of the scoped classes and
+the seed, so it is stable for the same inputs and staged verification binds the
+ratio. Use an integer from 0 to 100. The default is 100, which virtualizes every
+eligible method in scope with no ranking. A ratio below 100 can be
 combined with native flow or string masking for methods routed to JNI.
 Use `--native-string-seed` with any VM mode to encrypt its JNI lookup strings.
 Analysis resistance remains a separate

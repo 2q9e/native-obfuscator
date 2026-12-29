@@ -250,8 +250,9 @@ final class Protector {
             : config.jvmTransforms.decoyResources(files.keySet());
         var versioned = versionedClasses(files.keySet());
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
+        var vmSelection = vmSelection(config, files, exclusions, versioned);
         var paddingPlan = config.paddingCount == 0 ? new PaddingPlan(Set.of(), Set.of())
-            : paddingReferencePlan(files, config, exclusions, versioned, hierarchy);
+            : paddingReferencePlan(files, config, exclusions, versioned, hierarchy, vmSelection);
         var generated = FilePadding.generate(files, config.paddingCount, config.paddingSeed, paddingPlan.methods(),
             hierarchy, config.customDynamic, config.outlineConstructors, config.nativeStringSeed,
             paddingPlan.vmMethods(), config.pinDefaultSerialUid, exclusions);
@@ -331,7 +332,7 @@ final class Protector {
                         MethodNode body = constructor == null ? method : constructor.body();
                         var site = nativePlan != null && !required && constructor == null ? nativePlan.prepare(method, symbol, name) : null;
                         boolean vmCandidate = !required && config.vmCandidate(node, method, name);
-                        boolean virtualized = vmCandidate && selectedByVmRatio(name, config.nativeVmSeed, config.nativeVmRatio);
+                        boolean virtualized = vmCandidate && virtualizes(vmSelection, name);
                         IntegerVm.Mode vmMode = virtualized ? config.vmModeFor(name) : null;
                         String fallback = null;
                         MethodCompiler.Compilation compiled = null;
@@ -786,7 +787,8 @@ final class Protector {
 
     /** Resolve the genuine native selection before sampling final class structures. */
     private static PaddingPlan paddingReferencePlan(Map<String, byte[]> files, Config config,
-            Map<String, String> exclusions, Set<String> versioned, ReferenceHierarchy hierarchy) throws IOException {
+            Map<String, String> exclusions, Set<String> versioned, ReferenceHierarchy hierarchy,
+            Set<String> vmSelection) throws IOException {
         var selected = new HashSet<String>();
         var vmMethods = new HashSet<String>();
         for (var file : files.entrySet()) {
@@ -803,7 +805,7 @@ final class Protector {
                     MethodNode body = constructor == null ? method : constructor.body();
                     MethodCompiler.Compilation compiled = null;
                     if (config.vmCandidate(node, method, signature)
-                        && selectedByVmRatio(signature, config.nativeVmSeed, config.nativeVmRatio)) {
+                        && virtualizes(vmSelection, signature)) {
                         try {
                             compiled = IntegerVm.compile(node, body, "reference_plan", config.nativeVmSeed,
                                 config.vmModeFor(signature), config.nativeStringSeed, null, hierarchy, config.customDynamic);
@@ -987,6 +989,62 @@ final class Protector {
         digest.update(signature.getBytes(StandardCharsets.UTF_8));
         int bucket = Integer.remainderUnsigned(ByteBuffer.wrap(digest.digest()).getInt(), 100);
         return bucket < ratio;
+    }
+
+    /**
+     * Picks which VM-eligible methods are virtualized when {@code --native-vm-ratio} is below 100.
+     * Instead of a uniform random hash sample, it ranks the candidates by complexity (an instruction
+     * count weighted by branch count) and keeps the top {@code ratio} percent, so a partial VM budget
+     * covers the methods whose logic is worth hiding rather than whichever ones a hash happens to land
+     * on. Returns {@code null} when every candidate is virtualized (ratio 100, or the VM is off), which
+     * callers treat as select-all and which skips the scan and the scoring entirely at the default
+     * ratio. The result is a pure function of the input classes and the seed, so protect, verify and
+     * apply all derive the identical set and the build stays reproducible. Ties in complexity are
+     * broken by a seeded per-method hash and then the signature, so the choice never depends on map
+     * iteration order.
+     */
+    private static Set<String> vmSelection(Config config, Map<String, byte[]> files,
+            Map<String, String> exclusions, Set<String> versioned) throws IOException {
+        if (config.nativeVmSeed == null || config.nativeVmRatio >= 100) return null;
+        if (config.nativeVmRatio <= 0) return Set.of();
+        record Candidate(String name, long score, long rank) {}
+        var candidates = new ArrayList<Candidate>();
+        for (var file : files.entrySet()) {
+            String entry = file.getKey();
+            if (!applicationClass(entry)) continue;
+            ClassNode node = readClass(entry, file.getValue());
+            if (node == null || classExclusion(node, exclusions, versioned) != null) continue;
+            for (MethodNode method : node.methods) {
+                String name = node.name + "#" + method.name + method.desc;
+                if (select(config, node, method, name) != Choice.INCLUDED) continue;
+                if (!config.vmCandidate(node, method, name)) continue;
+                MethodMetrics metrics = measure(method);
+                candidates.add(new Candidate(name, (long) metrics.instructions() + 8L * metrics.branches(),
+                    vmSelectionRank(name, config.nativeVmSeed)));
+            }
+        }
+        if (candidates.isEmpty()) return Set.of();
+        candidates.sort((a, b) -> {
+            if (a.score() != b.score()) return Long.compare(b.score(), a.score());
+            int rank = Long.compareUnsigned(a.rank(), b.rank());
+            return rank != 0 ? rank : a.name().compareTo(b.name());
+        });
+        int target = (int) Math.round(candidates.size() * (config.nativeVmRatio / 100.0));
+        var selected = new HashSet<String>();
+        for (int i = 0; i < target; i++) selected.add(candidates.get(i).name());
+        return selected;
+    }
+
+    private static long vmSelectionRank(String signature, long seed) {
+        var digest = Archive.sha256();
+        digest.update(ByteBuffer.allocate(Long.BYTES).putLong(seed ^ 0x53f0a1c7b29d6e4fL).array());
+        digest.update(signature.getBytes(StandardCharsets.UTF_8));
+        return ByteBuffer.wrap(digest.digest()).getLong();
+    }
+
+    /** True when {@code signature} is virtualized: no ratio filter (select-all), or in the chosen set. */
+    private static boolean virtualizes(Set<String> vmSelection, String signature) {
+        return vmSelection == null || vmSelection.contains(signature);
     }
 
     private static Choice select(Config config, ClassNode owner, MethodNode method, String signature) {
