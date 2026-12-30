@@ -25,7 +25,10 @@ record VmDispatch(int tagCount, int key, List<Integer> slotTags, List<Integer> p
         var spare = new ArrayList<Integer>();
         for (int tag = 0; tag < tagCount; tag++) if (!used.contains(tag)) spare.add(tag);
         Collections.shuffle(spare, random);
-        int phantomCount = spare.isEmpty() ? 0 : Math.min(spare.size(), 3 + random.nextInt(6));
+        // Junk handlers: 4..11 per method (raised from 3..8), capped by the spare-tag supply. More decoy
+        // handlers join the dispatch table and ride the per-call shuffle, so a larger fraction of the
+        // handler block is indistinguishable junk and the live handlers are harder to pick out.
+        int phantomCount = spare.isEmpty() ? 0 : Math.min(spare.size(), 4 + random.nextInt(8));
         var phantoms = List.copyOf(spare.subList(0, phantomCount));
         var slotTags = new ArrayList<>(real);
         slotTags.addAll(phantoms);

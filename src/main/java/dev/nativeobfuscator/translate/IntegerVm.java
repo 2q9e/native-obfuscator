@@ -635,8 +635,12 @@ public final class IntegerVm {
             // where this one falls through (so the junk is reachable and runs) and never before the
             // last instruction. A branch to i+1 resolves to remap[i+1], which lands past the junk, so
             // only the fall-through path executes it. Junk is seeded, so the build stays reproducible.
+            // Raised from one-in-three to one-in-two fall-through sites: more dead stack-neutral
+            // sequences interleave the real program, so a larger share of the virtual instruction
+            // stream is reachable-but-inert code a reader must execute or prove dead. Still seeded, so
+            // the build stays reproducible, and still only on fall-through paths so semantics are intact.
             Op tail = source.get(i).op();
-            if (i + 1 < source.size() && tail != Op.JUMP && tail.returnType() == 0 && junkRandom.nextInt(3) == 0)
+            if (i + 1 < source.size() && tail != Op.JUMP && tail.returnType() == 0 && junkRandom.nextInt(2) == 0)
                 appendJunk(fused, junkRandom);
         }
         fused.replaceAll(insn -> insn.op().jumps()
@@ -955,8 +959,11 @@ public final class IntegerVm {
     private static final long ALIAS_SALT = 0x5bd1e995a1c2f3e7L;
 
     // The most extra tags one op may take. A hotter op earns more, so even a dominant operation's
-    // frequency is spread thin across unrelated opcodes rather than merely halved.
-    private static final int MAX_ALIASES = 3;
+    // frequency is spread thin across unrelated opcodes rather than merely halved. Raised from 3: a hot
+    // op now fans out across up to six handlers (primary + five aliases), each a distinct MBA form, so a
+    // frequency census over the virtual stream sees six unrelated low-count opcodes instead of one spike.
+    // Still bounded by the 8-bit tag space in assignAliases (256 - next), so the ceiling is never crossed.
+    private static final int MAX_ALIASES = 5;
 
     // Assigns each hot, aliasable op a run of extra tag indices starting at {@code base}: an op used n
     // times takes min(n-1, MAX_ALIASES) of them, bounded so the whole tag space stays inside the 8-bit
@@ -2012,10 +2019,13 @@ public final class IntegerVm {
         return "        if (" + pred + ") " + body + ";\n";
     }
 
-    /** True for the roughly one-in-three handlers (by key and opcode index) that receive an interleaved decoy. */
+    /** True for roughly half the handlers (by key and opcode index) that receive an interleaved decoy.
+     * Raised from one-in-three: more handlers carry an opaque-predicate-guarded dead path, so the ratio of
+     * decoy-bearing to plain handlers is less informative and more of the interpreter is junk a reader
+     * must prove dead. Which handlers are chosen still varies per build by key, so the set is not fixed. */
     private static boolean decoyAt(long key, int index) {
         long h = (key ^ ((index + 1) * 0x9e3779b97f4a7c15L)) * 0xc2b2ae3d27d4eb4fL;
-        return (h >>> 61) % 3 == 0;
+        return (h >>> 61) % 2 == 0;
     }
 
     // The long/double constant pool is stored masked, not in the clear: each slot is xored with a
