@@ -18,8 +18,10 @@ import org.objectweb.asm.tree.MethodNode;
  * in clear text.
  *
  * <p>The loader ({@code NativeRuntime}, renamed {@code Runtime<hex>} per build) is a plain Java class:
- * a decompiler reads every resource name it fetches ({@code layout.bin}, {@code string-material.bin},
- * {@code registration/}, {@code .sha256}), the payload key label, the {@code /dev/shm} path and the
+ * a decompiler reads every resource name it fetches (the {@code registration/} and {@code .sha256}
+ * names; the payload-seed and string-share resource names are now per-build tokens derived from the
+ * loader's own class name, see {@code NativeRuntime#resourceName}), the payload key label, the
+ * {@code /dev/shm} path and the
  * {@code nativeobfuscator.*} system-property names straight off its string constants — a complete map
  * of how to find, decrypt and tamper with the payload. This pass rewrites each such constant into
  * hex-encoded ciphertext and a call to the loader's own {@code decode} method, so those strings are no

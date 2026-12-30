@@ -460,7 +460,7 @@ final class Workflow {
             String intrinsicOptionsPath = resourceRoot + Protector.INTRINSIC_OPTIONS;
             if (!Arrays.equals(stagedEntries.get(intrinsicOptionsPath), intrinsicPolicy))
                 errors.add("Missing, unexpected or mismatched staged intrinsic options");
-            String sharePath = resourceRoot + NativeStrings.SHARE_RESOURCE;
+            String sharePath = resourceRoot + NativeStrings.shareResourceName(runtimeId);
             if (nativeStringSeed != null && !Arrays.equals(stagedEntries.get(sharePath),
                     NativeStrings.archiveShare(runtimeId, nativeStringSeed)))
                 errors.add("Missing or mismatched native string material");

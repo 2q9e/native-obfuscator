@@ -507,11 +507,23 @@ limited to 1 MiB and must omit document type declarations.
   hash, which the decoder folds back in at run time; an intact build cancels to the
   real key, and a patched detector yields garbage (see the anti-debug option above).
   Repeat the option for `verify` and `apply`. JSON key is `nativeStringSeed`.
+- **Resource names are per-build, not fixed literals.** The archive already nests every
+  generated resource under a per-build directory (`META-INF/Runtime<hex>/`), and the
+  payload-seed and string-share resources inside it are now named by a token derived from
+  the loader's own per-build class name rather than the old fixed `layout.bin` /
+  `string-material.bin`. Since the tool is open source, the point is that a static crack
+  script keyed on a resource name from one build matches no other build whose seeds or
+  inputs differ — the names move with the loader identity. This is tied to the loader
+  identity (which varies with inputs and seeds), so it is consistent with reproducible
+  builds: identical options still produce a byte-identical JAR, while a different seed
+  yields a different directory *and* different resource names. (The `registration/`,
+  `.sha256` and `.mac` names remain structural, as the staged `verify`/`apply`/`repack`
+  tooling matches them by pattern.)
 - `--native-key-password TEXT` binds both the loader's string keystream and the
   payload key (`--native-payload-seed`) to a passphrase that is **not stored in the
   JAR**. This is the one thing that raises either key above obfuscation: every other
   input to those keys — the loader's per-build class name, its own class bytes, the
-  masked seed in `layout.bin`, the per-target key — ships in the artifact, so a reader
+  masked seed resource, the per-target key — ships in the artifact, so a reader
   who only has the file can recompute the key exactly as the loader does (loader-hash
   binding stops a *patched* loader, not a read). The passphrase is folded in as
   `SHA-256` of its UTF-8 bytes — XORed into the string keystream seed and mixed into
@@ -529,14 +541,21 @@ limited to 1 MiB and must omit document type declarations.
   self-contained build byte for byte. The staged `verify`/`apply` path does not yet
   take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
   `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
-- **Keyless at-rest encryption is warned about, loudly.** Because `--native-key-password`
+- **Keyless at-rest encryption is refused by default.** Because `--native-key-password`
   is the only input that puts a secret outside the artifact, a build that sets
   `--native-payload-seed` or `--native-string-seed` *without* it has a key fully
-  reproducible from the JAR — obfuscation at rest, not a secret. Such a build now prints a
-  prominent multi-line warning to stderr saying exactly that and how to fix it, so it can
-  never be a silent downgrade. `--require-key-password` turns that warning into a hard
-  error, for release and CI pipelines that must not ship a keyless at-rest build by
-  accident. JSON key is `requireKeyPassword`.
+  reproducible from the JAR — obfuscation at rest, not a secret. So that case is now a hard
+  error by default: a "protected" build with no real protection cannot ship unnoticed. Pass
+  `--insecure-no-passphrase` to build obfuscation-only on purpose; even then the build prints
+  a prominent multi-line stderr warning, so the choice is on the record. JSON key is
+  `insecureNoPassphrase`.
+- **Passphrase delivery is the new attack surface.** The passphrase itself fully defeats the
+  recompute-the-key-from-the-JAR attack, but it has to reach the runtime somehow —
+  `NATIVE_OBFUSCATOR_KEY` in the environment, a launcher script, a config file. Whatever
+  carries it there becomes the thing an attacker targets instead of the JAR. The passphrase
+  moves the secret out of the artifact; it does not solve secret storage on the deployment
+  host. Pipeline authors should protect that channel (and not bake the phrase into a shipped
+  launcher) with the same care they would any other deployment secret.
 - With `--native-payload-seed`, the key derivation and decryption no longer run in the Java
   loader. The build ships a small, stripped, **unencrypted** native bootstrap stub
   (`bootstrap.dll` / `libbootstrap.so` / `libbootstrap.dylib`) beside the payload; the loader

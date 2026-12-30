@@ -19,10 +19,27 @@ public final class NativeStrings {
     // A class-file CONSTANT_Utf8 payload is at most 65,535 bytes.
     private static final int MAX_UNITS = 65_535;
 
-    public static final String SHARE_RESOURCE = "string-material.bin";
     public static final int SHARE_BYTES = 32;
 
     private NativeStrings() {}
+
+    /**
+     * Per-build archive basename for the string-share material (formerly the fixed literal
+     * {@code string-material.bin}), derived from the loader's per-build simple class name so no fixed
+     * resource name recurs across builds. MUST match {@code NativeRuntime#resourceName} byte for byte:
+     * FNV-1a over {@code simpleName + "/" + label}, three xorshift64 rounds, zero-padded lower-case hex.
+     */
+    public static String shareResourceName(String loaderSimpleName) {
+        String material = loaderSimpleName + "/" + "share";
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < material.length(); i++) {
+            h ^= material.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= h << 13; h ^= h >>> 7; h ^= h << 17;
+        String hex = Long.toHexString(h);
+        return "0000000000000000".substring(hex.length()) + hex;
+    }
 
     /** Deterministic archive-side share. The native library contains the other share. */
     public static byte[] archiveShare(String runtimeId, long seed) {

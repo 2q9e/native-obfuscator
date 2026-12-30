@@ -33,11 +33,27 @@ import java.util.Arrays;
 final class PayloadCipher {
     /** Domain-separation label; must match the copy in {@code NativeRuntime}. */
     static final String LABEL = "Native Obfuscator payload v2\0";
-    /** Archive resource holding the loader-masked seed; must match {@code NativeRuntime}. */
-    static final String SEED_RESOURCE = "layout.bin";
     private static final int BLOCK = 32;
 
     private PayloadCipher() {}
+
+    /**
+     * Per-build archive basename for the loader-masked seed (formerly the fixed literal
+     * {@code layout.bin}), derived from the loader's per-build simple class name so no fixed resource
+     * name recurs across builds. MUST match {@code NativeRuntime#resourceName} byte for byte: FNV-1a
+     * over {@code simpleName + "/" + label}, three xorshift64 rounds, zero-padded lower-case hex.
+     */
+    static String seedResourceName(String loaderSimpleName) {
+        String material = loaderSimpleName + "/" + "layout";
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < material.length(); i++) {
+            h ^= material.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= h << 13; h ^= h >>> 7; h ^= h << 17;
+        String hex = Long.toHexString(h);
+        return "0000000000000000".substring(hex.length()) + hex;
+    }
 
     /**
      * Derives the 32-byte keystream key for a target. Must match {@code NativeRuntime}. When

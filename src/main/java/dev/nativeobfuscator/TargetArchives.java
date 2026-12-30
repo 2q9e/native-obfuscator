@@ -260,7 +260,7 @@ final class TargetArchives {
         var libraries = new EnumMap<NativeTarget, byte[]>(NativeTarget.class);
         var payloadEntries = new HashSet<String>();
         if (bundled) payloadEntries.add(bundlePath);
-        byte[] stringShare = entries.get(root + NativeStrings.SHARE_RESOURCE);
+        byte[] stringShare = entries.get(root + NativeStrings.shareResourceName(runtime.id()));
         if (stringShare != null && stringShare.length != NativeStrings.SHARE_BYTES)
             throw new IOException("Invalid native string material in input JAR");
 
@@ -361,6 +361,7 @@ final class TargetArchives {
 
     private static List<byte[]> requireKnownResources(Map<String, byte[]> entries, String root, Set<String> payloads,
             Set<String> analysis, boolean masked) throws IOException {
+        String shareName = NativeStrings.shareResourceName(root.substring(RESOURCE_ROOT.length(), root.length() - 1));
         var registration = new HashMap<Integer, byte[]>();
         for (var entry : entries.entrySet()) {
             String name = entry.getKey();
@@ -379,7 +380,7 @@ final class TargetArchives {
                 continue;
             }
             if (payloads.contains(name) || analysis.contains(name) || relative.equals("markers.txt")
-                    || relative.equals(NativeStrings.SHARE_RESOURCE)) continue;
+                    || relative.equals(shareName)) continue;
             var index = REGISTRATION.matcher(relative);
             if (!index.matches()) throw new IOException("Unrecognized resource in generated runtime: " + relative);
             byte[] metadata = entry.getValue();

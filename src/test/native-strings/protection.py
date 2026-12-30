@@ -193,7 +193,14 @@ public class Harness {
         libraries = inspect_generated_jar(result, markers, retained, 6 if zig else 1)
         with zipfile.ZipFile(result) as jar:
             registration, = [name for name in jar.namelist() if name.endswith("/registration/0.bin")]
-            material, = [name for name in jar.namelist() if name.endswith("/string-material.bin")]
+            # The string-share resource name is randomized per build (derived from the loader's
+            # per-build class name), so locate it structurally: the unique 32-byte direct child of
+            # the runtime namespace rather than a fixed "string-material.bin".
+            runtime_root = registration[:registration.index("/registration/")]
+            material, = [name for name in jar.namelist()
+                         if name.startswith(runtime_root + "/")
+                         and "/" not in name[len(runtime_root) + 1:]
+                         and len(jar.read(name)) == 32]
             share = jar.read(material)
             assert len(share) == 32
             for library in libraries:

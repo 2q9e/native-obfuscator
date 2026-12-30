@@ -141,7 +141,7 @@ final class ConfigOptions {
             "native-anti-debug-seed", "native-anti-vm-seed", "native-anti-dump-seed", "native-payload-seed",
             "native-key-password", "max-native-bytes", "native-timeout-seconds", "native-retries");
         options("native", Kind.LIST, Scope.BUILD, "native-target-optimization");
-        options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes", "require-key-password");
+        options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes", "insecure-no-passphrase");
 
         value("llvm", Scope.CLANG, "clang");
         value("llvm", Scope.BUILD, "profile", "seed", "max-growth", "llvm-opt", "llvm-plugin", "llvm-passes");

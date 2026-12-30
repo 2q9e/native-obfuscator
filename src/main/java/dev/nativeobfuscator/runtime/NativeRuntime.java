@@ -76,7 +76,7 @@ public final class NativeRuntime {
         byte[] passphrase, byte[] macTag, String targetKey, Class<?> loader, String prefix);
 
     private static void installStringShare() {
-        String path = resourceRoot().concat("string-material.bin");
+        String path = resourceRoot().concat(resourceName("share"));
         try (InputStream input = NativeRuntime.class.getResourceAsStream(path)) {
             if (input == null) return;
             byte[] share = readUpTo(input, 33);
@@ -455,7 +455,7 @@ public final class NativeRuntime {
     }
 
     private static byte[] payloadSeed() throws IOException {
-        try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat("layout.bin"))) {
+        try (InputStream input = NativeRuntime.class.getResourceAsStream(resourceRoot().concat(resourceName("layout")))) {
             if (input == null) return null;
             byte[] seed = readUpTo(input, 9);
             if (seed.length != 8) throw new IOException("Invalid native payload resource length");
@@ -494,6 +494,24 @@ public final class NativeRuntime {
         String name = NativeRuntime.class.getName();
         return new StringBuilder("/META-INF/")
             .append(name, name.lastIndexOf('.') + 1, name.length()).append('/').toString();
+    }
+
+    // Per-build resource basename derived from this loader's own (per-build) simple class name, so a
+    // fixed literal like "layout.bin" is not present in every jar the tool produces and a crack script
+    // keyed on that name does not generalise across builds. FNV-1a over simpleName + "/" + label then
+    // three xorshift64 rounds, lower-case hex. MUST match PayloadCipher.seedResource byte for byte.
+    private static String resourceName(String label) {
+        String name = NativeRuntime.class.getName();
+        String simple = name.substring(name.lastIndexOf('.') + 1);
+        String material = simple.concat("/").concat(label);
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < material.length(); i++) {
+            h ^= material.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= h << 13; h ^= h >>> 7; h ^= h << 17;
+        String hex = Long.toHexString(h);
+        return "0000000000000000".substring(hex.length()).concat(hex);
     }
 
     private static InputStream resource(String path) throws IOException {

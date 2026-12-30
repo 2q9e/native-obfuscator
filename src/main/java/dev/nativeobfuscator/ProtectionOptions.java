@@ -160,31 +160,31 @@ final class ProtectionOptions {
         // The payload (and string) key is bound to a run-time passphrase only when one is given.
         // Without it the key is derived purely from material shipped inside the JAR, so anyone with
         // the file can recompute it: that is obfuscation at rest, not a secret the shipper controls.
-        // Warn loudly and specifically so this is never a silent downgrade - a build that opts into
-        // at-rest encryption should know when it has no out-of-artifact key. --require-key-password
-        // turns the warning into a hard error for release/CI pipelines.
-        boolean requireKeyPassword = options.containsKey("--require-key-password");
+        // Secure by default: at-rest encryption without a passphrase is REFUSED, so a "protected"
+        // build with no real protection can never ship unnoticed. --insecure-no-passphrase is the
+        // explicit, self-documenting opt-out for anyone who genuinely wants obfuscation-only; even
+        // then it prints a loud warning so the choice is on the record.
+        boolean insecureNoPassphrase = options.containsKey("--insecure-no-passphrase");
         if (keyPassword == null && (payloadSeed != null || stringSeed != null)) {
             String which = payloadSeed != null ? "--native-payload-seed" : "--native-string-seed";
-            if (requireKeyPassword)
-                throw new IllegalArgumentException(which + " requires --native-key-password because "
-                    + "--require-key-password was set: without a passphrase the key is reproducible "
-                    + "from the JAR alone.");
+            if (!insecureNoPassphrase)
+                throw new IllegalArgumentException(which + " without --native-key-password produces a "
+                    + "build whose key is fully reproducible from the JAR (obfuscation at rest, not a "
+                    + "secret). Add --native-key-password <phrase> for a real key, or pass "
+                    + "--insecure-no-passphrase to build obfuscation-only on purpose.");
             System.err.println("========================================================================");
             System.err.println("WARNING: at-rest encryption has NO out-of-artifact key.");
-            System.err.println("  " + which + " was set, but --native-key-password was not.");
-            System.err.println("  The key is then derived entirely from material shipped inside the JAR,");
-            System.err.println("  so anyone with the file can recompute it and decrypt the payload. This");
-            System.err.println("  raises the bar to reverse-engineering, but it is obfuscation at rest,");
-            System.err.println("  not a secret you control.");
-            System.err.println("  Fix: add --native-key-password <phrase>, supplied at run time via the");
-            System.err.println("  NATIVE_OBFUSCATOR_KEY env var or -Dnativeobfuscator.key. The phrase is");
-            System.err.println("  never stored in the JAR, so the key cannot be reproduced from the file.");
-            System.err.println("  (Use --require-key-password to make this a hard error in CI.)");
+            System.err.println("  " + which + " was set with --insecure-no-passphrase and no");
+            System.err.println("  --native-key-password. The key is derived entirely from material");
+            System.err.println("  shipped inside the JAR, so anyone with the file can recompute it and");
+            System.err.println("  decrypt the payload. This raises the bar to reverse-engineering, but it");
+            System.err.println("  is obfuscation at rest, not a secret you control. For a real key, add");
+            System.err.println("  --native-key-password <phrase> (supplied at run time via the");
+            System.err.println("  NATIVE_OBFUSCATOR_KEY env var or -Dnativeobfuscator.key).");
             System.err.println("========================================================================");
-        } else if (requireKeyPassword && keyPassword == null)
-            throw new IllegalArgumentException("--require-key-password needs --native-payload-seed or "
-                + "--native-string-seed to apply to");
+        } else if (insecureNoPassphrase && keyPassword != null)
+            throw new IllegalArgumentException("--insecure-no-passphrase conflicts with "
+                + "--native-key-password; pass only one.");
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
         boolean rotateExplicitOn = options.containsKey("--native-vm-rotate-dispatch");

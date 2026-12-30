@@ -274,7 +274,7 @@ final class Protector {
         String loader = module.loader(id);
         boolean maskRegistration = config.nativeStringSeed != null;
         byte[] stringShare = maskRegistration ? NativeStrings.archiveShare(id, config.nativeStringSeed) : null;
-        String sharePath = RESOURCE + id + "/" + NativeStrings.SHARE_RESOURCE;
+        String sharePath = RESOURCE + id + "/" + NativeStrings.shareResourceName(id);
         if (maskRegistration && files.containsKey(sharePath))
             throw new IOException("Native string material path collides with input");
         // When both anti-debug and string encryption are on, the string key is folded with the
@@ -596,7 +596,7 @@ final class Protector {
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
             if (config.nativePayloadSeed != null)
-                packaged.put(RESOURCE + id + "/" + PayloadCipher.SEED_RESOURCE,
+                packaged.put(RESOURCE + id + "/" + PayloadCipher.seedResourceName(id),
                     PayloadCipher.seedResource(config.nativePayloadSeed, payloadLoaderHash));
             if (config.markers > 0) {
                 packaged.put(RESOURCE + id + "/markers.txt", markers(id, config.markers, config.markerSeed));
