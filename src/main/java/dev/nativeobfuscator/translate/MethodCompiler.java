@@ -1671,8 +1671,8 @@ public final class MethodCompiler {
         };
     }
 
-    public static String runtimeSupport(boolean maskStrings, String keyfoldFn) {
-        return maskStrings ? runtimeSupport() + NativeStrings.support(keyfoldFn) : runtimeSupport();
+    public static String runtimeSupport(boolean maskStrings, String keyfoldFn, AntiDebug.SectionNames sec) {
+        return maskStrings ? runtimeSupport() + NativeStrings.support(keyfoldFn, sec) : runtimeSupport();
     }
 
     public static String runtimeSupport() {

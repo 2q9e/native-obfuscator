@@ -2,6 +2,7 @@
 """Verify --native-anti-debug-seed guards protected entries and aborts under a tracer."""
 
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -90,13 +91,18 @@ def main():
         # baked post-link into a data slot; the runtime integrity check kills on an on-disk patch.
         # (The clean-run assertion below is the end-to-end gate: a bad bake would abort it with 134.)
         assert f"{probe}_integrity" in source, "static integrity check missing"
-        assert "ndbgcode" in source and "ndbgkey" in source, "integrity code/key sections missing"
-        assert "__start_ndbgcode" in source and "__stop_ndbgcode" in source, "integrity section bounds missing"
+        # The three anti-tamper sections are named per-build (derived from the seed), not fixed
+        # literals, so a static scan keyed on a section name cannot generalise across builds. Mirror
+        # AntiDebug#sections here to assert the exact derived names appear (and cross-check the KDF).
+        sdig = hashlib.sha256(b"native anti-debug sections v1\n42").hexdigest()
+        code_sec, key_sec, sk_sec = "x" + sdig[0:7], "y" + sdig[7:14], "z" + sdig[14:21]
+        assert f'section("{code_sec}")' in source and f'section("{key_sec}")' in source, "integrity code/key sections missing"
+        assert f"__start_{code_sec}" in source and f"__stop_{code_sec}" in source, "integrity section bounds missing"
         # The integrity check covers all three formats through one per-format locator: Linux
         # __start/__stop, Windows __ImageBase header walk, macOS getsectiondata. The hash is 64-bit
         # (uint64_t, since unsigned long is 32-bit on Windows) and the baked slot is uint64_t.
         assert f"{probe}_code_region" in source, "per-format section locator missing"
-        assert 'section("__TEXT,ndbgcode")' in source, "macOS detector section missing"
+        assert f'section("__TEXT,{code_sec}")' in source, "macOS detector section missing"
         assert "getsectiondata" in source and "_mh_dylib_header" in source, "macOS section bounds missing"
         assert "__ImageBase" in source and "IMAGE_FIRST_SECTION" in source, "Windows section bounds missing"
         assert f"uint64_t {probe}_expected" in source, "integrity slot must be uint64_t (unsigned long is 32-bit on Windows)"
@@ -126,8 +132,8 @@ def main():
         run([tool, "protect", *select, "--native-anti-debug-seed", "42", "--native-string-seed", "42",
              "--emit-c", "--output", folded])
         fsrc = folded.read_text()
-        assert 'section("ndbgsk")' in fsrc, "key-material section missing"
-        assert 'section("__TEXT,ndbgsk")' in fsrc, "macOS key-material section missing"
+        assert f'section("{sk_sec}")' in fsrc, "key-material section missing"
+        assert f'section("__TEXT,{sk_sec}")' in fsrc, "macOS key-material section missing"
         assert "_keyfold(unsigned i)" in fsrc, "string key-fold accessor missing"
         assert "_keyfold(i)" in fsrc, "code hash not folded into the ChaCha key"
         assert "NAME_fold" not in fsrc, "unsubstituted NAME token leaked into the key fold"
@@ -152,7 +158,7 @@ def main():
              "--native-vm-seed", "3", "--native-vm-lazy-decrypt", "--emit-c", "--output", vmonly])
         vsrc2 = vmonly.read_text()
         vprobe2 = re.search(r"(antidbg_[0-9a-f]{16})_keyfold\(unsigned", vsrc2).group(1)
-        assert 'section("ndbgsk")' in vsrc2, "sealed section missing for the strings-off VM binding"
+        assert f'section("{sk_sec}")' in vsrc2, "sealed section missing for the strings-off VM binding"
         assert "NDBG_SK static const volatile uint32_t vm_cipher[11]" in vsrc2, "VM key material not placed in the sealed section without strings"
         assert f"state[4 + i] = params[i] ^ {vprobe2}_keyfold(i);" in vsrc2, "VM program key not folded without strings"
         assert "chacha_archive_share" not in vsrc2, "string key material emitted without a string seed"
@@ -227,7 +233,8 @@ def main():
         plain = work / "plain.c"
         run([tool, "protect", *select, "--emit-c", "--output", plain])
         assert "antidbg_" not in plain.read_text(), "probe emitted without the seed"
-        assert "ndbgsk" not in plain.read_text(), "key-material section emitted without anti-debug"
+        assert not re.search(r'section\("(?:__TEXT,|__DATA,)?[xyz][0-9a-f]{7}"\)', plain.read_text()), \
+            "key-material section emitted without anti-debug"
 
         # A protected JAR runs normally and reproduces byte-for-byte under a fixed seed.
         protected = work / "protected.jar"

@@ -285,9 +285,11 @@ final class Protector {
         // lazy-decrypt VM, so anti-dump no longer requires string masking to cover the VM program.
         String keyfold = config.nativeAntiDebugSeed != null && (maskRegistration || config.nativeVmLazyDecrypt)
             ? AntiDebug.keyfold(config.nativeAntiDebugSeed, id) : null;
-        var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration, keyfold))
+        AntiDebug.SectionNames sec = config.nativeAntiDebugSeed != null
+            ? AntiDebug.sections(config.nativeAntiDebugSeed) : null;
+        var source = new StringBuilder(MethodCompiler.runtimeSupport(maskRegistration, keyfold, sec))
             .append(registrationSupport(maskRegistration)).append(config.intrinsics.source());
-        if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration, keyfold));
+        if (config.nativeVmLazyDecrypt) source.append(VmProgramCipher.support(maskRegistration, keyfold, sec));
         if (config.nativeAntiDebugSeed != null)
             source.append(AntiDebug.support(config.nativeAntiDebugSeed, id, maskRegistration,
                 config.nativeVmLazyDecrypt, config.nativeAntiVmSeed, config.nativeAntiDumpSeed));

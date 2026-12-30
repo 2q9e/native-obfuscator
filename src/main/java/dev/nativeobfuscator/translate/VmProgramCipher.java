@@ -71,7 +71,7 @@ public final class VmProgramCipher {
      * program to garbage. The {@code NDBG_SK} guard keeps the key a plain constant when the macro is
      * otherwise undefined (no string masking), so a non-bound build is unchanged.
      */
-    public static String support(boolean stringSupport, String keyfold) {
+    public static String support(boolean stringSupport, String keyfold, AntiDebug.SectionNames sec) {
         String fold = keyfold == null ? "" : " ^ " + keyfold + "(i)";
         String foldDeclaration = keyfold == null ? "" : "static uint32_t " + keyfold + "(unsigned);\n";
         // When string masking also runs, its support defines NDBG_SK first and this #ifndef skips.
@@ -79,12 +79,12 @@ public final class VmProgramCipher {
         // section here so vm_cipher lands in it; otherwise NDBG_SK compiles to nothing.
         String sectionGuard = keyfold == null
             ? "#ifndef NDBG_SK\n#define NDBG_SK\n#endif\n"
-            : "#ifndef NDBG_SK\n" + NativeStrings.ndbgSectionMacro() + "#endif\n";
+            : "#ifndef NDBG_SK\n" + NativeStrings.ndbgSectionMacro(sec.sk()) + "#endif\n";
         // Seal the VM-program decryptor (vm_program_chunk) and, when the string path did not already
         // emit it, the ChaCha core, into the anti-tamper section. When the key is unbound NDBG_CODE is
         // a no-op, so an unbound build is unchanged. Guarded, so it is safe if the string support path
         // already defined NDBG_CODE earlier in the same unit.
-        sectionGuard += keyfold == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : NativeStrings.ndbgCodeMacro();
+        sectionGuard += keyfold == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : NativeStrings.ndbgCodeMacro(sec.code());
         return sectionGuard + foldDeclaration + (stringSupport ? "" : NativeStrings.chachaSupport()) + ("""
             NDBG_CODE static void vm_program_chunk(const volatile uint32_t params[11], uint32_t counter,
                                          uint32_t output[16]) {

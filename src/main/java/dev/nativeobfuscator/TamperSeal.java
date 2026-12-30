@@ -1,5 +1,6 @@
 package dev.nativeobfuscator;
 
+import dev.nativeobfuscator.translate.AntiDebug;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -10,13 +11,15 @@ import java.nio.file.Path;
 /**
  * Post-link static anti-tamper seal for linked native libraries (ELF64, PE32+, Mach-O 64).
  *
- * <p>The anti-debug codegen puts its detector functions in a dedicated {@code ndbgcode} section and
- * reserves an eight-byte {@code ndbgkey} slot holding a placeholder. This pass reads the freshly
- * linked (and stripped) library, computes the FNV-1a of the {@code ndbgcode} bytes exactly as the
- * runtime {@code NAME_integrity} routine does, and writes that hash into {@code ndbgkey}. When string
+ * <p>The anti-debug codegen puts its detector functions in a dedicated code section and reserves an
+ * eight-byte key slot holding a placeholder. The three section names (code, key, and the ChaCha
+ * key-material section) are per-build, derived from the anti-debug seed by {@link AntiDebug#sections},
+ * so no fixed section name recurs across builds; this pass re-derives the identical names. It reads the
+ * freshly linked (and stripped) library, computes the FNV-1a of the code-section bytes exactly as the
+ * runtime {@code NAME_integrity} routine does, and writes that hash into the key slot. When string
  * encryption is on it also XORs {@code expand(hash)} into every ChaCha key-material array in the
- * {@code ndbgsk} section; the runtime folds the same expansion back in, so a static on-disk patch of
- * any detector changes {@code ndbgcode} and the strings (and the integrity check) no longer match.
+ * key-material section; the runtime folds the same expansion back in, so a static on-disk patch of any
+ * detector changes the code section and the strings (and the integrity check) no longer match.
  *
  * <p>The three formats place the hashed bytes identically on disk and in memory: Linux (ELF, under
  * {@code -fPIC}) and Windows (PE) carry no load-time relocations in the detector code, and macOS keeps
@@ -32,10 +35,7 @@ final class TamperSeal {
     private static final long FNV_PRIME = 0x100000001b3L;
     /** Must match the placeholder in {@code AntiDebug}'s emitted {@code NAME_expected}. */
     private static final long PLACEHOLDER = 0xD15AB1ED1A9DEBA6L;
-    private static final String CODE_SECTION = "ndbgcode";
-    private static final String KEY_SECTION = "ndbgkey";
-    /** Section holding the ChaCha key-material arrays, each 11 uint32 words (8 key + 3 nonce). */
-    private static final String STRING_KEY_SECTION = "ndbgsk";
+    /** The ChaCha key-material section holds arrays of 11 uint32 words (8 key + 3 nonce). */
     private static final int KEY_WORDS_STRIDE = 44;         // 11 * 4 bytes
     /** Odd multipliers expanding the 64-bit hash to eight key words; must match AntiDebug's NAME_fold_mul. */
     private static final long[] FOLD_MUL = {
@@ -52,11 +52,12 @@ final class TamperSeal {
      *         signed Mach-O was skipped)
      * @throws IOException if the sections exist but are malformed (never for an ordinary build)
      */
-    static boolean seal(Path library) throws IOException {
+    static boolean seal(Path library, long antiDebugSeed) throws IOException {
+        AntiDebug.SectionNames sec = AntiDebug.sections(antiDebugSeed);
         byte[] image = Files.readAllBytes(library);
-        if (isElf(image)) return sealElf(image, library);
-        if (isPe(image)) return sealPe(image, library);
-        if (isMachO(image)) return sealMacho(image, library);
+        if (isElf(image)) return sealElf(image, library, sec);
+        if (isPe(image)) return sealPe(image, library, sec);
+        if (isMachO(image)) return sealMacho(image, library, sec);
         return false;
     }
 
@@ -68,7 +69,7 @@ final class TamperSeal {
             && image[4] == 2 && image[5] == 1;             // ELFCLASS64 + little-endian
     }
 
-    private static boolean sealElf(byte[] image, Path library) throws IOException {
+    private static boolean sealElf(byte[] image, Path library, AntiDebug.SectionNames sec) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
         long shoff = buf.getLong(0x28);
         int shentsize = buf.getShort(0x3a) & 0xffff;
@@ -88,9 +89,9 @@ final class TamperSeal {
             String name = cString(image, strOff, strSize, nameIndex);
             long off = buf.getLong((int) (header + 24));
             long size = buf.getLong((int) (header + 32));
-            if (CODE_SECTION.equals(name)) { codeOff = off; codeSize = size; }
-            else if (KEY_SECTION.equals(name)) { keyOff = off; keySize = size; }
-            else if (STRING_KEY_SECTION.equals(name)) { skOff = off; skSize = size; }
+            if (sec.code().equals(name)) { codeOff = off; codeSize = size; }
+            else if (sec.key().equals(name)) { keyOff = off; keySize = size; }
+            else if (sec.sk().equals(name)) { skOff = off; skSize = size; }
         }
         if (codeOff < 0 || keyOff < 0) return false;       // not an anti-debug build
         return bakeAndFold(image, library, codeOff, codeSize, keyOff, keySize, skOff, skSize);
@@ -110,7 +111,7 @@ final class TamperSeal {
      * {@code VirtualSize} (the meaningful content) rather than the file-aligned {@code SizeOfRawData},
      * so the hashed and folded ranges match exactly what the runtime reads from its mapped image.
      */
-    private static boolean sealPe(byte[] image, Path library) throws IOException {
+    private static boolean sealPe(byte[] image, Path library, AntiDebug.SectionNames sec) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
         int e = le32(image, 0x3c);
         int coff = e + 4;
@@ -129,9 +130,9 @@ final class TamperSeal {
             String name = fixedName(image, header, 8);     // IMAGE_SECTION_HEADER.Name[8]
             long vsize = buf.getInt(header + 8) & 0xffffffffL;
             long rawptr = buf.getInt(header + 20) & 0xffffffffL;
-            if (CODE_SECTION.equals(name)) { codeOff = rawptr; codeSize = vsize; }
-            else if (KEY_SECTION.equals(name)) { keyOff = rawptr; keySize = vsize; }
-            else if (STRING_KEY_SECTION.equals(name)) { skOff = rawptr; skSize = vsize; }
+            if (sec.code().equals(name)) { codeOff = rawptr; codeSize = vsize; }
+            else if (sec.key().equals(name)) { keyOff = rawptr; keySize = vsize; }
+            else if (sec.sk().equals(name)) { skOff = rawptr; skSize = vsize; }
         }
         if (codeOff < 0 || keyOff < 0) return false;
         return bakeAndFold(image, library, codeOff, codeSize, keyOff, keySize, skOff, skSize);
@@ -148,7 +149,7 @@ final class TamperSeal {
      * carries an {@code LC_CODE_SIGNATURE}: editing a signed image invalidates the (ad-hoc) signature,
      * which Apple Silicon then rejects, so the static seal is deferred to a seal-before-sign build.
      */
-    private static boolean sealMacho(byte[] image, Path library) throws IOException {
+    private static boolean sealMacho(byte[] image, Path library, AntiDebug.SectionNames sec) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
         int ncmds = buf.getInt(16);
         if (ncmds < 0 || ncmds > 100_000) return false;
@@ -171,9 +172,9 @@ final class TamperSeal {
                     String name = fixedName(image, sh, 16); // section_64.sectname[16]
                     long size = buf.getLong(sh + 40);
                     long sectoff = buf.getInt(sh + 48) & 0xffffffffL;
-                    if (CODE_SECTION.equals(name)) { codeOff = sectoff; codeSize = size; }
-                    else if (KEY_SECTION.equals(name)) { keyOff = sectoff; keySize = size; }
-                    else if (STRING_KEY_SECTION.equals(name)) { skOff = sectoff; skSize = size; }
+                    if (sec.code().equals(name)) { codeOff = sectoff; codeSize = size; }
+                    else if (sec.key().equals(name)) { keyOff = sectoff; keySize = size; }
+                    else if (sec.sk().equals(name)) { skOff = sectoff; skSize = size; }
                 }
             }
             off += cmdsize;
@@ -188,11 +189,11 @@ final class TamperSeal {
     private static boolean bakeAndFold(byte[] image, Path library, long codeOff, long codeSize,
                                        long keyOff, long keySize, long skOff, long skSize) throws IOException {
         if (keySize < 8)
-            throw new IOException(KEY_SECTION + " is " + keySize + " bytes, expected at least 8");
+            throw new IOException("anti-tamper key slot is " + keySize + " bytes, expected at least 8");
         if (codeSize <= 0 || codeOff < 0 || codeOff + codeSize > image.length)
-            throw new IOException(CODE_SECTION + " section out of range");
+            throw new IOException("anti-tamper code section out of range");
         if (keyOff < 0 || keyOff + 8 > image.length)
-            throw new IOException(KEY_SECTION + " section out of range");
+            throw new IOException("anti-tamper key section out of range");
 
         long hash = FNV_OFFSET;
         for (long p = codeOff; p < codeOff + codeSize; p++) {
@@ -216,7 +217,7 @@ final class TamperSeal {
      */
     private static void foldStringKeys(byte[] image, long off, long size, long hash) throws IOException {
         if (size < KEY_WORDS_STRIDE || off < 0 || off + size > image.length)
-            throw new IOException(STRING_KEY_SECTION + " section out of range");
+            throw new IOException("anti-tamper key-material section out of range");
         long entries = size / KEY_WORDS_STRIDE;
         int[] fold = new int[8];
         for (int i = 0; i < 8; i++) fold[i] = (int) ((hash * FOLD_MUL[i]) >>> 32);

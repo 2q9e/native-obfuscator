@@ -292,8 +292,17 @@ enum NativeTarget {
             // A build whose named sections the linker folded away, or a code-signed Mach-O (which the
             // seal must not edit), is reported and left to the in-memory self-scan.
             try {
-                if (!TamperSeal.seal(output))
-                    System.err.println(key + ": anti-tamper static seal not applied (sections absent or image signed)");
+                if (!TamperSeal.seal(output, config.nativeAntiDebugSeed())) {
+                    // On ELF and PE the detector sections are always present (the `used` attribute keeps
+                    // them), so a miss means codegen and the post-link seal disagree on the per-build
+                    // section names -- fail loudly rather than ship a silently unsealed library. Only a
+                    // code-signed or section-folded Mach-O may legitimately return false.
+                    if (key.endsWith("-macos"))
+                        System.err.println(key + ": anti-tamper static seal not applied (image signed or sections folded)");
+                    else
+                        throw new IOException("anti-tamper seal located no detector sections "
+                            + "(section-name derivation mismatch between codegen and seal)");
+                }
             } catch (IOException sealFailure) {
                 throw new IOException("Anti-tamper seal failed for " + key + ": " + sealFailure.getMessage(),
                     sealFailure);

@@ -253,11 +253,11 @@ public final class NativeStrings {
     // holds: a read-only __TEXT section on macOS (the loader never rewrites it), a named section on
     // Linux and Windows, and nothing elsewhere. aligned(4) gives the reliable word stride the seal
     // walks. Shared so the VM program key can be bound even when string masking is off.
-    static String ndbgSectionMacro() {
+    static String ndbgSectionMacro(String sk) {
         return "#if defined(__APPLE__) && defined(__MACH__)\n"
-            + "#define NDBG_SK __attribute__((aligned(4), section(\"__TEXT,ndbgsk\"), used))\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"__TEXT," + sk + "\"), used))\n"
             + "#elif defined(__linux__) || defined(_WIN32)\n"
-            + "#define NDBG_SK __attribute__((aligned(4), section(\"ndbgsk\"), used))\n"
+            + "#define NDBG_SK __attribute__((aligned(4), section(\"" + sk + "\"), used))\n"
             + "#else\n#define NDBG_SK\n#endif\n";
     }
 
@@ -269,12 +269,12 @@ public final class NativeStrings {
     // in a caller. Defined only when the key is bound (keyfold active); otherwise it is a no-op and
     // the decryptor is an ordinary function, so a non-bound build is byte-for-byte unchanged. The
     // #ifndef guard makes it safe to emit from both the string and the VM-program support paths.
-    static String ndbgCodeMacro() {
+    static String ndbgCodeMacro(String code) {
         return "#ifndef NDBG_CODE\n"
             + "#if defined(__APPLE__) && defined(__MACH__)\n"
-            + "#define NDBG_CODE __attribute__((noinline, section(\"__TEXT,ndbgcode\"), used))\n"
+            + "#define NDBG_CODE __attribute__((noinline, section(\"__TEXT," + code + "\"), used))\n"
             + "#elif defined(__linux__) || defined(_WIN32)\n"
-            + "#define NDBG_CODE __attribute__((noinline, section(\"ndbgcode\"), used))\n"
+            + "#define NDBG_CODE __attribute__((noinline, section(\"" + code + "\"), used))\n"
             + "#else\n#define NDBG_CODE\n#endif\n"
             + "#endif\n";
     }
@@ -315,16 +315,16 @@ public final class NativeStrings {
             """;
     }
 
-    static String support(String keyfoldFn) {
+    static String support(String keyfoldFn, AntiDebug.SectionNames sec) {
         // When anti-debug is active its code hash is folded into the ChaCha key here, so a static
         // patch of the detector code yields garbage plaintext instead of a bypassable branch. The
         // key-material arrays go in a section the post-link seal locates and XORs the hash into: a
         // read-only __TEXT section on macOS (the loader never rewrites it), a named section on Linux
         // and Windows. The macro compiles to nothing when anti-debug is absent, so strings are then
         // unchanged. aligned(4) gives a reliable 44-byte stride (8 key + 3 nonce words) the seal walks.
-        String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n" : ndbgSectionMacro();
+        String sectionMacro = keyfoldFn == null ? "#define NDBG_SK\n" : ndbgSectionMacro(sec.sk());
         // NDBG_CODE seals the ChaCha keystream core (see chachaSupport); a no-op when the key is unbound.
-        sectionMacro += keyfoldFn == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : ndbgCodeMacro();
+        sectionMacro += keyfoldFn == null ? "#ifndef NDBG_CODE\n#define NDBG_CODE\n#endif\n" : ndbgCodeMacro(sec.code());
         String foldDeclaration = keyfoldFn == null ? "" : "static uint32_t " + keyfoldFn + "(unsigned);\n";
         String foldTerm = keyfoldFn == null ? "" : " ^ " + keyfoldFn + "(i)";
         return sectionMacro + foldDeclaration + chachaSupport() + ("""

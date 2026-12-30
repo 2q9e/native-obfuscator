@@ -99,6 +99,38 @@ public final class AntiDebug {
         return "antidbg_" + token(seed, id);
     }
 
+    /**
+     * Per-build names for the three anti-tamper sections, replacing the fixed {@code ndbgcode} /
+     * {@code ndbgkey} / {@code ndbgsk}. Each is an 8-character valid C identifier (a letter plus seven
+     * lowercase hex digits): a valid ELF section name for the linker's {@code __start_}/{@code __stop_}
+     * symbols, within the PE {@code Name[8]} field, and within the Mach-O {@code sectname[16]}. They are
+     * distinct by their {@code x}/{@code y}/{@code z} prefixes. Derived from the seed alone so codegen
+     * and the post-link {@code TamperSeal} agree without threading the loader id; the names vary across
+     * seeds and, in a build that also encrypts the library at rest, never appear in the artifact at all.
+     */
+    public record SectionNames(String code, String key, String sk) {}
+
+    public static SectionNames sections(long seed) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(("native anti-debug sections v1\n" + seed).getBytes(StandardCharsets.US_ASCII));
+            String h = HexFormat.of().formatHex(digest.digest());
+            return new SectionNames("x" + h.substring(0, 7), "y" + h.substring(7, 14), "z" + h.substring(14, 21));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** The Windows PE locator's name test, expanded to the derived 8-char section name per build. */
+    private static String codeSectionMatch(String code) {
+        var match = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            if (i != 0) match.append(i == 4 ? "\n                            && " : " && ");
+            match.append("n[").append(i).append("] == '").append(code.charAt(i)).append('\'');
+        }
+        return match.toString();
+    }
+
     /** The C statement inserted at a method entry; the enforcer terminates when a debugger is detected. */
     public static String guard(long seed, String id) {
         return "    " + probe(seed, id) + "_enforce(env);\n";
@@ -113,6 +145,7 @@ public final class AntiDebug {
     public static String support(long seed, String id, boolean foldStringKeys, boolean foldVmKey,
                                  Long antiVmSeed, Long antiDumpSeed) {
         String name = probe(seed, id);
+        SectionNames sec = sections(seed);
         String vmBlock = antiVmSeed == null
             ? "            NAME_GATED static int NAME_vm(void) { return 0; }\n"
             : """
@@ -626,8 +659,7 @@ public final class AntiDebug {
                 const IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(nt);
                 for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
                     const char *n = (const char *)section[i].Name;
-                    if (n[0] == 'n' && n[1] == 'd' && n[2] == 'b' && n[3] == 'g'
-                            && n[4] == 'c' && n[5] == 'o' && n[6] == 'd' && n[7] == 'e') {
+                    if (__CODESEC_MATCH__) {
                         *start = base + section[i].VirtualAddress;
                         *length = section[i].Misc.VirtualSize;
                         return *length != 0;
@@ -1324,6 +1356,9 @@ __NAME_ANTIDUMP_BLOCK__
             """)).replace("__NAME_VM_BLOCK__", vmBlock)
                 .replace("__NAME_ANTIDUMP_BLOCK__", dumpBlock)
                 .replace("__NAME_ANTIDUMP_CALL__", dumpCall)
+                .replace("__CODESEC_MATCH__", codeSectionMatch(sec.code()))
+                .replace("ndbgcode", sec.code())
+                .replace("ndbgkey", sec.key())
                 .replace("NAME", name);
     }
 
