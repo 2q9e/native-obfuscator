@@ -192,11 +192,12 @@ public class Harness {
                    "native-try-section", "native-catch-section"]
         libraries = inspect_generated_jar(result, markers, retained, 6 if zig else 1)
         with zipfile.ZipFile(result) as jar:
-            registration, = [name for name in jar.namelist() if name.endswith("/registration/0.bin")]
-            # The string-share resource name is randomized per build (derived from the loader's
-            # per-build class name), so locate it structurally: the unique 32-byte direct child of
-            # the runtime namespace rather than a fixed "string-material.bin".
-            runtime_root = registration[:registration.index("/registration/")]
+            # Registration and string-share resource names are randomized per build (derived from the
+            # loader's per-build class name), so locate them structurally rather than by fixed names:
+            # registrations are <16hex-token>/<index>.bin; the string share is the unique 32-byte
+            # direct child of the runtime namespace (was "string-material.bin").
+            registration, = [name for name in jar.namelist() if re.search(r"/[0-9a-f]{16}/0\.bin$", name)]
+            runtime_root = registration.rsplit("/", 2)[0]
             material, = [name for name in jar.namelist()
                          if name.startswith(runtime_root + "/")
                          and "/" not in name[len(runtime_root) + 1:]

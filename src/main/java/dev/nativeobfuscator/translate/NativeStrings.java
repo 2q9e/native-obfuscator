@@ -30,7 +30,21 @@ public final class NativeStrings {
      * FNV-1a over {@code simpleName + "/" + label}, three xorshift64 rounds, zero-padded lower-case hex.
      */
     public static String shareResourceName(String loaderSimpleName) {
-        String material = loaderSimpleName + "/" + "share";
+        return resourceName(loaderSimpleName, "share");
+    }
+
+    /**
+     * Per-build archive directory for the registration resources (formerly the fixed segment
+     * {@code registration/}), derived the same way as {@link #shareResourceName}. The per-index
+     * {@code /N.bin} leaf is kept structural (consumers order by index). MUST match
+     * {@code NativeRuntime#resourceName(loaderSimpleName, "registration")} byte for byte.
+     */
+    public static String registrationDirName(String loaderSimpleName) {
+        return resourceName(loaderSimpleName, "registration");
+    }
+
+    private static String resourceName(String loaderSimpleName, String label) {
+        String material = loaderSimpleName + "/" + label;
         long h = 0xcbf29ce484222325L;
         for (int i = 0; i < material.length(); i++) {
             h ^= material.charAt(i);

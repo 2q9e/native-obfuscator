@@ -136,7 +136,8 @@ def check_workflow(cli, execute, work, original, common, compiler, baseline, bal
     staged_entries = entries(staged)
     root, corpus = analysis_resources(staged_entries)
     assert corpus == balanced_corpus, "Padding or markers changed the analysis corpus"
-    registrations = [data for name, data in staged_entries.items() if name.startswith(root + "registration/")]
+    reg_entry = re.compile(re.escape(root) + r"[0-9a-f]{16}/\d+\.bin$")
+    registrations = [data for name, data in staged_entries.items() if reg_entry.match(name)]
     assert len(registrations) > 1 and all(data.startswith(b"\0\0\1") for data in registrations)
     markers = staged_entries[root + "markers.txt"].splitlines()
     assert len(markers) == 3 and len(set(markers)) == 3, markers
@@ -210,9 +211,10 @@ def check_mutations(cli, execute, work, original, common, protected_jar, protect
     reject_case("changed-anchor", {**protected, library: updated, library + ".sha256": checksum},
                 "Native analysis binding", "Native analysis binding")
 
+    reg_entry = re.compile(re.escape(root) + r"[0-9a-f]{16}/\d+\.bin$")
     registrations = sorted(
         (int(name.rsplit("/", 1)[1].removesuffix(".bin")), data)
-        for name, data in protected.items() if name.startswith(root + "registration/"))
+        for name, data in protected.items() if reg_entry.match(name))
     assert [index for index, _ in registrations] == list(range(len(registrations))), registrations
     registration_binding = (b"NOAR\x01" + len(registrations).to_bytes(4, "big")
                             + b"".join(hashlib.sha256(data).digest() for _, data in registrations))

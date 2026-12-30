@@ -337,7 +337,7 @@ public final class PaddingPipelineTest {
         require(Workflow.verify(input, bad, selected, targets, count, SEED).errors().stream()
             .anyMatch(error -> error.startsWith("Invalid native library for ")), "Accepted invalid native image with matching digest");
         var wrongRegistrationPath = new LinkedHashMap<>(entries);
-        String registration = entries.keySet().stream().filter(name -> name.endsWith("/registration/0.bin"))
+        String registration = entries.keySet().stream().filter(name -> name.matches(".*/[0-9a-f]{16}/0\\.bin"))
             .findFirst().orElseThrow();
         wrongRegistrationPath.put(registration.replace("/0.bin", "/00.bin"), wrongRegistrationPath.remove(registration));
         Archive.write(wrongRegistrationPath, bad);

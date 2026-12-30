@@ -175,7 +175,8 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
         with ZipFile(native) as output:
             assert output.read(launcher) == (classes / launcher).read_bytes()
             assert output.getinfo(second_library).comment == unpack and output.read(second_library) == data
-            registration, = (n for n in output.namelist() if n.startswith(resource_root) and n.endswith("/registration/0.bin"))
+            registration, = (n for n in output.namelist()
+                              if n.startswith(resource_root) and re.search(r"/[0-9a-f]{16}/0\.bin$", n))
             assert registration.encode("utf-8") in output.read(layers)
             assert any(n.startswith(f"{root}/classes/") and re.search(r"/Runtime[0-9a-f]{32}\.class$", n) for n in output.namelist())
         assert runtime(work, native, root, first_library) == "application-message:42:keep-this-literal"

@@ -33,7 +33,9 @@ final class TargetArchives {
     private static final String RESOURCE_ROOT = "META-INF/";
     private static final String CHECKSUM = ".sha256";
     private static final Pattern RUNTIME = Pattern.compile("Runtime[0-9a-f]{32}");
-    private static final Pattern REGISTRATION = Pattern.compile("registration/(0|[1-9][0-9]{0,8})\\.bin");
+    // The registration directory segment is randomized per build (a 16-hex token derived from the
+    // loader's class name), so match a generic token here and verify it against the derived name below.
+    private static final Pattern REGISTRATION = Pattern.compile("([0-9a-f]{16})/(0|[1-9][0-9]{0,8})\\.bin");
 
     private TargetArchives() {}
 
@@ -361,7 +363,9 @@ final class TargetArchives {
 
     private static List<byte[]> requireKnownResources(Map<String, byte[]> entries, String root, Set<String> payloads,
             Set<String> analysis, boolean masked) throws IOException {
-        String shareName = NativeStrings.shareResourceName(root.substring(RESOURCE_ROOT.length(), root.length() - 1));
+        String loaderId = root.substring(RESOURCE_ROOT.length(), root.length() - 1);
+        String shareName = NativeStrings.shareResourceName(loaderId);
+        String regDirName = NativeStrings.registrationDirName(loaderId);
         var registration = new HashMap<Integer, byte[]>();
         for (var entry : entries.entrySet()) {
             String name = entry.getKey();
@@ -382,12 +386,13 @@ final class TargetArchives {
             if (payloads.contains(name) || analysis.contains(name) || relative.equals("markers.txt")
                     || relative.equals(shareName)) continue;
             var index = REGISTRATION.matcher(relative);
-            if (!index.matches()) throw new IOException("Unrecognized resource in generated runtime: " + relative);
+            if (!index.matches() || !index.group(1).equals(regDirName))
+                throw new IOException("Unrecognized resource in generated runtime: " + relative);
             byte[] metadata = entry.getValue();
             if (metadata.length == 0 || metadata.length > NativeRuntime.MAX_REGISTRATION_BYTES
                     || RegistrationMetadata.isMasked(metadata) != masked)
                 throw new IOException("Invalid native registration resource: " + relative);
-            registration.put(Integer.parseInt(index.group(1)), metadata);
+            registration.put(Integer.parseInt(index.group(2)), metadata);
         }
         if (registration.isEmpty()) throw new IOException("Input JAR contains no native registration resources");
         var ordered = new ArrayList<byte[]>(registration.size());

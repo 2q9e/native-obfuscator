@@ -43,7 +43,7 @@ public final class NativeRuntime {
     private NativeRuntime() {}
 
     public static void register(Class<?> declaringClass, int index) {
-        String path = new StringBuilder(resourceRoot()).append("registration/").append(index).append(".bin").toString();
+        String path = new StringBuilder(resourceRoot()).append(resourceName("registration")).append("/").append(index).append(".bin").toString();
         try (InputStream input = resource(path)) {
             byte[] metadata = readUpTo(input, MAX_REGISTRATION_BYTES + 1);
             if (metadata.length == 0 || metadata.length > MAX_REGISTRATION_BYTES)

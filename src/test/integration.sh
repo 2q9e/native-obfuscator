@@ -50,7 +50,7 @@ fi
 grep -q 'require JVM bytecode' "$work/rejected.err"
 
 python3 - "$work" <<'PY'
-import json, pathlib, struct, sys, warnings, zipfile
+import json, pathlib, re, struct, sys, warnings, zipfile
 
 work = pathlib.Path(sys.argv[1])
 dry_run = [json.loads(line) for line in (work / "dry-run.jsonl").read_text().splitlines()][-1]
@@ -95,7 +95,7 @@ with zipfile.ZipFile(work / "original.jar") as original, zipfile.ZipFile(work / 
         for name in protected.namelist():
             data = protected.read(name)
             tampered.writestr(name, data[:-1] + bytes([data[-1] ^ 1]) if name in resources else data)
-    registration, = [name for name in protected.namelist() if "/registration/" in name and name.endswith(".bin")]
+    registration, = [name for name in protected.namelist() if re.search(r"/[0-9a-f]{16}/\d+\.bin$", name)]
     with zipfile.ZipFile(work / "registration-tampered.jar", "w") as tampered:
         for name in protected.namelist():
             data = protected.read(name)

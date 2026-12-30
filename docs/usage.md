@@ -541,14 +541,13 @@ limited to 1 MiB and must omit document type declarations.
   self-contained build byte for byte. The staged `verify`/`apply` path does not yet
   take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
   `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
-- **Keyless at-rest encryption is refused by default.** Because `--native-key-password`
+- **Keyless at-rest encryption warns loudly.** Because `--native-key-password`
   is the only input that puts a secret outside the artifact, a build that sets
   `--native-payload-seed` or `--native-string-seed` *without* it has a key fully
-  reproducible from the JAR — obfuscation at rest, not a secret. So that case is now a hard
-  error by default: a "protected" build with no real protection cannot ship unnoticed. Pass
-  `--insecure-no-passphrase` to build obfuscation-only on purpose; even then the build prints
-  a prominent multi-line stderr warning, so the choice is on the record. JSON key is
-  `insecureNoPassphrase`.
+  reproducible from the JAR — obfuscation at rest, not a secret. The build still succeeds with
+  no extra input, but prints a prominent multi-line stderr warning so a "protected" build with
+  no real protection can never go out unnoticed. Pass `--insecure-no-passphrase` (JSON key
+  `insecureNoPassphrase`) to acknowledge an obfuscation-only build and silence the warning.
 - **Passphrase delivery is the new attack surface.** The passphrase itself fully defeats the
   recompute-the-key-from-the-JAR attack, but it has to reach the runtime somehow —
   `NATIVE_OBFUSCATOR_KEY` in the environment, a launcher script, a config file. Whatever

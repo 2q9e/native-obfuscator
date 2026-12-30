@@ -53,8 +53,10 @@ final class Workflow {
         "^META-INF/(Runtime[0-9a-f]{32})/"
             + "((?:x86_64|aarch64)-(?:linux|windows|macos))/"
             + "(libprotected\\.(?:so|dylib)|protected\\.dll)$");
+    // The registration directory segment is a per-build 16-hex token (derived from the loader class
+    // name); captured as group(2) and checked against NativeStrings#registrationDirName below.
     private static final Pattern REGISTRATION = Pattern.compile(
-        "^META-INF/(Runtime[0-9a-f]{32})/registration/(0|[1-9][0-9]*)\\.bin$");
+        "^META-INF/(Runtime[0-9a-f]{32})/([0-9a-f]{16})/(0|[1-9][0-9]*)\\.bin$");
     private static final Pattern RESOURCE_NAMESPACE = Pattern.compile("^META-INF/Runtime[0-9a-f]{32}/");
     private static final int REGISTRATION_LIMIT = 16 * 1024 * 1024;
 
@@ -347,18 +349,22 @@ final class Workflow {
             Matcher registration = REGISTRATION.matcher(entry.getKey());
             if (registration.matches()) {
                 String runtimeId = registration.group(1);
-                registrationIds.add(runtimeId);
-                registrationCount++;
-                if (entry.getValue().length == 0 || entry.getValue().length > REGISTRATION_LIMIT)
-                    errors.add("Invalid registration resource size: " + entry.getKey());
-                try {
-                    int index = Integer.parseInt(registration.group(2));
-                    Map<Integer, byte[]> resources =
-                        registrationResources.computeIfAbsent(runtimeId, ignored -> new LinkedHashMap<>());
-                    if (resources.putIfAbsent(index, entry.getValue()) != null)
-                        errors.add("Duplicate registration index " + index + " for " + runtimeId);
-                } catch (NumberFormatException failure) {
-                    errors.add("Invalid registration index in " + entry.getKey());
+                if (!registration.group(2).equals(NativeStrings.registrationDirName(runtimeId))) {
+                    errors.add("Unexpected resource in generated runtime namespace: " + entry.getKey());
+                } else {
+                    registrationIds.add(runtimeId);
+                    registrationCount++;
+                    if (entry.getValue().length == 0 || entry.getValue().length > REGISTRATION_LIMIT)
+                        errors.add("Invalid registration resource size: " + entry.getKey());
+                    try {
+                        int index = Integer.parseInt(registration.group(3));
+                        Map<Integer, byte[]> resources =
+                            registrationResources.computeIfAbsent(runtimeId, ignored -> new LinkedHashMap<>());
+                        if (resources.putIfAbsent(index, entry.getValue()) != null)
+                            errors.add("Duplicate registration index " + index + " for " + runtimeId);
+                    } catch (NumberFormatException failure) {
+                        errors.add("Invalid registration index in " + entry.getKey());
+                    }
                 }
             }
 

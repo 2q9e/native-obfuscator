@@ -160,31 +160,23 @@ final class ProtectionOptions {
         // The payload (and string) key is bound to a run-time passphrase only when one is given.
         // Without it the key is derived purely from material shipped inside the JAR, so anyone with
         // the file can recompute it: that is obfuscation at rest, not a secret the shipper controls.
-        // Secure by default: at-rest encryption without a passphrase is REFUSED, so a "protected"
-        // build with no real protection can never ship unnoticed. --insecure-no-passphrase is the
-        // explicit, self-documenting opt-out for anyone who genuinely wants obfuscation-only; even
-        // then it prints a loud warning so the choice is on the record.
+        // The build still proceeds with no extra input required, but prints a loud, unmissable
+        // warning so a keyless "protected" build can never go out unnoticed. --insecure-no-passphrase
+        // silences the warning for anyone who genuinely wants obfuscation-only and accepts the trade.
         boolean insecureNoPassphrase = options.containsKey("--insecure-no-passphrase");
-        if (keyPassword == null && (payloadSeed != null || stringSeed != null)) {
+        if (keyPassword == null && (payloadSeed != null || stringSeed != null) && !insecureNoPassphrase) {
             String which = payloadSeed != null ? "--native-payload-seed" : "--native-string-seed";
-            if (!insecureNoPassphrase)
-                throw new IllegalArgumentException(which + " without --native-key-password produces a "
-                    + "build whose key is fully reproducible from the JAR (obfuscation at rest, not a "
-                    + "secret). Add --native-key-password <phrase> for a real key, or pass "
-                    + "--insecure-no-passphrase to build obfuscation-only on purpose.");
             System.err.println("========================================================================");
             System.err.println("WARNING: at-rest encryption has NO out-of-artifact key.");
-            System.err.println("  " + which + " was set with --insecure-no-passphrase and no");
-            System.err.println("  --native-key-password. The key is derived entirely from material");
-            System.err.println("  shipped inside the JAR, so anyone with the file can recompute it and");
-            System.err.println("  decrypt the payload. This raises the bar to reverse-engineering, but it");
-            System.err.println("  is obfuscation at rest, not a secret you control. For a real key, add");
-            System.err.println("  --native-key-password <phrase> (supplied at run time via the");
-            System.err.println("  NATIVE_OBFUSCATOR_KEY env var or -Dnativeobfuscator.key).");
+            System.err.println("  " + which + " was set without --native-key-password. The key is");
+            System.err.println("  derived entirely from material shipped inside the JAR, so anyone with");
+            System.err.println("  the file can recompute it and decrypt the payload. This raises the bar");
+            System.err.println("  to reverse-engineering, but it is obfuscation at rest, not a secret you");
+            System.err.println("  control. For a real key, add --native-key-password <phrase> (supplied");
+            System.err.println("  at run time via the NATIVE_OBFUSCATOR_KEY env var or -Dnativeobfuscator.key).");
+            System.err.println("  Pass --insecure-no-passphrase to acknowledge this and silence the warning.");
             System.err.println("========================================================================");
-        } else if (insecureNoPassphrase && keyPassword != null)
-            throw new IllegalArgumentException("--insecure-no-passphrase conflicts with "
-                + "--native-key-password; pass only one.");
+        }
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
         boolean vmLazyDecrypt = options.containsKey("--native-vm-lazy-decrypt");
         boolean rotateExplicitOn = options.containsKey("--native-vm-rotate-dispatch");

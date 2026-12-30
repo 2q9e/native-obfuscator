@@ -424,7 +424,7 @@ final class Protector {
                     binding.method.desc)).toList();
                 var metadata = RegistrationMetadata.encode(methods, id, index, config.nativeStringSeed);
                 appendRegistrations(source, registrations, bindings, index, metadata, analysisPlan != null);
-                registrationResources.put(RESOURCE + id + "/registration/" + index + ".bin", metadata.bytes());
+                registrationResources.put(RESOURCE + id + "/" + NativeStrings.registrationDirName(id) + "/" + index + ".bin", metadata.bytes());
                 if (config.nativeStringSeed != null) {
                     for (var binding : bindings)
                         for (var bridge : binding.bridges)

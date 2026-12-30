@@ -59,11 +59,14 @@ def check_protection(report, jar, work):
                  if name.startswith("META-INF/Runtime") and name.endswith("/" + manifest)]
     if len(manifests) != 1:
         raise AssertionError(f"Expected one balanced runtime manifest: {manifests}")
-    registration_root = manifests[0].removesuffix(manifest) + "registration/"
-    registrations = sorted(name for name in names if name.startswith(registration_root) and name.endswith(".bin"))
-    expected_registrations = [registration_root + f"{index}.bin" for index in range(len(OWNERS) + len(generated))]
-    if registrations != expected_registrations:
-        raise AssertionError(f"Expected application and utility registrations in one runtime: {registrations}")
+    runtime_root = manifests[0].removesuffix(manifest)
+    # The registration directory is a per-build 16-hex token; registrations are <token>/<index>.bin.
+    entry = re.compile(re.escape(runtime_root) + r"([0-9a-f]{16})/(\d+)\.bin$")
+    found = [(m.group(1), int(m.group(2))) for name in names if (m := entry.match(name))]
+    directories = {token for token, _ in found}
+    indices = sorted(index for _, index in found)
+    if len(directories) != 1 or indices != list(range(len(OWNERS) + len(generated))):
+        raise AssertionError(f"Expected application and utility registrations in one runtime: {sorted(found)}")
 
 
 def main():

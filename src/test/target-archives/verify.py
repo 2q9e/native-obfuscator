@@ -288,7 +288,7 @@ final class SplitFixture {
                    "-jar", host_analysis).stdout == "split fixture value\n"
         manifest_entries = read(analysis)
         resource = next(name for name in manifest_entries if "/analysis/" in name and not name.endswith("/manifest.bin"))
-        registration = next(name for name in manifest_entries if name.endswith("/registration/0.bin"))
+        registration = next(name for name in manifest_entries if re.search(r"/[0-9a-f]{16}/0\.bin$", name))
         for name, diagnostic in ((resource, "Analysis resource checksum mismatch"),
                                  (registration, "Invalid native registration digest table")):
             data = manifest_entries[name]
@@ -308,7 +308,7 @@ final class SplitFixture {
                    "-jar", analysis_repacked).stdout == "split fixture value\n"
 
         registration_digest = hashlib.sha256(manifest_entries[registration]).digest()
-        registration_count = sum("/registration/" in name for name in manifest_entries)
+        registration_count = sum(1 for name in manifest_entries if re.search(r"/[0-9a-f]{16}/\d+\.bin$", name))
         anchor = b"NOAR\x01" + registration_count.to_bytes(4, "big") + registration_digest
         assert anchor in bound_library
         local_transform.write_bytes(bound_library.replace(anchor, anchor[:-1] + bytes([anchor[-1] ^ 1])))
