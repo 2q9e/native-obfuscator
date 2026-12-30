@@ -123,6 +123,7 @@ final class ConfigOptions {
         value("files", Scope.STATE, "state-dir");
 
         value("application", Scope.APPLICATION, "application-profile");
+        options("application", Kind.SWITCH, Scope.APPLICATION, "minecraft-keep-entrypoints");
 
         options("selection", Kind.LIST, Scope.COVERAGE, "include", "exclude", "include-regex", "exclude-regex", "hierarchy-jar");
         value("selection", Scope.COVERAGE, "include-annotation", "exclude-annotation", "unsupported", "min-instructions",

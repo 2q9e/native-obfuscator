@@ -59,6 +59,7 @@ final class Protector {
                   boolean nativeVmLazyDecrypt, boolean nativeVmRotateDispatch,
                   boolean customDynamic, VmRouting nativeVmRouting,
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
+                  boolean minecraftKeepEntrypoints,
                   ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed,
                   Long nativeAntiDumpSeed, Long nativePayloadSeed, String nativeKeyPassword) {
         Config {
@@ -78,7 +79,7 @@ final class Protector {
                 NativeTarget.Limits.DEFAULT, LlvmScope.ALL, JvmTransforms.OFF, MethodSelection.NONE, null, 1, "-O2", Map.of(), false,
                 null, null, null, null, false, IntegerVm.Mode.STACK, false, 100, null, false, false, false,
                 VmRouting.ALL, false, false,
-                CustomIntrinsics.EMPTY, ApplicationProfile.JAVA, null, null, null, null, null);
+                CustomIntrinsics.EMPTY, false, ApplicationProfile.JAVA, null, null, null, null, null);
         }
 
         Config withOutput(Path replacement) {
@@ -89,7 +90,7 @@ final class Protector {
                 nativeBundle, nativeFlowSeed, nativeStringSeed,
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
-                pinDefaultSerialUid, intrinsics, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
+                pinDefaultSerialUid, intrinsics, minecraftKeepEntrypoints, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
                 nativeAntiDumpSeed, nativePayloadSeed, nativeKeyPassword);
         }
 
@@ -243,8 +244,19 @@ final class Protector {
         if (files.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find())
                 || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find()))
             throw new IOException("Input already uses the generated runtime resource namespace");
-        var exclusions = config.applicationProfile.nativeKeeps(files);
+        var exclusions = new java.util.LinkedHashMap<>(config.applicationProfile.nativeKeeps(files));
         if (config.applicationProfile == ApplicationProfile.MINECRAFT) {
+            if (!config.minecraftKeepEntrypoints) {
+                // Virtualize Fabric/Quilt entrypoint method bodies. Drop them from the bytecode-keep gate so
+                // their methods are selected and lowered to native, while the class NAME stays protected via
+                // the separate class map (ClassPaths.remap/classKeeps, already applied above). The register
+                // call injected at the head of each rewritten class's <clinit> binds its natives before the
+                // loader can construct the class or call onInitialize, so JNI dispatch is linked in time -
+                // the same guarantee every other virtualized class relies on. Language adapters, mixin
+                // plugins, access transformers, and Forge entrypoints deliberately stay as bytecode (they run
+                // in early/woven contexts); --minecraft-keep-entrypoints restores the whole-class keep.
+                exclusions.values().removeIf(r -> r.equals("Fabric entrypoint") || r.equals("Quilt entrypoint"));
+            }
             // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
             // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
             // hid their own code in a nested jar expecting protection, it ships fully readable. Warn once,

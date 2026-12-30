@@ -1262,10 +1262,17 @@ and promotion. Add it to existing mod builds to keep loader-aware protection.
 
 Every protection composes with the profile. Code virtualization, string and
 payload encryption, the native anti-tamper seal, and the JVM bytecode
-transforms all apply to the mod's own classes, while the loader entry points
-and Mixin classes identified from the metadata stay as plain bytecode so the
-loader can instantiate them and the Mixin processor can weave them; their
-annotations, members, and signatures are preserved intact. The profile also
+transforms all apply to the mod's own classes. Fabric and Quilt entrypoint
+classes keep their name and still implement their entrypoint interface, but by
+default their method bodies are virtualized too, so the init logic is protected
+rather than shipped as readable bytecode; the registration call the tool inserts
+at the head of each rewritten class's static initializer binds the native
+methods before the loader can construct the class or call `onInitialize`. Pass
+`--minecraft-keep-entrypoints` to keep entrypoint classes fully as bytecode.
+Mixin classes, mixin plugins, language adapters, access transformers, and Forge
+entrypoints stay as plain bytecode so the loader can instantiate them and the
+Mixin processor can weave them; their annotations, members, and signatures are
+preserved intact. See `examples/entrypoint-vm` for a runnable proof. The profile also
 defaults `--unsupported` to `retain`, because a mod almost always contains
 methods the numeric VM cannot take whole (modern `invokedynamic` string
 concatenation, some lambda-metafactory shapes); those stay as bytecode instead

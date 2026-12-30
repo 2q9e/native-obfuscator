@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "entrypoint_vm_example",
+  "version": "1.0.0",
+  "name": "Entrypoint VM Example",
+  "description": "Demonstrates Fabric entrypoint-body virtualization under --application-profile minecraft.",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.example.evm.ExampleEntrypoint"
+    ]
+  }
+}

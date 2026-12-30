@@ -255,6 +255,7 @@ final class ProtectionOptions {
             vmLazyDecrypt, vmRotateDispatch,
             options.containsKey("--allow-custom-invokedynamic"), vmRouting,
             options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
+            options.containsKey("--minecraft-keep-entrypoints"),
             applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed, payloadSeed, keyPassword);
     }
 

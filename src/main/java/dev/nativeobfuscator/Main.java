@@ -81,6 +81,7 @@ public final class Main {
                 --unsupported POLICY  fail (default) or retain.
                 --class-map PATH      Remap internal class paths before method selection.
                 --application-profile PROFILE  java (default) or minecraft for mod loader metadata.
+                --minecraft-keep-entrypoints  Keep Fabric/Quilt entrypoint classes fully as bytecode. By default the minecraft profile virtualizes their method bodies (the class name stays) so init logic is protected too.
 
                 Native build
                 --output-directory DIR  With protect, write a combined archive and one archive per target to a new directory.

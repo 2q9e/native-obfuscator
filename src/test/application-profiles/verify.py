@@ -110,7 +110,11 @@ with tempfile.TemporaryDirectory(prefix="native-app-profile-") as directory:
     protected_mod = work / "mod-native.jar"
     mod_flags = ("--input", mod, "--config", config, *selectors, "--padding", "off", "--jvm-all-seed", "42")
     stage = report(tool, "harden", *mod_flags, "--output", protected_mod)
-    assert stage["verification"]["verifiedMethods"] == ["demo/Worker#calc(I)I"], stage
+    # The minecraft profile virtualizes Fabric/Quilt entrypoint bodies by default (demo/Entrypoint), while
+    # the class name is still kept from renaming. The Forge entrypoint (demo/LegacyMod) stays bytecode.
+    assert set(stage["verification"]["verifiedMethods"]) == {
+        "demo/Worker#calc(I)I", "demo/Entrypoint#text()Ljava/lang/String;"
+    }, stage
     run(tool, "verify", *mod_flags, "--staged", protected_mod)
     assert launch(protected_mod) == expected
     run(tool, "verify", "--input", mod, *selectors, "--padding", "off", "--jvm-all-seed", "42",
