@@ -244,6 +244,26 @@ final class Protector {
                 || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find()))
             throw new IOException("Input already uses the generated runtime resource namespace");
         var exclusions = config.applicationProfile.nativeKeeps(files);
+        if (config.applicationProfile == ApplicationProfile.MINECRAFT) {
+            // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
+            // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
+            // hid their own code in a nested jar expecting protection, it ships fully readable. Warn once,
+            // listing the nested jars, so "skids can't source it" never rests on a false belief.
+            var nested = original.entries().keySet().stream()
+                .filter(e -> e.length() > 4 && e.regionMatches(true, e.length() - 4, ".jar", 0, 4)
+                    && (e.regionMatches(true, 0, "META-INF/jars/", 0, 14)
+                        || e.regionMatches(true, 0, "META-INF/jarjar/", 0, 16)))
+                .sorted().toList();
+            if (!nested.isEmpty()) {
+                System.err.println("========================================================================");
+                System.err.println("WARNING: " + nested.size() + " nested jar-in-jar archive(s) are preserved but NOT protected.");
+                System.err.println("  Code inside these bundled jars ships readable (no virtualization, string");
+                System.err.println("  masking, or renaming). Keep only third-party dependencies here; move your");
+                System.err.println("  own mod logic into the top-level jar so it is virtualized and protected:");
+                for (String n : nested) System.err.println("    " + n);
+                System.err.println("========================================================================");
+            }
+        }
         var jvmCandidates = config.jvmTransforms.candidates(files, config.applicationProfile);
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
         var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()

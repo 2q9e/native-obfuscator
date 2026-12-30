@@ -154,6 +154,21 @@ final class ProtectionOptions {
         Long antiVmSeed = ConfigOptions.unsignedOption(options, "--native-anti-vm-seed");
         if (antiVmSeed != null && antiDebugSeed == null)
             throw new IllegalArgumentException("--native-anti-vm-seed requires --native-anti-debug-seed");
+        if (antiVmSeed != null && applicationProfile == ApplicationProfile.MINECRAFT) {
+            // Anti-VM aborts a protected method when it detects a virtual machine. Minecraft servers
+            // routinely run on VPS/virtualized hosts and many players run the game inside a VM, so for a
+            // publicly distributed mod anti-VM refuses to run for legitimate users. Warn loudly rather
+            // than silently ship a mod that dies on those machines; the feature itself is unchanged.
+            System.err.println("========================================================================");
+            System.err.println("WARNING: anti-VM is enabled for a Minecraft mod.");
+            System.err.println("  A protected method aborts when it detects a virtual machine. Minecraft");
+            System.err.println("  servers almost always run on VPS/virtualized hosts, and some players run");
+            System.err.println("  the game inside a VM, so anti-VM will refuse to run for legitimate users");
+            System.err.println("  of a publicly distributed mod. Drop --native-anti-vm-seed unless every");
+            System.err.println("  target machine is known to be bare metal. Anti-debug and anti-dump are");
+            System.err.println("  safe to keep, but test the mod on its target launcher before release.");
+            System.err.println("========================================================================");
+        }
         Long antiDumpSeed = ConfigOptions.unsignedOption(options, "--native-anti-dump-seed");
         if (antiDumpSeed != null && antiDebugSeed == null)
             throw new IllegalArgumentException("--native-anti-dump-seed requires --native-anti-debug-seed");

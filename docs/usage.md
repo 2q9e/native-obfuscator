@@ -1272,6 +1272,18 @@ concatenation, some lambda-metafactory shapes); those stay as bytecode instead
 of failing the build, so a mod protects without extra flags. Pass
 `--unsupported fail` to restore the strict default.
 
+Two distribution guards fire under this profile. Anti-VM (`--native-anti-vm-seed`)
+makes a protected method abort when it detects a virtual machine; Minecraft
+servers almost always run on virtualized hosts and some players run the game in
+a VM, so the build warns that anti-VM will refuse to run for legitimate users of
+a publicly distributed mod. Drop the seed unless every target is bare metal;
+anti-debug and anti-dump stay safe to keep. Separately, Fabric jar-in-jar
+(`META-INF/jars`) and Forge JarJar (`META-INF/jarjar`) nested archives are
+preserved byte-for-byte but their classes are not virtualized or obfuscated, so
+the build lists any it finds and warns that code bundled there ships readable.
+Keep only third-party dependencies in nested jars; move the mod's own logic into
+the top-level jar to have it protected.
+
 Give Native Obfuscator the mod in its production mappings. For Fabric Loom,
 use the `remapJar` output. Select methods by their final names and use
 `analyze` to see which classes the loader metadata keeps in Java.
