@@ -1260,6 +1260,18 @@ Set `--application-profile minecraft` for a packaged mod. In shared JSON, use
 key. Use the same profile for planning class maps, staging, verification,
 and promotion. Add it to existing mod builds to keep loader-aware protection.
 
+Every protection composes with the profile. Code virtualization, string and
+payload encryption, the native anti-tamper seal, and the JVM bytecode
+transforms all apply to the mod's own classes, while the loader entry points
+and Mixin classes identified from the metadata stay as plain bytecode so the
+loader can instantiate them and the Mixin processor can weave them; their
+annotations, members, and signatures are preserved intact. The profile also
+defaults `--unsupported` to `retain`, because a mod almost always contains
+methods the numeric VM cannot take whole (modern `invokedynamic` string
+concatenation, some lambda-metafactory shapes); those stay as bytecode instead
+of failing the build, so a mod protects without extra flags. Pass
+`--unsupported fail` to restore the strict default.
+
 Give Native Obfuscator the mod in its production mappings. For Fabric Loom,
 use the `remapJar` output. Select methods by their final names and use
 `analyze` to see which classes the loader metadata keeps in Java.

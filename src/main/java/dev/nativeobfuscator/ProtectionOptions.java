@@ -88,7 +88,12 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("Output options require protect");
         if (output != null && (input.equals(output) || (Files.exists(output) && Files.isSameFile(input, output))))
             throw new IllegalArgumentException("Input and output must be distinct files");
-        boolean skip = switch (options.getOrDefault("--unsupported", "fail")) {
+        // Minecraft mods always carry methods the VM cannot take whole (modern invokedynamic string
+        // concatenation, some lambda metafactory shapes), and those must stay as bytecode rather than
+        // fail the build -- so the Minecraft profile retains unsupported methods by default. An explicit
+        // --unsupported still wins, and the plain Java profile keeps the strict "fail" default.
+        String unsupportedDefault = applicationProfile == ApplicationProfile.MINECRAFT ? "retain" : "fail";
+        boolean skip = switch (options.getOrDefault("--unsupported", unsupportedDefault)) {
             case "fail" -> false;
             case "retain" -> true;
             default -> throw new IllegalArgumentException("Expected --unsupported fail or retain");
