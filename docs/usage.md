@@ -314,7 +314,18 @@ limited to 1 MiB and must omit document type declarations.
     reverse-engineering tools running alongside it (x64dbg, OllyDbg, IDA,
     WinDbg, dnSpy, de4dot, Scylla, PE-sieve, Cheat Engine, Cutter and similar),
     excluding dual-use sysadmin and network tools so a clean machine is not
-    terminated.
+    terminated. It additionally **verifies the detection APIs themselves have not
+    been neutralised**: the prologues of `IsDebuggerPresent`,
+    `CheckRemoteDebuggerPresent`, `NtQueryInformationProcess`,
+    `NtSetInformationThread`/`NtQueryInformationThread`, `NtClose` and
+    `DbgUiRemoteBreakin` are inspected for a software breakpoint (`0xCC`) or an inline
+    jump; a jump is followed to its target and flagged only when it lands in
+    anonymous/private memory (a hand-built trampoline), while a jump into a mapped,
+    named module is tolerated so endpoint-protection shims on a managed machine do not
+    trip it. This is the direct counter to the standard bypass — defeating those very
+    APIs with an anti-anti-debug tool (ScyllaHide, TitanHide, x64dbg's hide) or a
+    breakpoint — turning "trust the OS answer" into "detect that the answer was
+    tampered with". A clean export begins with none of these, so it is noise-free.
   - **macOS** reads the `P_TRACED` flag and the parent process name
     (`lldb`/`debugserver`/…) through `sysctl` and sets `PT_DENY_ATTACH`.
   - **All platforms** also time a tiny deterministic block: under single-step or
@@ -409,60 +420,69 @@ limited to 1 MiB and must omit document type declarations.
   (leaf 1), the hypervisor vendor leaf `0x40000000` (VMware, KVM, VirtualBox, Xen,
   QEMU/TCG, bhyve, Parallels, ACRN), the CPU brand string, and CPUID VM-exit
   timing — CPUID always traps under hardware virtualization, so its latency far
-  exceeds a non-trapping RDTSC baseline. Microsoft's hypervisor is handled apart
-  from the others, because modern Windows runs the host OS itself on it whenever
+  exceeds a non-trapping RDTSC baseline. **Firmware identity is read first and gates
+  the CPUID hypervisor and timing signals**, which is what keeps a bare-metal host
+  from being flagged. Modern Windows runs the OS itself on a hypervisor whenever
   Hyper-V, VBS, WSL2, Credential Guard or memory integrity is enabled — the default
-  on most Windows 10 and 11 machines — so the hypervisor-present bit and a
-  `Microsoft Hv` vendor are not on their own evidence of a guest. The detector reads
-  the Hyper-V partition-privilege leaf (`0x40000003`): the root (parent) partition
-  that is the bare-metal host holds the `CreatePartitions` privilege and scores
-  nothing, while a Hyper-V guest lacks it and is scored (and corroborated by the
-  SMBIOS `Virtual Machine` string). On a Microsoft-hypervisor root the timing probe
-  is skipped, since the hypervisor synthesizes CPUID for the host too; it still runs
-  everywhere else, so a stealth guest that hides its hypervisor bit and vendor is
-  caught by latency alone. The timing check is the signal the
-  VM-hiding tools cannot remove, because they rewrite static artifacts (registry,
-  DMI, firmware) and not instruction latency; it compares minima against a floor
-  and a large multiple of the measurement overhead to stay portable across
-  hardware. On Linux (any architecture) it also reads the `/sys/class/dmi/id`
-  vendor fields and guest-tool device nodes through raw syscalls, checks for a
-  `/sys/hypervisor/type` node (which Xen exposes on any architecture), and matches
-  common virtual-NIC MAC prefixes (VMware, VirtualBox, QEMU/KVM, Xen, Parallels)
-  against a fixed list of interface names — the last two cover an arm64 KVM/QEMU
-  guest whose firmware never fills in DMI, where the x86 CPUID path cannot run. On
-  Windows it reads the SMBIOS firmware table (`GetSystemFirmwareTable`) for the
-  same vendor/product strings, covering both x64 and ARM64. On macOS it reads
-  `hw.model` and the CPU brand string through `sysctlbyname`, covering Apple
-  Silicon where there is no CPUID. Because it aborts
-  in every VM — legitimate cloud hosts and analysis sandboxes alike — it is opt-in
-  and separate from anti-debug. The x86-64 timing threshold may need calibration
-  for unusual hardware; like the integrity seal, the x86 and non-Linux paths are
-  statically verified from a Linux host and should be validated on the real target.
-  JSON key is `nativeAntiVmSeed`.
+  on most Windows 10 and 11 machines — so the hypervisor-present bit, a `Microsoft
+  Hv` vendor and a trapping CPUID are all present on genuine hardware and were the
+  one remaining false-positive path. The detector reads the platform firmware
+  (SMBIOS on Windows, `/sys/class/dmi/id` on Linux, `hw.model` on macOS): a VM marker
+  (`VMware`, `QEMU`, `Virtual Machine`, `Hyper-V`, …) is decisive, while a recognized
+  OEM name (ASUS, Dell, Lenovo, HP, Gigabyte, Apple, Surface, …) with no VM marker
+  positively identifies real hardware and **suppresses** the CPUID hypervisor-present,
+  Hyper-V-child and VM-exit-timing scores entirely. A foreign hypervisor vendor in
+  CPUID (VMware, KVM, VirtualBox, Xen, QEMU/TCG, bhyve, Parallels, ACRN) is reported
+  by no physical CPU, so it stays decisive even against firmware spoofed to look like
+  an OEM machine. The Hyper-V partition-privilege leaf (`0x40000003`) still
+  distinguishes a bare-metal root partition from a guest child, and on a positively
+  identified root the timing probe is skipped (the hypervisor synthesizes CPUID for
+  the host too). Where firmware is unreadable or unrecognised, the CPUID signals run
+  as before, so a stealth guest is still caught: VM-exit timing is tiered — an extreme
+  CPUID-trap ratio, impossible on bare metal, is decisive on its own, while a moderate
+  ratio only corroborates another signal. Timing is the one vector the VM-hiding tools
+  cannot remove, because they rewrite static artifacts (registry, DMI, firmware) and
+  not instruction latency. On Linux it also reads guest-tool device nodes through raw
+  syscalls, checks for a `/sys/hypervisor/type` node (which Xen exposes on any
+  architecture), and matches common virtual-NIC MAC prefixes against a fixed list of
+  interface names — covering an arm64 KVM/QEMU guest whose firmware never fills in DMI,
+  where the x86 CPUID path cannot run. On macOS a readable `hw.model` with no VM
+  marker is treated as real hardware, covering Apple Silicon where there is no CPUID.
+  Because it still aborts inside a genuine VM — legitimate cloud hosts and analysis
+  sandboxes alike — it is opt-in and separate from anti-debug. Like the integrity
+  seal, the x86 and non-Linux paths are statically verified from a Linux host and
+  should be validated on the real target. JSON key is `nativeAntiVmSeed`.
 - `--native-anti-dump-seed 42` hardens the native library against memory dumping and
   requires `--native-anti-debug-seed`. It runs once at start-up through the shared
   enforcer (so it is placed in the sealed code section and covered by the integrity
   check) and layers three defences. It denies acquisition — core dumps are disabled
   (`RLIMIT_CORE`, plus the `PR_SET_DUMPABLE` clear anti-debug already applies, which
   also blocks `/proc/self/mem` and `process_vm_readv` for non-root; ptrace-based
-  dumps are caught by the tracer check). On Linux it additionally marks the sealed
-  detector section `MADV_DONTDUMP` (so it is excluded from any dump that bypasses
-  `RLIMIT_CORE`, such as a widened `coredump_filter` or a live snapshot) and
-  `MADV_DONTFORK` (so it is not carried into a child, closing the fork-then-dump
-  trick); it reuses the same section lookup the integrity check trusts, so it
-  covers exactly the sealed bytes. On Windows it also suppresses the error-reporting
-  "stopped working" dialog (`SetErrorMode`), so a fault does not offer an attacker a
-  "Debug" button or an automatic minidump; this sets process error-mode state, not
-  an exception handler, so it does not interfere with the host JVM's own SEH/VEH
-  use. It spoils reconstruction — the runtime-unused
-  fields of the in-memory ELF header (the section-header table and `e_ident` padding;
-  on Windows the DOS stub, preserving `e_lfanew`) are scrambled, so a carved dump has
-  no section map to rebuild from, the step the dump-repair tools (Scylla, PE-sieve)
-  depend on. And the payload a dump would yield is already native, virtualized and
-  string-encrypted. The ELF scramble restores the segment's exact original protection
-  and only edits a non-executable header page, so it never drops execute permission on
-  code (it is skipped where the header shares a page with code). macOS denies the core
-  dump only, as its Mach-O header is read-only and ad-hoc-signed. Like the integrity
+  dumps are caught by the tracer check). On Linux it additionally marks the **whole
+  library** — every `PT_LOAD` segment, code and data, not only the detector section —
+  `MADV_DONTDUMP` (so a core dump or live snapshot that bypasses `RLIMIT_CORE`, such as
+  a widened `coredump_filter`, carries none of our mapped image) and marks the sealed
+  detector section `MADV_DONTFORK` (so it is not carried into a child, closing the
+  fork-then-dump trick); `MADV_DONTDUMP` affects only dump capture, so it never changes
+  execution. On Windows it also suppresses the error-reporting "stopped working" dialog
+  (`SetErrorMode`), so a fault does not offer an attacker a "Debug" button or an
+  automatic minidump; this sets process error-mode state, not an exception handler, so
+  it does not interfere with the host JVM's own SEH/VEH use. It spoils reconstruction —
+  on Linux the runtime-unused fields of the in-memory ELF header (section-header table
+  and `e_ident` padding) are scrambled; on Windows the loader **locates its own image
+  even when the payload is reflectively mapped** (scanning page-aligned to the MZ/PE
+  header when it is absent from the module list) and scrubs the DOS stub, the PE
+  signature, the section-header names and the Export, Import, IAT and Debug data
+  directories — exactly the fields the dump-repair tools (Scylla, PE-sieve) rebuild an
+  import table and section map from. The loader has already applied relocations,
+  resolved imports and resolved the exports `RegisterNatives` needed, so none of those
+  fields is read again in-process; the x64 unwind table (registered via
+  `RtlAddFunctionTable`), TLS, base relocations and Load Config are left intact, so
+  execution is unaffected. And the payload a dump would yield is already native,
+  virtualized and string-encrypted. The ELF scramble restores the segment's exact
+  original protection and only edits a non-executable header page, so it never drops
+  execute permission on code. macOS denies the core dump only, as its Mach-O header is
+  read-only and ad-hoc-signed. Like the integrity
   seal, the x86/PE and macOS paths are statically verified from a Linux host and
   should be validated on the real target. JSON key is `nativeAntiDumpSeed`.
 - `--native-string-seed 42` encrypts direct string loads emitted in converted
@@ -509,6 +529,14 @@ limited to 1 MiB and must omit document type declarations.
   self-contained build byte for byte. The staged `verify`/`apply` path does not yet
   take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
   `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
+- **Keyless at-rest encryption is warned about, loudly.** Because `--native-key-password`
+  is the only input that puts a secret outside the artifact, a build that sets
+  `--native-payload-seed` or `--native-string-seed` *without* it has a key fully
+  reproducible from the JAR — obfuscation at rest, not a secret. Such a build now prints a
+  prominent multi-line warning to stderr saying exactly that and how to fix it, so it can
+  never be a silent downgrade. `--require-key-password` turns that warning into a hard
+  error, for release and CI pipelines that must not ship a keyless at-rest build by
+  accident. JSON key is `requireKeyPassword`.
 - With `--native-payload-seed`, the key derivation and decryption no longer run in the Java
   loader. The build ships a small, stripped, **unencrypted** native bootstrap stub
   (`bootstrap.dll` / `libbootstrap.so` / `libbootstrap.dylib`) beside the payload; the loader

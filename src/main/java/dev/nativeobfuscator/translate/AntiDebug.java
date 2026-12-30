@@ -139,6 +139,62 @@ public final class AntiDebug {
                 int cached = atomic_load_explicit(&NAME_vm_cache, memory_order_relaxed);
                 if (cached >= 0) return cached;
                 int score = 0;
+                int firmware_vm = 0, firmware_real = 0;
+                static const char *const NAME_vm_marks[] = {
+                    "QEMU", "VirtualBox", "innotek", "VMware", "Xen", "Bochs", "Parallels",
+                    "Virtual Machine", "Virtual Platform", "KVM", "BHYVE", "Hyper-V" };
+                static const char *const NAME_oem_marks[] = {
+                    "ASUSTeK", "ASUS", "Dell", "LENOVO", "Hewlett-Packard", "HP Inc", "Gigabyte",
+                    "GIGABYTE", "Micro-Star", "ASRock", "Acer", "Apple", "Intel Corporation",
+                    "Supermicro", "Framework", "Razer", "Samsung", "Alienware", "Clevo", "TUXEDO",
+                    "Microsoft Corporation", "Surface", "LG Electronics", "Dynabook", "TOSHIBA",
+                    "SONY", "FUJITSU", "Huawei", "Google", "Panasonic", "MEDION", "GPD" };
+                /* Firmware identity is read first and gates the CPUID hypervisor/timing signals
+                   below. Modern Windows raises those on genuine hardware (Hyper-V, VBS, WSL2,
+                   Credential Guard, memory integrity), and scoring them was the one remaining
+                   bare-metal false-positive path. A VM marker in firmware is decisive; a recognized
+                   OEM name with no VM marker positively identifies real hardware and suppresses the
+                   CPUID guesses. Firmware is far harder for a host OS to misreport than a bit the
+                   OS legitimately sets, so it is trusted over the CPUID heuristics. */
+            #if defined(__linux__)
+                {
+                    char fw[256];
+                    static const char *const dmi[] = {
+                        "/sys/class/dmi/id/sys_vendor", "/sys/class/dmi/id/product_name",
+                        "/sys/class/dmi/id/board_vendor", "/sys/class/dmi/id/bios_vendor",
+                        "/sys/class/dmi/id/product_version" };
+                    for (unsigned f = 0; f < sizeof dmi / sizeof dmi[0]; f++) {
+                        if (NAME_slurp(dmi[f], fw, sizeof fw) <= 0) continue;
+                        for (unsigned m = 0; m < sizeof NAME_vm_marks / sizeof NAME_vm_marks[0]; m++)
+                            if (NAME_find(fw, NAME_vm_marks[m])) { firmware_vm = 1; break; }
+                        for (unsigned m = 0; m < sizeof NAME_oem_marks / sizeof NAME_oem_marks[0]; m++)
+                            if (NAME_find(fw, NAME_oem_marks[m])) { firmware_real = 1; break; }
+                    }
+                }
+            #elif defined(_WIN32)
+                {
+                    unsigned char smbios[8192];
+                    UINT smbios_len = GetSystemFirmwareTable(0x52534D42u /* 'RSMB' */, 0, smbios, (UINT)sizeof smbios);
+                    if (smbios_len > 0 && smbios_len <= sizeof smbios) {
+                        for (unsigned m = 0; m < sizeof NAME_vm_marks / sizeof NAME_vm_marks[0]; m++)
+                            if (NAME_find_n(smbios, (unsigned long)smbios_len, NAME_vm_marks[m])) { firmware_vm = 1; break; }
+                        for (unsigned m = 0; m < sizeof NAME_oem_marks / sizeof NAME_oem_marks[0]; m++)
+                            if (NAME_find_n(smbios, (unsigned long)smbios_len, NAME_oem_marks[m])) { firmware_real = 1; break; }
+                    }
+                }
+            #elif defined(__APPLE__) && defined(__MACH__)
+                {
+                    char model[64];
+                    size_t length = sizeof model - 1;
+                    if (sysctlbyname("hw.model", model, &length, NULL, 0) == 0) {
+                        model[length < sizeof model ? length : sizeof model - 1] = '\\0';
+                        for (unsigned m = 0; m < sizeof NAME_vm_marks / sizeof NAME_vm_marks[0]; m++)
+                            if (NAME_find(model, NAME_vm_marks[m])) { firmware_vm = 1; break; }
+                        if (!firmware_vm) firmware_real = 1;   /* a readable Mac model is real hardware */
+                    }
+                }
+            #endif
+                if (firmware_vm) { firmware_real = 0; score += 4; }   /* synthetic firmware: decisive */
             #if defined(__x86_64__)
                 {
                     uint32_t r[4];
@@ -180,63 +236,62 @@ public final class AntiDebug {
                         if (r[1] & 1u) hv_root = 1;
                     }
                     int benign = ms_hv && hv_root;
-                    if (foreign_hv) score += 3;                   /* definitively a guest */
-                    else if (ms_hv && !hv_root) score += 2;       /* Hyper-V child partition */
-                    if (hv_bit && !ms_hv) score += 1;             /* a root partition explains its own bit */
-                    char brand[49];
-                    for (unsigned i = 0; i < 3u; i++) {
-                        NAME_cpuid(0x80000002u + i, 0u, r);
-                        memcpy(brand + i * 16 + 0,  &r[0], 4);
-                        memcpy(brand + i * 16 + 4,  &r[1], 4);
-                        memcpy(brand + i * 16 + 8,  &r[2], 4);
-                        memcpy(brand + i * 16 + 12, &r[3], 4);
-                    }
-                    brand[48] = '\\0';
-                    if (NAME_find(brand, "QEMU") || NAME_find(brand, "Virtual")) score += 2;
-                    /* VM-exit timing: CPUID always traps under hardware virtualization, so its
-                       latency dwarfs a non-trapping RDTSC baseline. It still fires when a stealth
-                       guest hides its hypervisor bit and vendor, so it is kept for every case except
-                       a positively identified bare-metal Hyper-V root: there Microsoft's hypervisor
-                       synthesizes CPUID for the host too, which would make the timing misread. Flag
-                       only when CPUID is far above a floor AND a large multiple of the measurement
-                       overhead, so a slow bare-metal core is safe. */
-                    if (!benign) {
-                        uint64_t base = (uint64_t)-1, trap = (uint64_t)-1;
-                        for (unsigned i = 0; i < 64u; i++) {
-                            uint64_t a = NAME_rdtsc();
-                            uint64_t b = NAME_rdtsc();
-                            if (b - a < base) base = b - a;
+                    /* A foreign hypervisor vendor in CPUID is reported by no physical CPU, so it is
+                       decisive even when the firmware was spoofed to look like a real OEM machine,
+                       and so it is scored regardless of the firmware verdict. */
+                    if (foreign_hv) score += 4;
+                    /* The rest are hypervisor-presence and VM-exit-timing signals that genuine
+                       Windows raises on real hardware; trust the firmware and suppress them once it
+                       has positively identified an OEM machine. This is the fix for the bare-metal
+                       false positives on hosts with Hyper-V/VBS enabled. */
+                    if (!firmware_real) {
+                        if (ms_hv && !hv_root) score += 2;        /* Hyper-V child partition */
+                        if (hv_bit && !ms_hv) score += 1;         /* a root partition explains its own bit */
+                        char brand[49];
+                        for (unsigned i = 0; i < 3u; i++) {
+                            NAME_cpuid(0x80000002u + i, 0u, r);
+                            memcpy(brand + i * 16 + 0,  &r[0], 4);
+                            memcpy(brand + i * 16 + 4,  &r[1], 4);
+                            memcpy(brand + i * 16 + 8,  &r[2], 4);
+                            memcpy(brand + i * 16 + 12, &r[3], 4);
                         }
-                        for (unsigned i = 0; i < 64u; i++) {
-                            uint32_t t[4];
-                            uint64_t a = NAME_rdtsc();
-                            NAME_cpuid(0u, 0u, t);
-                            uint64_t b = NAME_rdtsc();
-                            if (b - a < trap) trap = b - a;
+                        brand[48] = '\\0';
+                        if (NAME_find(brand, "QEMU") || NAME_find(brand, "Virtual")) score += 2;
+                        /* VM-exit timing: CPUID always traps under hardware virtualization, so its
+                           latency dwarfs a non-trapping RDTSC baseline. The minimum over many samples
+                           filters scheduler and SMM noise. An extreme ratio cannot occur on bare metal
+                           and is decisive on its own; a moderate ratio only corroborates another
+                           signal. Skipped on a positively identified bare-metal Hyper-V root, whose
+                           CPUID the Microsoft hypervisor synthesizes for the host too. */
+                        if (!benign) {
+                            uint64_t base = (uint64_t)-1, trap = (uint64_t)-1;
+                            for (unsigned i = 0; i < 64u; i++) {
+                                uint64_t a = NAME_rdtsc();
+                                uint64_t b = NAME_rdtsc();
+                                if (b - a < base) base = b - a;
+                            }
+                            for (unsigned i = 0; i < 64u; i++) {
+                                uint32_t t[4];
+                                uint64_t a = NAME_rdtsc();
+                                NAME_cpuid(0u, 0u, t);
+                                uint64_t b = NAME_rdtsc();
+                                if (b - a < trap) trap = b - a;
+                            }
+                            if (trap > 1000u && base != 0u && trap > base * 150u) score += 3;
+                            else if (trap > 1000u && base != 0u && trap > base * 50u) score += 2;
                         }
-                        if (trap > 1000u && base != 0u && trap > base * 50u) score += 3;
                     }
                 }
             #endif
             #if defined(__linux__)
+                /* VM device nodes: present only inside the matching guest. DMI/SMBIOS strings are
+                   no longer scored here - they feed the firmware verdict in the preamble above. */
                 {
-                    char buf[256];
-                    static const char *const dmi[] = {
-                        "/sys/class/dmi/id/sys_vendor", "/sys/class/dmi/id/product_name",
-                        "/sys/class/dmi/id/board_vendor", "/sys/class/dmi/id/bios_vendor" };
-                    static const char *const marks[] = {
-                        "QEMU", "VirtualBox", "innotek", "VMware", "Xen", "Bochs",
-                        "Parallels", "Virtual Machine", "KVM", "BHYVE" };
-                    for (unsigned f = 0; f < sizeof dmi / sizeof dmi[0]; f++) {
-                        if (NAME_slurp(dmi[f], buf, sizeof buf) <= 0) continue;
-                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
-                            if (NAME_find(buf, marks[m])) { score += 2; break; }
-                    }
                     static const char *const nodes[] = {
                         "/dev/vboxguest", "/dev/vboxuser", "/dev/vmci" };
                     for (unsigned d = 0; d < sizeof nodes / sizeof nodes[0]; d++) {
                         long fd = NAME_raw_open(nodes[d]);
-                        if (fd >= 0) { syscall(SYS_close, fd); score += 2; break; }
+                        if (fd >= 0) { syscall(SYS_close, fd); score += 3; break; }
                     }
                 }
                 /* Xen sets this sysfs node up for both dom0 and domU regardless of CPU architecture,
@@ -273,49 +328,8 @@ public final class AntiDebug {
                     }
                 }
             #endif
-            #if defined(_WIN32)
-                /* SMBIOS carries the same vendor/product strings Linux reads from /sys/class/dmi
-                   (DMI *is* SMBIOS), reached here through the firmware-table API instead of sysfs.
-                   Unlike the CPUID path above this covers both x64 and ARM64 Windows. The raw table
-                   is binary, not one NUL-terminated string, so it needs the length-bounded
-                   NAME_find_n rather than NAME_find. A table that does not fit the stack buffer, or
-                   that the call cannot read at all, simply contributes no score (fail open, like
-                   every other signal here). */
-                {
-                    unsigned char smbios[8192];
-                    UINT smbios_len = GetSystemFirmwareTable(0x52534D42u /* 'RSMB' */, 0, smbios, (UINT)sizeof smbios);
-                    if (smbios_len > 0 && smbios_len <= sizeof smbios) {
-                        static const char *const marks[] = {
-                            "QEMU", "VirtualBox", "innotek", "VMware", "Xen", "Bochs",
-                            "Parallels", "Virtual Machine", "KVM", "BHYVE" };
-                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
-                            if (NAME_find_n(smbios, (unsigned long)smbios_len, marks[m])) { score += 2; break; }
-                    }
-                }
-            #elif defined(__APPLE__) && defined(__MACH__)
-                /* hw.model names the Mac model (or a hypervisor's synthetic model string, e.g.
-                   "VMware7,1" or "Parallels18,1") on both Intel and Apple Silicon, so unlike the
-                   CPUID path above this also covers arm64 macOS, where there is no CPUID at all.
-                   machdep.cpu.brand_string exists on Intel Macs only; the call simply fails (no
-                   score) on Apple Silicon. */
-                {
-                    char model[64];
-                    size_t length;
-                    static const char *const marks[] = {
-                        "VMware", "Parallels", "VirtualBox", "UTM", "QEMU", "Virtual Mac", "KVM" };
-                    length = sizeof model - 1;
-                    if (sysctlbyname("hw.model", model, &length, NULL, 0) == 0) {
-                        model[length < sizeof model ? length : sizeof model - 1] = '\\0';
-                        for (unsigned m = 0; m < sizeof marks / sizeof marks[0]; m++)
-                            if (NAME_find(model, marks[m])) { score += 3; break; }
-                    }
-                    length = sizeof model - 1;
-                    if (sysctlbyname("machdep.cpu.brand_string", model, &length, NULL, 0) == 0) {
-                        model[length < sizeof model ? length : sizeof model - 1] = '\\0';
-                        if (NAME_find(model, "Virtual") || NAME_find(model, "QEMU")) score += 2;
-                    }
-                }
-            #endif
+                /* Windows SMBIOS and macOS hw.model are read in the firmware preamble above, where
+                   they set the firmware verdict rather than adding a raw score. */
                 int verdict = score >= 3 ? 1 : 0;
                 atomic_store_explicit(&NAME_vm_cache, verdict, memory_order_relaxed);
                 return verdict;
@@ -363,6 +377,16 @@ public final class AntiDebug {
                         uint32_t f = ph[i].p_flags;         /* PF_X=1, PF_W=2, PF_R=4 */
                         q->exec = (f & 1u) ? 1 : 0;
                         q->prot = ((f & 4u) ? PROT_READ : 0) | ((f & 2u) ? PROT_WRITE : 0);
+                    }
+                /* Exclude the entire library (code and data, not only the detector section) from any
+                   core or live dump, and keep it out of a fork child's address space. MADV_DONTDUMP
+                   affects only dump capture, so it never changes execution; applied to every PT_LOAD
+                   so a snapshot of the process carries none of our mapped image. */
+                for (uint16_t i = 0; i < info->dlpi_phnum; i++)
+                    if (ph[i].p_type == 1u) {
+                        uintptr_t s = (info->dlpi_addr + ph[i].p_vaddr) & ~(uintptr_t)4095u;
+                        uintptr_t e = (info->dlpi_addr + ph[i].p_vaddr + ph[i].p_memsz + 4095u) & ~(uintptr_t)4095u;
+                        madvise((void *)s, (unsigned long)(e - s), MADV_DONTDUMP);
                     }
                 return 1;
             }
@@ -422,18 +446,57 @@ public final class AntiDebug {
                    exception handler, so it cannot interfere with the host JVM's own SEH/VEH use
                    (safepoint polling, null-check fast paths) the way installing a handler would. */
                 SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-                /* Erase the DOS stub of our own mapped image (e_lfanew at 0x3c is preserved, so the
-                   loaded module stays usable) to break MZ-signature carving of a memory dump. */
+                /* Locate our own image base. GetModuleHandleExA finds it for a normally loaded
+                   library; the in-memory (reflectively mapped) payload is absent from the loader's
+                   module list, so fall back to scanning page-aligned downward from this function to
+                   the MZ/PE header. Every page between this code and the base belongs to our own
+                   contiguous mapping, so the walk never touches an unmapped page, and a bounded step
+                   count stops it regardless. */
+                unsigned char *base = NULL;
                 HMODULE self = NULL;
                 if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
                             | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             (LPCSTR)(const void *)&NAME_antidump, &self) && self != NULL) {
-                    unsigned char *base = (unsigned char *)self;
+                    base = (unsigned char *)self;
+                } else {
+                    uintptr_t p = (uintptr_t)(const void *)&NAME_antidump & ~(uintptr_t)0xFFFu;
+                    for (unsigned steps = 0; steps < 8192u && p != 0u; steps++, p -= 0x1000u) {
+                        unsigned char *c = (unsigned char *)p;
+                        if (c[0] == 'M' && c[1] == 'Z') {
+                            LONG e_lfanew = *(LONG *)(c + 0x3c);
+                            if (e_lfanew > 0 && e_lfanew < 0x1000) {
+                                unsigned char *nt = c + e_lfanew;
+                                if (nt[0] == 'P' && nt[1] == 'E' && nt[2] == 0 && nt[3] == 0) { base = c; break; }
+                            }
+                        }
+                    }
+                }
+                /* Scrub the PE header fields a dump reconstructor (pe-sieve, Scylla) rebuilds from.
+                   The loader has already applied relocations, resolved imports, and - for the
+                   in-memory payload - resolved the exports RegisterNatives needed, so none of these
+                   is read again in-process. The x64 unwind table (registered via RtlAddFunctionTable),
+                   TLS, base relocations and Load Config are left intact so execution is unaffected. */
+                if (base != NULL && base[0] == 'M' && base[1] == 'Z') {
+                    LONG e_lfanew = *(LONG *)(base + 0x3c);
+                    unsigned char *nt = base + e_lfanew;
                     DWORD old;
-                    if (base[0] == 'M' && base[1] == 'Z'
-                            && VirtualProtect(base, 0x3c, PAGE_READWRITE, &old)) {
-                        memset(base, 0, 0x3c);
-                        VirtualProtect(base, 0x3c, old, &old);
+                    if (nt[0] == 'P' && nt[1] == 'E' && VirtualProtect(base, 0x1000, PAGE_READWRITE, &old)) {
+                        uint16_t sections = *(uint16_t *)(nt + 6);
+                        uint16_t opt_size = *(uint16_t *)(nt + 20);
+                        unsigned char *opt = nt + 24;
+                        memset(base, 0, 0x3c);                 /* DOS stub; e_lfanew region re-zeroed below is fine */
+                        /* PE32+ data directory begins at optional-header offset 0x70. Zero Export(0),
+                           Import(1), IAT(12) and Debug(6) RVA+size entries only. */
+                        if (opt_size >= 0x70u + 16u * 8u) {
+                            unsigned char *dd = opt + 0x70;
+                            static const int dir[] = { 0, 1, 12, 6 };
+                            for (unsigned k = 0; k < sizeof dir / sizeof dir[0]; k++)
+                                memset(dd + dir[k] * 8, 0, 8);
+                        }
+                        unsigned char *sec = opt + opt_size;   /* section table */
+                        for (uint16_t i = 0; i < sections; i++) memset(sec + (unsigned)i * 40u, 0, 8);
+                        nt[0] = 0; nt[1] = 0;                  /* PE signature, last (walk above is done) */
+                        VirtualProtect(base, 0x1000, old, &old);
                     }
                 }
             #elif defined(__APPLE__) && defined(__MACH__)
@@ -966,8 +1029,47 @@ public final class AntiDebug {
                 CloseHandle(h);
                 return found;
             }
+            /* Verify the OS answers the debugger checks rely on have not been neutralised. The
+               generic checks below (IsDebuggerPresent, PEB.BeingDebugged, NtQueryInformationProcess)
+               all trust a usermode API, and the standard reverse-engineering workflow is to defeat
+               exactly those with an anti-anti-debug tool (ScyllaHide, TitanHide, x64dbg's hide) or a
+               breakpoint. This inspects the prologues of the very exports those checks call:
+                 - a 0xCC (INT3) first byte is a software breakpoint a debugger placed on the API to
+                   intercept it - no clean export begins with one, so this is essentially noise-free;
+                 - an 0xE9 relative jump at the entry is an inline hook; it is followed to its target
+                   and flagged only when the target lies in anonymous/private memory (a hand-built
+                   trampoline), while a jump into a mapped, named module is tolerated so endpoint
+                   protection / compatibility shims on a managed machine do not trip it.
+               This turns "trust the OS answer" into "detect that the answer was tampered with", the
+               one gap the generic checks cannot see. Fail-open on anything it cannot resolve. */
+            NAME_GATED static int NAME_api_hooked(void) {
+                HMODULE k32 = GetModuleHandleA("kernel32.dll");
+                HMODULE nt = GetModuleHandleA("ntdll.dll");
+                struct { HMODULE mod; const char *fn; } probes[] = {
+                    { k32, "IsDebuggerPresent" }, { k32, "CheckRemoteDebuggerPresent" },
+                    { nt, "NtQueryInformationProcess" }, { nt, "NtSetInformationThread" },
+                    { nt, "NtQueryInformationThread" }, { nt, "NtClose" },
+                    { nt, "DbgUiRemoteBreakin" } };
+                for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; i++) {
+                    if (probes[i].mod == NULL) continue;
+                    const unsigned char *f = (const unsigned char *)(void *)GetProcAddress(probes[i].mod, probes[i].fn);
+                    if (f == NULL) continue;
+                    if (f[0] == 0xCCu) return 1;                /* software breakpoint on the export */
+                    if (f[0] == 0xE9u) {                        /* inline jump - check its destination */
+                        int rel = *(const int *)(f + 1);
+                        const unsigned char *dst = f + 5 + rel;
+                        HMODULE owner = NULL;
+                        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                                | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)dst, &owner)
+                                || owner == NULL)
+                            return 1;                          /* jumps into unmapped/anonymous memory */
+                    }
+                }
+                return 0;
+            }
             NAME_GATED static int NAME_probe(void) {
                 if (IsDebuggerPresent()) return 1;
+                if (NAME_api_hooked()) return 1;
                 if (NAME_tooling()) return 1;
                 BOOL remote = FALSE;
                 if (CheckRemoteDebuggerPresent(GetCurrentProcess(), &remote) && remote) return 1;
