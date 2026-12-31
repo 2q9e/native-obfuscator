@@ -60,7 +60,7 @@ final class FilePadding {
         var selected = new LinkedHashMap<String, String>();
         if (count == 0) return new Generation(classes, selected);
         var occupied = occupiedPaths(input.keySet());
-        var versioned = Protector.versionedClasses(input.keySet());
+        var versioned = Protector.versionedClasses(input);
         var references = new ArrayList<Reference>();
         var fallbackReferences = new ArrayList<Reference>();
         for (var entry : input.entrySet()) {
