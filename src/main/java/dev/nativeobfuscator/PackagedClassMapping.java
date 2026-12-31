@@ -11,6 +11,11 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 final class PackagedClassMapping {
     private static final Pattern TOKEN = Pattern.compile("[\\p{javaJavaIdentifierPart}./]+");
@@ -62,6 +67,7 @@ final class PackagedClassMapping {
     }
 
     private static void checkOuterClass(String entry, byte[] bytes, Set<String> names) throws IOException {
+        var declaredTypes = new HashSet<String>();
         try {
             var reader = ClassEntry.read(entry, bytes);
             var chars = new char[reader.getMaxStringLength()];
@@ -74,9 +80,32 @@ final class PackagedClassMapping {
                     default -> { }
                 }
             }
+            // A field or method declaration names its types through a UTF-8 descriptor that need not be
+            // reachable from any CONSTANT_Class or CONSTANT_NameAndType (e.g. an unused, uninitialized
+            // field). Visit declarations so such a type still blocks a rename of the launcher (#17).
+            reader.accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    collectDescriptorType(Type.getType(descriptor), declaredTypes);
+                    return null;
+                }
+
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    for (Type argument : Type.getArgumentTypes(descriptor)) collectDescriptorType(argument, declaredTypes);
+                    collectDescriptorType(Type.getReturnType(descriptor), declaredTypes);
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
         } catch (RuntimeException invalid) {
             throw new IOException("Cannot inspect packaged launcher class " + entry, invalid);
         }
+        for (String type : declaredTypes) checkText(entry, type, names);
+    }
+
+    private static void collectDescriptorType(Type type, Set<String> out) {
+        while (type.getSort() == Type.ARRAY) type = type.getElementType();
+        if (type.getSort() == Type.OBJECT) out.add(type.getInternalName());
     }
 
     private static void checkText(String entry, String source, Set<String> names) throws IOException {
