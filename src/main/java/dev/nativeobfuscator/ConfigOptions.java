@@ -65,8 +65,10 @@ final class ConfigOptions {
                 case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
                 case STATE -> command == Command.APPLY || command == Command.RESTORE;
                 case CLANG -> command.build() || command == Command.VERIFY || command == Command.APPLY;
-                case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY
-                    || command == Command.APPLY || command == Command.RESTORE;
+                // apply and restore always perform their release operation, so a preview request (including a
+                // shared config's workflow.dryRun) must be rejected rather than silently performed (#6).
+                // harden implements a real preview; verify is read-only, so the switch is a harmless no-op there.
+                case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY;
                 case CONFIRM -> command == Command.HARDEN || command == Command.APPLY;
                 case ATTESTATION -> command == Command.APPLY;
                 case CLEANUP -> command == Command.STRIP_METADATA;
