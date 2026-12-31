@@ -217,7 +217,7 @@ public final class Main {
             if (arguments[0].equals("read-watermark")) {
                 var options = fileOptions(arguments, Set.of("--input"));
                 var files = Archive.readLibrary(ConfigOptions.path(options, "--input"));
-                System.out.println(gson.toJson(Map.of("watermark", JarWatermark.decode(files.get(JarWatermark.ENTRY)))));
+                System.out.println(gson.toJson(Map.of("watermark", JarWatermark.read(files))));
                 return 0;
             }
             if (arguments[0].equals("inspect-jar")) {
