@@ -20,11 +20,12 @@ final class JarInspection {
                   int versionedClasses, int classResources, int nestedJars, boolean bootLayout, boolean warLayout,
                   boolean multiRelease, boolean moduleDescriptor, boolean signatureEntries,
                   List<String> manifestEntryPoints, List<String> modDescriptors,
-                  Map<String, String> minecraftNativeKeeps, Map<String, String> minecraftClassKeeps) {}
+                  Map<String, String> minecraftNativeKeeps, Map<String, String> minecraftClassKeeps,
+                  Map<String, String> minecraftEffectiveNativeExclusions) {}
 
     private JarInspection() {}
 
-    static Report inspect(Path path, ApplicationProfile profile) throws IOException {
+    static Report inspect(Path path, ApplicationProfile profile, boolean keepEntrypoints) throws IOException {
         var files = Archive.readLibrary(path);
         var classVersions = new TreeMap<Integer, Integer>();
         int nested = 0;
@@ -60,11 +61,18 @@ final class JarInspection {
             : new Manifest(new ByteArrayInputStream(manifest)).getMainAttributes();
         var entryPoints = List.of("Main-Class", "Start-Class", "Premain-Class", "Agent-Class",
             "Launcher-Agent-Class", "Bundle-Activator").stream().filter(name -> attributes.getValue(name) != null).toList();
-        var nativeKeeps = new TreeMap<>(profile.nativeKeeps(files));
+        var detected = profile.nativeKeeps(files);
+        // minecraftNativeKeeps reports the raw detected registrations (compatible with existing clients).
+        // minecraftEffectiveNativeExclusions applies the same policy as method selection, so a single
+        // Fabric/Quilt entrypoint is reported as a preserved class name (minecraftClassKeeps) without
+        // implying a whole-class JNI exclusion the default would not make (#8).
+        var nativeKeeps = new TreeMap<>(detected);
         var classKeeps = new TreeMap<>(profile.classKeeps(files));
+        var effective = new TreeMap<>(FabricExclusions.effectiveNativeKeeps(detected, keepEntrypoints));
         return new Report(files.size(), expandedBytes, classVersions, versioned, classResources, nested, boot, war,
             "true".equalsIgnoreCase(attributes.getValue(Attributes.Name.MULTI_RELEASE)), modular, signed,
-            entryPoints, MOD_DESCRIPTORS.stream().filter(files::containsKey).toList(), nativeKeeps, classKeeps);
+            entryPoints, MOD_DESCRIPTORS.stream().filter(files::containsKey).toList(), nativeKeeps, classKeeps,
+            effective);
     }
 
 }

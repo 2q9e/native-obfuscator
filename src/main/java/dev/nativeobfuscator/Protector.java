@@ -255,7 +255,7 @@ final class Protector {
                 // the same guarantee every other virtualized class relies on. Language adapters, mixin
                 // plugins, access transformers, and Forge entrypoints deliberately stay as bytecode (they run
                 // in early/woven contexts); --minecraft-keep-entrypoints restores the whole-class keep.
-                exclusions.values().removeIf(r -> r.equals("Fabric entrypoint") || r.equals("Quilt entrypoint"));
+                exclusions.values().removeIf(FabricExclusions.OPTIONAL_ENTRYPOINT_REASONS::contains);
             }
             // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
             // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
