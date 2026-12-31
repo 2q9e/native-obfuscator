@@ -114,6 +114,12 @@ final class ConfigOptions {
     private static final Map<String, Option> FLAGS = new LinkedHashMap<>();
     private static final Map<String, Option> FLAT_KEYS = new HashMap<>();
     private static final Map<String, Map<String, Option>> SECTIONS = new LinkedHashMap<>();
+    // Switch pairs that are one tri-state setting: a positive spelling mapped to its explicit negation.
+    // A JSON boolean for either spelling resolves to the spelling matching the chosen state, so an
+    // explicit false is preserved through the layer merge and can be reversed by a later layer, instead
+    // of collapsing to the default as a plain false switch would (#10).
+    private static final Map<String, String> NEGATABLE_SWITCHES = Map.of(
+        "--native-vm-rotate-dispatch", "--native-vm-no-rotate-dispatch");
 
     static {
         value("files", Scope.INPUT, "input");
@@ -178,6 +184,15 @@ final class ConfigOptions {
         String prefix = section + "-";
         for (String name : names)
             option(section, kind, scope, name, camelCase(name.startsWith(prefix) ? name.substring(prefix.length()) : name));
+    }
+
+    // Returns {positiveFlag, negativeFlag} if the given switch flag is part of a negatable pair, else null.
+    private static String[] negatablePair(String flag) {
+        String negation = NEGATABLE_SWITCHES.get(flag);
+        if (negation != null) return new String[] {flag, negation};
+        for (var entry : NEGATABLE_SWITCHES.entrySet())
+            if (entry.getValue().equals(flag)) return new String[] {entry.getKey(), entry.getValue()};
+        return null;
     }
 
     private static void option(String section, Kind kind, Scope scope, String name, String key) {
@@ -314,7 +329,19 @@ final class ConfigOptions {
             case SWITCH -> {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
                     throw new IllegalArgumentException(name + " must be a boolean");
-                if (value.getAsBoolean()) values.add(new Value(option.flag(), "true"));
+                String[] pair = negatablePair(option.flag());
+                if (pair != null) {
+                    Option positive = FLAGS.get(pair[0]);
+                    Option negative = FLAGS.get(pair[1]);
+                    Option partner = option.flag().equals(positive.flag()) ? negative : positive;
+                    // Mark both spellings touched: a later layer then clears either earlier choice, and
+                    // the two spellings together in one layer are rejected as contradictory.
+                    if (!seen.add(partner)) throw new RepeatedOption(partner.flag());
+                    boolean enabled = option.flag().equals(positive.flag()) == value.getAsBoolean();
+                    values.add(new Value((enabled ? positive : negative).flag(), "true"));
+                } else if (value.getAsBoolean()) {
+                    values.add(new Value(option.flag(), "true"));
+                }
             }
             case VALUE -> values.add(new Value(option.flag(), stringValue(value, name)));
         }
