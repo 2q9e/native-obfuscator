@@ -347,6 +347,9 @@ final class Protector {
             SerialVersionPolicy serialization = null;
             var bindings = new ArrayList<Binding>();
             int bridgeCount = 0;
+            // Registration adds a <clinit> when the class has none; that method counts toward the class
+            // method limit, so reserve one slot per class that needs it (#18).
+            boolean addsInitializer = node.methods.stream().noneMatch(m -> m.name.equals(NativeInitializer.NAME));
             boolean generatedClass = generated.classes().containsKey(entry) || utilities.classes().containsKey(entry);
             for (MethodNode method : node.methods) {
                 String name = owner + "#" + method.name + method.desc;
@@ -401,7 +404,7 @@ final class Protector {
                         if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                         serialization.requireCompatible(method);
                         int addedMethods = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
-                        if (node.methods.size() + bridgeCount + addedMethods > 65535)
+                        if (exceedsMethodLimit(node.methods.size(), bridgeCount, addedMethods, addsInitializer))
                             throw new MethodCompiler.Unsupported("generated methods exceed the class method limit");
                         if (site != null) {
                             nativePlan.accept(site);
@@ -841,6 +844,8 @@ final class Protector {
             ClassNode node = readClass(path, file.getValue());
             if (node == null || classExclusion(node, exclusions, versioned) != null) continue;
             SerialVersionPolicy serialization = null;
+            boolean addsInitializer = node.methods.stream().noneMatch(m -> m.name.equals(NativeInitializer.NAME));
+            int addedSoFar = 0;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (select(config, node, method, signature) != Choice.INCLUDED) continue;
@@ -867,7 +872,10 @@ final class Protector {
                         && BridgeFootprint.measure(compiled.bridges()).instructions() > config.maxJvmBridgeInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                     serialization.requireCompatible(method);
+                    int addedNow = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
+                    if (exceedsMethodLimit(node.methods.size(), addedSoFar, addedNow, addsInitializer)) continue;
                     selected.add(signature);
+                    addedSoFar += addedNow;
                     if (virtualized) vmMethods.add(signature);
                 } catch (MethodCompiler.Unsupported ignored) {
                     // The main plan reports the precise unsupported-policy decision.
@@ -942,6 +950,14 @@ final class Protector {
             throw new IOException("Invalid or unsupported classfile " + path, failure);
         }
         return node;
+    }
+
+    // JVMS 4.11 caps a class at 65535 declared methods. A rewrite that adds a <clinit> to a class without
+    // one consumes a single extra slot, charged once per class rather than per converted method (#18).
+    static final int MAX_METHODS = 65535;
+
+    static boolean exceedsMethodLimit(int originalMethods, int addedSoFar, int addedNow, boolean addsInitializer) {
+        return originalMethods + addedSoFar + addedNow + (addsInitializer ? 1 : 0) > MAX_METHODS;
     }
 
     static Set<String> versionedClasses(Set<String> paths) {
