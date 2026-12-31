@@ -46,6 +46,14 @@ final class ModuleArchives {
             return runtimePackage(id) + (named ? "m" + id.substring(RUNTIME_PREFIX.length()) + "/" : "") + id;
         }
 
+        // True only when a class entry is exactly the generated loader for this build's layout. The
+        // Runtime<hash> simple name can also occur on an ordinary application class in another package,
+        // which can never equal the generated per-build loader path, so it must not be treated as the
+        // loader by either the staging verifier or the per-target reader (#15).
+        boolean isGeneratedLoader(String classEntry, String id) {
+            return classEntry.equals(loader(id) + ".class");
+        }
+
         byte[] addPackages(String path, byte[] original, Set<String> packages) throws IOException {
             if (!descriptors.contains(path)) return original;
             try {
