@@ -24,6 +24,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -179,7 +180,17 @@ public final class NativeRuntime {
                 PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
                 if (posix != null) posix.setPermissions(PosixFilePermissions.fromString("r--------"));
                 verifyExtracted(file, expected);
-                System.load(file.toAbsolutePath().toString());
+                try {
+                    System.load(file.toAbsolutePath().toString());
+                } catch (UnsatisfiedLinkError mappingFailure) {
+                    // A noexec or otherwise incompatible filesystem accepts the write but rejects the
+                    // executable mapping. Name the incompatible directory so the operator can point the
+                    // JVM temporary directory (or an explicit launcher directory) at an exec-capable path.
+                    UnsatisfiedLinkError detailed = new UnsatisfiedLinkError("Cannot map native library from "
+                        + file.getParent() + " (directory may be mounted noexec): " + mappingFailure.getMessage());
+                    detailed.initCause(mappingFailure);
+                    throw detailed;
+                }
                 if (posix != null && kernelTool == null) {
                     // On POSIX an unlinked library stays mapped for this process, so drop the
                     // decrypted image from the filesystem the instant it is loaded. (Windows keeps
@@ -209,12 +220,9 @@ public final class NativeRuntime {
 
     private static Path extractionDirectory() throws IOException {
         String override = System.getProperty("nativeobfuscator.integrity.directory");
-        Path parent = override != null ? Paths.get(override) : Paths.get(System.getProperty("java.io.tmpdir"));
-        if (override == null && System.getProperty("os.name", "").equalsIgnoreCase("Linux")) {
-            // Prefer a RAM-backed tmpfs so the decrypted image never reaches persistent storage.
-            Path shm = Paths.get("/dev/shm");
-            if (Files.isDirectory(shm) && Files.isWritable(shm)) parent = shm;
-        }
+        boolean linux = System.getProperty("os.name", "").equalsIgnoreCase("Linux");
+        Path parent = selectExtractionParent(override, linux, System.getProperty("java.io.tmpdir"),
+            override == null && linux && shmUsableForExec());
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
             return Files.createTempDirectory(parent, "native-obfuscator-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
@@ -235,6 +243,74 @@ public final class NativeRuntime {
             }
             throw failure;
         }
+    }
+
+    // Choose the directory to extract the native image into. An explicit launcher directory always wins.
+    // Otherwise the operator's java.io.tmpdir is honored; a RAM-backed /dev/shm is preferred only when it
+    // is usable for an executable mapping. A noexec /dev/shm passes a write check yet rejects the mapping
+    // System.load performs, so switching to it would break an ordinary JNI launch the operator configured
+    // a working tmpdir for (#9).
+    private static Path selectExtractionParent(String override, boolean linux, String tmpdir, boolean shmPreferred) {
+        if (override != null) return Paths.get(override);
+        if (linux && shmPreferred) return Paths.get("/dev/shm");
+        return Paths.get(tmpdir);
+    }
+
+    private static boolean shmUsableForExec() {
+        Path shm = Paths.get("/dev/shm");
+        if (!Files.isDirectory(shm) || !Files.isWritable(shm)) return false;
+        try {
+            return mountAllowsExec(Files.readAllLines(Paths.get("/proc/self/mountinfo"), StandardCharsets.UTF_8),
+                shm.toAbsolutePath().toString());
+        } catch (IOException | RuntimeException unknown) {
+            return false; // Without a readable mount table, do not override the operator's tmpdir.
+        }
+    }
+
+    // Decide from /proc/self/mountinfo whether the filesystem backing a directory permits execution. The
+    // mount governing the path is the one whose mount point is its longest prefix. An unknown mount is
+    // treated as not provably executable, so the caller keeps the operator's directory.
+    private static boolean mountAllowsExec(List<String> mountinfoLines, String directoryPath) {
+        String best = null;
+        boolean bestNoexec = false;
+        for (String line : mountinfoLines) {
+            int separator = line.indexOf(" - ");
+            String head = separator >= 0 ? line.substring(0, separator) : line;
+            String[] parts = head.split(" ");
+            if (parts.length < 6) continue; // 0:id 1:parent 2:dev 3:root 4:mountPoint 5:options
+            String mountPoint = unescapeMountField(parts[4]);
+            String prefix = mountPoint.endsWith("/") ? mountPoint : mountPoint + "/";
+            if (!directoryPath.equals(mountPoint) && !directoryPath.startsWith(prefix)) continue;
+            if (best == null || mountPoint.length() > best.length()) {
+                best = mountPoint;
+                bestNoexec = hasMountOption(parts[5], "noexec");
+            }
+        }
+        return best != null && !bestNoexec;
+    }
+
+    private static boolean hasMountOption(String options, String option) {
+        for (String token : options.split(",")) if (token.equals(option)) return true;
+        return false;
+    }
+
+    private static String unescapeMountField(String field) {
+        if (field.indexOf('\\') < 0) return field;
+        StringBuilder result = new StringBuilder(field.length());
+        for (int i = 0; i < field.length(); i++) {
+            char c = field.charAt(i);
+            if (c == '\\' && i + 3 < field.length()) {
+                try {
+                    result.append((char) Integer.parseInt(field.substring(i + 1, i + 4), 8));
+                    i += 3;
+                    continue;
+                } catch (NumberFormatException notOctal) {
+                    // Fall through and keep the backslash literally.
+                }
+            }
+            result.append(c);
+        }
+        return result.toString();
     }
 
     private static void enableKernelIntegrity(String tool, Path file) throws IOException {
