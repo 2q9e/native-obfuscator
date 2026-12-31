@@ -326,6 +326,15 @@ final class ConfigOptions {
         return value.getAsString();
     }
 
+    // Fields whose scope admits a command for shared-configuration reuse, but whose value that command
+    // always rejects before any input is processed. They are kept parseable (so a shared configuration
+    // layer still works) but hidden from the command's own help, which should list only usable fields;
+    // the unfiltered help still shows them (#19).
+    private static final Map<Command, Set<String>> INACTIVE_FLAGS = Map.of(
+        Command.ANALYZE, Set.of("--output", "--emit-c", "--report-native-sizes",
+            "--max-native-bytes", "--native-timeout-seconds", "--native-retries"),
+        Command.HARDEN, Set.of("--emit-c", "--confirm-overwrite"));
+
     static String help(Command command) {
         var help = new StringBuilder("""
             Use COMMAND --config PATH [--config OVERRIDES] [CLI options].
@@ -337,7 +346,8 @@ final class ConfigOptions {
             """);
         for (var section : SECTIONS.entrySet()) {
             var options = section.getValue().values().stream()
-                .filter(option -> command == null || option.scope.accepts(command)).toList();
+                .filter(option -> command == null || (option.scope.accepts(command)
+                    && !INACTIVE_FLAGS.getOrDefault(command, Set.of()).contains(option.flag()))).toList();
             if (options.isEmpty()) continue;
             help.append('\n').append(section.getKey()).append('\n');
             for (Option option : options)
