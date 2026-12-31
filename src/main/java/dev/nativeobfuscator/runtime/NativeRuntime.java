@@ -240,8 +240,12 @@ public final class NativeRuntime {
     private static void enableKernelIntegrity(String tool, Path file) throws IOException {
         if (!System.getProperty("os.name").equalsIgnoreCase("Linux") || !Paths.get(tool).isAbsolute())
             throw new IOException("Native kernel integrity requires Linux and an absolute tool path");
-        Process process = new ProcessBuilder(tool, "enable", "--hash-alg=sha256", file.toString())
-            .redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+        ProcessBuilder builder = new ProcessBuilder(tool, "enable", "--hash-alg=sha256", file.toString())
+            .redirectErrorStream(true).redirectOutput(new File("/dev/null"));
+        // The kernel-integrity helper is a child of the application and has no need for the application's
+        // key; a new ProcessBuilder copies this process's environment, so remove it explicitly (P9).
+        builder.environment().remove("NATIVE_OBFUSCATOR_KEY");
+        Process process = builder.start();
         try {
             if (!process.waitFor(120, TimeUnit.SECONDS) || process.exitValue() != 0)
                 throw new IOException("Could not enable kernel integrity on the extracted native library");

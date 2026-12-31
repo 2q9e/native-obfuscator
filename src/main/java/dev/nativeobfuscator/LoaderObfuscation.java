@@ -9,6 +9,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -53,13 +54,28 @@ final class LoaderObfuscation {
         new ClassReader(classBytes).accept(node, 0);
         long key = fnv1a(loaderInternalName.replace('/', '.')) ^ fold(passphrase);
         for (MethodNode method : node.methods) {
+            // P3: when the build bound no out-of-artifact secret, the loader must not consult the process-wide
+            // NATIVE_OBFUSCATOR_KEY env var or nativeobfuscator.key property at all. Another component in the
+            // same JVM could set them and silently shift this component's key, breaking a build that requested
+            // none. Pin the lookup to "no passphrase" by rewriting passphraseMaterial to return null; this keeps
+            // the string keystream and payload key byte-for-byte identical to the name-only derivation the build
+            // used. A build that did bind a passphrase leaves the environment lookup intact.
+            if (method.name.equals("passphraseMaterial") && method.instructions != null) {
+                if (passphrase == null || passphrase.isEmpty()) {
+                    method.instructions.clear();
+                    method.tryCatchBlocks.clear();
+                    method.localVariables = null;
+                    method.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
+                    method.instructions.add(new InsnNode(Opcodes.ARETURN));
+                }
+                continue;
+            }
             // decode/stringKey must keep their own literals and must not call themselves recursively.
-            // passphraseFold/passphraseMaterial sit on stringKey's call path, so if their literals were
-            // wrapped in decode() the result would be decode -> stringKey -> passphraseFold ->
-            // passphraseMaterial -> decode, an infinite recursion. Their literals (the env-var name,
-            // "SHA-256") are not secret, so they stay in clear like decode/stringKey.
+            // passphraseFold sits on stringKey's call path, so if its literals were wrapped in decode() the
+            // result would be decode -> stringKey -> passphraseFold -> ... -> decode, an infinite recursion.
+            // Its literals (the env-var name, "SHA-256") are not secret, so they stay in clear like decode.
             if (method.name.equals("decode") || method.name.equals("stringKey")
-                    || method.name.equals("passphraseFold") || method.name.equals("passphraseMaterial")
+                    || method.name.equals("passphraseFold")
                     || method.instructions == null)
                 continue;
             for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {

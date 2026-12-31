@@ -489,7 +489,14 @@ public final class Main {
                 if (options.putIfAbsent(key, "true") != null)
                     throw new IllegalArgumentException("Repeated option " + key);
             } else {
-                if (!allowed.contains(key)) throw new IllegalArgumentException("Unknown option " + key);
+                if (!allowed.contains(key)) {
+                    // Never echo a rejected token or a value attached with '=' into the error (P8).
+                    int equals = key.indexOf('=');
+                    String name = equals < 0 ? key : key.substring(0, equals);
+                    throw new IllegalArgumentException(allowed.contains(name)
+                        ? "Option " + name + " takes its value as a separate argument (argument " + i + ")"
+                        : "Unrecognized argument at position " + i);
+                }
                 if (++i == arguments.length || options.putIfAbsent(key, arguments[i]) != null)
                     throw new IllegalArgumentException("Expected one value for " + key);
             }
