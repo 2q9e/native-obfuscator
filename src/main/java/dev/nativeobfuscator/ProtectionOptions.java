@@ -88,6 +88,7 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("Output options require protect");
         if (output != null && (input.equals(output) || (Files.exists(output) && Files.isSameFile(input, output))))
             throw new IllegalArgumentException("Input and output must be distinct files");
+        if (output != null) ConfigOptions.rejectConfigOverwrite(output, parsed.configs());
         // Minecraft mods always carry methods the VM cannot take whole (modern invokedynamic string
         // concatenation, some lambda metafactory shapes), and those must stay as bytecode rather than
         // fail the build -- so the Minecraft profile retains unsupported methods by default. An explicit

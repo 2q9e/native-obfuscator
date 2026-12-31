@@ -461,6 +461,7 @@ public final class Main {
         var options = parsed.scalars();
         Path input = ConfigOptions.path(options, "--input");
         Path output = ConfigOptions.path(options, destination);
+        ConfigOptions.rejectConfigOverwrite(output, parsed.configs());
         var aliases = options.containsKey("--class-map") ? ClassPaths.read(ConfigOptions.path(options, "--class-map"))
             : Map.<String, String>of();
         var transforms = ProtectionOptions.jvmTransforms(options, aliases);
