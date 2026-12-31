@@ -1,10 +1,14 @@
 package dev.nativeobfuscator;
 
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -42,6 +46,10 @@ final class PackagedClassMapping {
                     String source = new String(entry.getValue(), StandardCharsets.UTF_8);
                     checkText(path, source, names);
                     if (properties) checkProperties(path, source, names);
+                    // A raw-text scan splits a JSON escape such as \u002e, so a class name spelled with
+                    // valid escapes evades the literal check. Decode JSON keys and string values and check
+                    // their resolved text too (#16).
+                    if (extension.equals("json")) checkJson(path, source, names);
                 }
             }
         }
@@ -58,6 +66,41 @@ final class PackagedClassMapping {
         for (var property : properties.entrySet()) {
             checkText(entry, (String) property.getKey(), names);
             checkText(entry, (String) property.getValue(), names);
+        }
+    }
+
+    private static void checkJson(String entry, String source, Set<String> names) throws IOException {
+        var decoded = new ArrayList<String>();
+        JsonReader reader = new JsonReader(new StringReader(source));
+        reader.setStrictness(Strictness.LENIENT);
+        try {
+            collectJsonStrings(reader, decoded);
+        } catch (IOException | RuntimeException malformed) {
+            // The resource bytes are preserved regardless; a configuration we cannot decode is reported
+            // rather than silently skipped, matching the Java-properties path.
+            throw new IOException("Cannot inspect packaged application configuration " + entry, malformed);
+        } finally {
+            try { reader.close(); } catch (IOException ignored) { }
+        }
+        // Run the name check outside the parse so a genuine class-map collision surfaces as itself.
+        for (String value : decoded) checkText(entry, value, names);
+    }
+
+    private static void collectJsonStrings(JsonReader reader, List<String> out) throws IOException {
+        while (true) {
+            switch (reader.peek()) {
+                case BEGIN_OBJECT -> reader.beginObject();
+                case END_OBJECT -> reader.endObject();
+                case BEGIN_ARRAY -> reader.beginArray();
+                case END_ARRAY -> reader.endArray();
+                case NAME -> out.add(reader.nextName());
+                case STRING -> out.add(reader.nextString());
+                case NUMBER -> reader.nextString();
+                case BOOLEAN -> reader.nextBoolean();
+                case NULL -> reader.nextNull();
+                case END_DOCUMENT -> { return; }
+                default -> reader.skipValue();
+            }
         }
     }
 
