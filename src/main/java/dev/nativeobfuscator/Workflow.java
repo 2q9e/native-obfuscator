@@ -627,7 +627,6 @@ final class Workflow {
             }
         }
 
-        Path temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
         Properties record = new Properties();
         record.setProperty("version", "1");
         record.setProperty("release", release.toString());
@@ -638,7 +637,12 @@ final class Workflow {
         record.setProperty("status", "prepared");
         boolean prepared = false;
         boolean promoted = false;
+        // Create the temporary release copy inside the cleanup scope: if it fails (for example the release
+        // volume is full), the backup made just above must still be removed rather than left as an
+        // unrecorded orphan that accumulates one copy per failed attempt (#20).
+        Path temporary = null;
         try {
+            temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
             Files.copy(staged, temporary, StandardCopyOption.REPLACE_EXISTING);
             if (!sha256(temporary).equals(stagedHash))
                 throw new IOException("Staged JAR changed while it was being copied");
@@ -659,12 +663,22 @@ final class Workflow {
             return new PromotionResult("applied", release.toString(), stagedHash, backupName);
         } catch (IOException failure) {
             if (!promoted) {
-                if (prepared) Files.deleteIfExists(stateFile);
-                if (!backupName.isEmpty()) Files.deleteIfExists(state.resolve(backupName));
+                try {
+                    if (prepared) Files.deleteIfExists(stateFile);
+                    if (!backupName.isEmpty()) Files.deleteIfExists(state.resolve(backupName));
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
             }
             throw failure;
         } finally {
-            Files.deleteIfExists(temporary);
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ignored) {
+                    // Best-effort removal of the staging copy; the release and record are already settled.
+                }
+            }
         }
     }
 
