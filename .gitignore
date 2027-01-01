@@ -4,10 +4,13 @@
 /.tooling/
 /.claude/
 
-# JVM fatal-error reports and dumps must never be committed (they embed VM
-# arguments, environment details and local paths). See the private P7 finding.
+# JVM diagnostics and process dumps
 hs_err_pid*.log
 replay_pid*.log
 *.hprof
+*.hprof.gz
 core
 core.*
+
+# Python bytecode caches
+__pycache__/

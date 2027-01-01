@@ -1,1 +1,5 @@
 *.bat text eol=crlf
+hs_err_pid*.log -diff
+replay_pid*.log -diff
+*.hprof -diff
+*.hprof.gz -diff
