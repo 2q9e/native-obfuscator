@@ -128,10 +128,26 @@ enum NativeTarget {
 
     private record MacToolchain(Path sdk, Path systemStub) {}
 
-    record Build(byte[] binary, long executableBytes, LinkedComparison llvmComparison, List<LlvmPassReport> llvmPasses) {
+    record Build(byte[] binary, long executableBytes, LinkedComparison llvmComparison, List<LlvmPassReport> llvmPasses,
+                 int retriesUsed) {
         Build {
             llvmPasses = List.copyOf(llvmPasses);
         }
+
+        Build(byte[] binary, long executableBytes, LinkedComparison llvmComparison, List<LlvmPassReport> llvmPasses) {
+            this(binary, executableBytes, llvmComparison, llvmPasses, 0);
+        }
+
+        Build withRetriesUsed(int retriesUsed) {
+            return new Build(binary, executableBytes, llvmComparison, llvmPasses, retriesUsed);
+        }
+    }
+
+    // The timeout-retry budget is per target, shared across its build stages: the companion (second) stage
+    // continues with whatever the primary build did not spend, so the two stages together retry at most
+    // `totalRetries` times rather than each receiving a fresh budget (#22).
+    static int remainingBudget(int totalRetries, int retriesUsed) {
+        return Math.max(0, totalRetries - retriesUsed);
     }
 
     Build compile(Path workspace, Path source, Protector.Config config,
@@ -157,7 +173,7 @@ enum NativeTarget {
                 continue;
             }
             if (retry != 0) Files.move(output.getParent(), canonicalOutput.getParent());
-            return build;
+            return build.withRetriesUsed(retry);
         }
     }
 
@@ -351,13 +367,12 @@ enum NativeTarget {
      * gets - a plain stripped shared library, cross-compiled by the same toolchain as the payload.
      * Returns the linked bytes to be packaged in clear beside the encrypted payload.
      */
-    byte[] compileBootstrap(Path workspace, Protector.Config config, String loaderInternalName)
+    byte[] compileBootstrap(Path workspace, Protector.Config config, String loaderInternalName, int remainingRetries)
             throws IOException, InterruptedException {
         Path directory = workspace.resolve(key);
         Files.createDirectories(directory);
         Path source = directory.resolve("bootstrap.c");
         Files.writeString(source, BootstrapStub.source(loaderInternalName));
-        Path output = directory.resolve(BootstrapStub.binary(this));
         Path headers = Path.of(System.getProperty("java.home"), "include");
         if (!Files.isRegularFile(headers.resolve("jni.h")))
             throw new IOException("Run the tool with a JDK containing include/jni.h");
@@ -389,8 +404,33 @@ enum NativeTarget {
             flags.add("-fPIC");
             flags.add("-ldl");   // the in-memory loader uses dlopen/dlsym (libdl; a no-op stub on glibc 2.34+)
         }
-        compileAndLink(config, source, output, flags, linux, mac, null, timeout);
-        return readLibrary(output, config.nativeLimits().maxLibraryBytes());
+        // The companion build is the target's second compiler stage and shares the per-target retry budget
+        // with the primary build, so a transient timeout here is still eligible for a retry (#22). Each
+        // retry targets a fresh output file so a timed-out process's partial artifact is never read; the
+        // returned bytes are packaged directly, so no directory move is needed. compileAndLink keeps the
+        // standalone Mach-O linker fed an object rather than C source (#23).
+        int budget = Math.max(0, remainingRetries);
+        for (int retry = 0;; retry++) {
+            Path attemptDirectory = retry == 0 ? directory : directory.resolve(".bootstrap-retry-" + retry);
+            Files.createDirectories(attemptDirectory);
+            Path output = attemptDirectory.resolve(BootstrapStub.binary(this));
+            try {
+                compileAndLink(config, source, output, flags, linux, mac, null, timeout);
+                return readLibrary(output, config.nativeLimits().maxLibraryBytes());
+            } catch (CompilationTimeout expired) {
+                try {
+                    if (retry == 0) Files.deleteIfExists(output);
+                    else discardAttempt(attemptDirectory);
+                } catch (IOException | UncheckedIOException cleanup) {
+                    expired.addSuppressed(cleanup);
+                    throw new IOException(expired.getMessage()
+                        + "; could not discard the partial companion build", expired);
+                }
+                if (retry == budget) throw expired;
+                System.err.printf(Locale.ROOT, "%s; retrying companion for target %s (%d/%d)%n",
+                    expired.getMessage(), key, retry + 1, budget);
+            }
+        }
     }
 
     private MacToolchain macToolchain(Protector.Config config, Path directory, int timeout)

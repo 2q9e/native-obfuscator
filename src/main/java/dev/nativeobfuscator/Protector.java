@@ -628,7 +628,8 @@ final class Protector {
                     packaged.put(base + ".mac", BootstrapStub.macTag(config.nativePayloadSeed, payloadLoaderHash,
                         target.key, LoaderObfuscation.passphraseMaterial(config.nativeKeyPassword), stored));
                     packaged.put(RESOURCE + id + "/" + target.key + "/" + BootstrapStub.binary(target),
-                        target.compileBootstrap(workspace, config, loader));
+                        target.compileBootstrap(workspace, config, loader,
+                            NativeTarget.remainingBudget(config.nativeLimits().retries(), build.retriesUsed())));
                 }
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
