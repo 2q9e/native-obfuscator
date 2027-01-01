@@ -30,6 +30,11 @@ final class ClassPaths {
     private static final Pattern NAME = Pattern.compile(IDENTIFIER + "(?:/" + IDENTIFIER + ")*");
     private static final String SERVICES = "META-INF/services/";
     private static final String CLASS_SUFFIX = ".class";
+    // Manifest main-attribute headers whose value names a class the runtime loads by name. A class map
+    // must not rename these owners -- the manifest is preserved verbatim and would point at a missing
+    // class. Shared with JarInspection so inspection and mapping agree; Bundle-Activator is OSGi (#7).
+    static final List<String> CLASS_VALUED_MANIFEST_HEADERS = List.of(
+        "Main-Class", "Start-Class", "Premain-Class", "Agent-Class", "Launcher-Agent-Class", "Bundle-Activator");
 
     private ClassPaths() {}
 
@@ -336,7 +341,7 @@ final class ClassPaths {
             var manifest = new Manifest(new ByteArrayInputStream(data));
             if (!manifest.getEntries().isEmpty() || "true".equalsIgnoreCase(manifest.getMainAttributes().getValue("Sealed")))
                 throw new IOException("Class maps require a manifest without sealed packages or entry sections");
-            for (String key : List.of("Main-Class", "Start-Class", "Premain-Class", "Agent-Class", "Launcher-Agent-Class")) {
+            for (String key : CLASS_VALUED_MANIFEST_HEADERS) {
                 String name = manifest.getMainAttributes().getValue(key);
                 if (name != null) keep.add(name.strip().replace('.', '/'));
             }

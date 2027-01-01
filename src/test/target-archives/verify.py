@@ -35,6 +35,21 @@ def read(path):
         return {entry.filename: archive.read(entry) for entry in archive.infolist()}
 
 
+def jni_mangle(name):
+    return name.replace("_", "_1").replace("/", "_")
+
+
+def loader_class_name(entries, identifier):
+    # The per-build loader class name ends with the runtime identifier, but its package is generated per
+    # build (ModuleArchives.runtimePackage) and includes a module segment for named modules. Derive the
+    # full internal name from the artifact instead of assuming a fixed package, then mangle it the same
+    # way Protector.registrationExport / jniMangle does (#12).
+    classes = [name[: -len(".class")] for name in entries
+               if name.endswith("/" + identifier + ".class") or name == identifier + ".class"]
+    assert len(classes) == 1, ("expected exactly one loader class", identifier, classes)
+    return classes[0]
+
+
 def write_change(source, destination, changes):
     with ZipFile(source) as original, ZipFile(destination, "w") as altered:
         for item in original.infolist():
@@ -100,7 +115,7 @@ def check_repacked(combined, output, replacements, layout):
 def repack_checks(tool, java, combined, original_options, work, host, layout):
     before = combined.read_bytes()
     target, library = native_contents(read(combined), layout)[host]
-    runtime = target.split("/")[2]
+    loader = loader_class_name(read(combined), target.split("/")[1])
     replacement = work / "instrumented-native.bin"
     # ELF ignores appended bytes. Keep bytes unchanged here on platforms whose loaders may reject an overlay.
     added = library + b"external-tool-fixture" if platform.system() == "Linux" else library
@@ -131,11 +146,11 @@ def repack_checks(tool, java, combined, original_options, work, host, layout):
     raw = work / "broken-native.bin"
     raw.write_bytes(b"invalid binary")
     assert "Invalid replacement library for" in repack(combined, rejected, raw, expected=1).stderr
-    export = f"Java_dev_nativeobfuscator_runtime_{runtime}_register0".encode("ascii")
+    export = ("Java_" + jni_mangle(loader) + "_register0").encode("ascii")
     assert export in library
     raw.write_bytes(library.replace(export, export[:-1] + b"9"))
     assert "export" in repack(combined, rejected, raw, expected=1).stderr
-    share = f"Java_dev_nativeobfuscator_runtime_{runtime}_installStringShare0".encode("ascii")
+    share = ("Java_" + jni_mangle(loader) + "_installStringShare0").encode("ascii")
     assert share in library
     raw.write_bytes(library.replace(share, share[:-1] + b"9"))
     assert "export" in repack(combined, rejected, raw, expected=1).stderr

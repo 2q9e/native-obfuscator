@@ -21,6 +21,16 @@ final class ForgeEntryPoints {
 
     private ForgeEntryPoints() {}
 
+    // A Forge role is a mandatory bytecode keep. It must survive even when the same owner was already
+    // recorded as an optional Fabric/Quilt entrypoint (which the Minecraft default converts to native):
+    // overwrite that optional reason so collection order cannot drop the mandatory keep, but keep the first
+    // mandatory reason otherwise (#4).
+    private static void putMandatory(Map<String, String> classes, String owner, String reason) {
+        String existing = classes.get(owner);
+        if (existing == null || existing.equals("Fabric entrypoint") || existing.equals("Quilt entrypoint"))
+            classes.put(owner, reason);
+    }
+
     static void collect(Map<String, byte[]> jar, Map<String, String> classes) throws IOException {
         for (var entry : jar.entrySet()) {
             if (!entry.getKey().endsWith(".class")) continue;
@@ -39,7 +49,7 @@ final class ForgeEntryPoints {
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-                if (ENTRY_ANNOTATIONS.contains(descriptor)) classes.putIfAbsent(owner, "Forge annotated entrypoint");
+                if (ENTRY_ANNOTATIONS.contains(descriptor)) putMandatory(classes, owner, "Forge annotated entrypoint");
                 return null;
             }
 
@@ -50,12 +60,12 @@ final class ForgeEntryPoints {
                     public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                         if (!descriptor.equals("Lcpw/mods/fml/common/SidedProxy;")
                             && !descriptor.equals("Lnet/minecraftforge/fml/common/SidedProxy;")) return null;
-                        classes.putIfAbsent(owner, "Forge sided proxy field owner");
+                        putMandatory(classes, owner, "Forge sided proxy field owner");
                         return new AnnotationVisitor(Opcodes.ASM9) {
                             @Override
                             public void visit(String key, Object value) {
                                 if ((key.equals("clientSide") || key.equals("serverSide")) && value instanceof String name
-                                    && !name.isBlank()) classes.putIfAbsent(name.replace('.', '/'), "Forge sided proxy");
+                                    && !name.isBlank()) putMandatory(classes, name.replace('.', '/'), "Forge sided proxy");
                             }
                         };
                     }

@@ -255,7 +255,7 @@ final class Protector {
                 // the same guarantee every other virtualized class relies on. Language adapters, mixin
                 // plugins, access transformers, and Forge entrypoints deliberately stay as bytecode (they run
                 // in early/woven contexts); --minecraft-keep-entrypoints restores the whole-class keep.
-                exclusions.values().removeIf(r -> r.equals("Fabric entrypoint") || r.equals("Quilt entrypoint"));
+                exclusions.values().removeIf(FabricExclusions.OPTIONAL_ENTRYPOINT_REASONS::contains);
             }
             // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
             // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
@@ -280,7 +280,7 @@ final class Protector {
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
         var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()
             : config.jvmTransforms.decoyResources(files.keySet());
-        var versioned = versionedClasses(files.keySet());
+        var versioned = versionedClasses(files);
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var vmSelection = vmSelection(config, files, exclusions, versioned);
         var paddingPlan = config.paddingCount == 0 ? new PaddingPlan(Set.of(), Set.of())
@@ -347,6 +347,9 @@ final class Protector {
             SerialVersionPolicy serialization = null;
             var bindings = new ArrayList<Binding>();
             int bridgeCount = 0;
+            // Registration adds a <clinit> when the class has none; that method counts toward the class
+            // method limit, so reserve one slot per class that needs it (#18).
+            boolean addsInitializer = node.methods.stream().noneMatch(m -> m.name.equals(NativeInitializer.NAME));
             boolean generatedClass = generated.classes().containsKey(entry) || utilities.classes().containsKey(entry);
             for (MethodNode method : node.methods) {
                 String name = owner + "#" + method.name + method.desc;
@@ -401,7 +404,7 @@ final class Protector {
                         if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                         serialization.requireCompatible(method);
                         int addedMethods = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
-                        if (node.methods.size() + bridgeCount + addedMethods > 65535)
+                        if (exceedsMethodLimit(node.methods.size(), bridgeCount, addedMethods, addsInitializer))
                             throw new MethodCompiler.Unsupported("generated methods exceed the class method limit");
                         if (site != null) {
                             nativePlan.accept(site);
@@ -842,6 +845,8 @@ final class Protector {
             ClassNode node = readClass(path, file.getValue());
             if (node == null || classExclusion(node, exclusions, versioned) != null) continue;
             SerialVersionPolicy serialization = null;
+            boolean addsInitializer = node.methods.stream().noneMatch(m -> m.name.equals(NativeInitializer.NAME));
+            int addedSoFar = 0;
             for (MethodNode method : node.methods) {
                 String signature = node.name + "#" + method.name + method.desc;
                 if (select(config, node, method, signature) != Choice.INCLUDED) continue;
@@ -868,7 +873,10 @@ final class Protector {
                         && BridgeFootprint.measure(compiled.bridges()).instructions() > config.maxJvmBridgeInstructions) continue;
                     if (serialization == null) serialization = serialVersionPolicy(node, hierarchy, config.pinDefaultSerialUid);
                     serialization.requireCompatible(method);
+                    int addedNow = compiled.bridges().size() + (constructor != null || method.name.equals(NativeInitializer.NAME) ? 1 : 0);
+                    if (exceedsMethodLimit(node.methods.size(), addedSoFar, addedNow, addsInitializer)) continue;
                     selected.add(signature);
+                    addedSoFar += addedNow;
                     if (virtualized) vmMethods.add(signature);
                 } catch (MethodCompiler.Unsupported ignored) {
                     // The main plan reports the precise unsupported-policy decision.
@@ -887,7 +895,7 @@ final class Protector {
     }
 
     static ReferenceHierarchy referenceHierarchy(Map<String, byte[]> files, List<Path> libraries) throws IOException {
-        return referenceHierarchy(files, versionedClasses(files.keySet()), libraries);
+        return referenceHierarchy(files, versionedClasses(files), libraries);
     }
 
     private static ReferenceHierarchy referenceHierarchy(Map<String, byte[]> files, Set<String> versioned,
@@ -899,7 +907,7 @@ final class Protector {
         for (Path library : libraries) {
             try {
                 var entries = Archive.readLibraryClasses(library);
-                var variants = versionedClasses(entries.keySet());
+                var variants = versionedClasses(entries);
                 ambiguous.addAll(variants);
                 classParents(entries, variants).forEach((name, supers) -> {
                     var previous = dependencyParents.putIfAbsent(name, supers);
@@ -945,13 +953,31 @@ final class Protector {
         return node;
     }
 
-    static Set<String> versionedClasses(Set<String> paths) {
+    // JVMS 4.11 caps a class at 65535 declared methods. A rewrite that adds a <clinit> to a class without
+    // one consumes a single extra slot, charged once per class rather than per converted method (#18).
+    static final int MAX_METHODS = 65535;
+
+    static boolean exceedsMethodLimit(int originalMethods, int addedSoFar, int addedNow, boolean addsInitializer) {
+        return originalMethods + addedSoFar + addedNow + (addsInitializer ? 1 : 0) > MAX_METHODS;
+    }
+
+    // Classes that a *base* entry should defer to because an active versioned override exists. Only an
+    // archive that declares Multi-Release: true has overrides, and only a well-formed version directory
+    // (>= 9, no leading zero, not META-INF) names one -- the JVM ignores the rest. Using the shared parser
+    // and the manifest avoids excluding a base class for an inactive or invalid versioned entry (#5).
+    static Set<String> versionedClasses(Map<String, byte[]> files) {
         var versioned = new HashSet<String>();
-        String prefix = "META-INF/versions/";
-        for (String path : paths) {
-            if (!path.startsWith(prefix) || !path.endsWith(".class")) continue;
-            int separator = path.indexOf('/', prefix.length());
-            if (separator >= 0) versioned.add(path.substring(separator + 1, path.length() - 6));
+        java.util.jar.Manifest manifest;
+        try {
+            manifest = MultiReleaseArchive.manifest(files);
+        } catch (IOException malformed) {
+            return versioned;  // A malformed manifest is not a valid multi-release declaration.
+        }
+        if (!MultiReleaseArchive.enabled(manifest)) return versioned;
+        for (String path : files.keySet()) {
+            var entry = MultiReleaseArchive.versioned(path);
+            if (entry != null && entry.path().endsWith(".class"))
+                versioned.add(entry.path().substring(0, entry.path().length() - ".class".length()));
         }
         return versioned;
     }

@@ -56,7 +56,33 @@ function Jar([string]$file,[string]$classes,[string]$main,[string]$label) {
 function ExecuteJar([string]$file,[string[]]$arguments,[string]$label) {
     Run $java (@('-Xverify:all','-Xcheck:jni','--enable-native-access=ALL-UNNAMED','-jar',$file)+$arguments) $label
 }
+# Select the entries each tamper mode targets, using the current archive layout (Workflow.NATIVE_LIBRARY /
+# REGISTRATION). The registration metadata lives in a per-build 16-hex directory, not a literal
+# "/registration/" directory, so a stale matcher silently selected nothing (#13).
+function TamperMatch([string]$name,[string]$mode) {
+    switch ($mode) {
+        'native'       { return $name -match '^META-INF/Runtime[0-9a-f]{32}/(?:x86_64|aarch64)-(?:linux|windows|macos)/(?:libprotected\.(?:so|dylib)|protected\.dll)$' }
+        'registration' { return $name -match '^META-INF/Runtime[0-9a-f]{32}/[0-9a-f]{16}/(?:0|[1-9][0-9]*)\.bin$' }
+        default        { throw "Unknown tamper mode $mode" }
+    }
+}
+function ZipEntries([string]$path) {
+    $map = @{}
+    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $memory = [IO.MemoryStream]::new()
+            $stream = $entry.Open()
+            try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+            $map[$entry.FullName] = [Convert]::ToBase64String($memory.ToArray())
+        }
+    } finally { $zip.Dispose() }
+    return $map
+}
+# Flips the final byte of every entry the mode targets. Returns the number of entries changed so the
+# caller can reject a stale fixture that would otherwise leave the archive effectively unchanged.
 function RewriteZip([string]$source,[string]$destination,[string]$mode) {
+    $matched = 0
     $input = [IO.Compression.ZipFile]::OpenRead($source)
     $output = [IO.Compression.ZipFile]::Open($destination,[IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -65,14 +91,15 @@ function RewriteZip([string]$source,[string]$destination,[string]$mode) {
             $stream = $entry.Open()
             try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
             $data = $memory.ToArray()
-            if (($mode -eq 'native' -and $entry.FullName.EndsWith('.dll')) -or
-                ($mode -eq 'registration' -and $entry.FullName.Contains('/registration/'))) {
+            if (TamperMatch $entry.FullName $mode) {
                 $data[$data.Length-1] = $data[$data.Length-1] -bxor 1
+                $matched++
             }
             $out = $output.CreateEntry($entry.FullName).Open()
             try { $out.Write($data) } finally { $out.Dispose() }
         }
     } finally { $input.Dispose(); $output.Dispose() }
+    return $matched
 }
 foreach ($invalid in @('duplicate','traversal','signed','malformed')) {
     $archive = Join-Path $work "invalid-$invalid.jar"
@@ -118,9 +145,28 @@ foreach ($release in $Releases) {
     [IO.File]::WriteAllText($rejected,'existing output')
     Tool @('protect','--input',$original,'--output',$rejected,'--include','Arithmetic#calc*','--include','Arithmetic#<init>*','--zig',$Zig) "arithmetic-$release-strict" $true | Out-Null
     Assert ([IO.File]::ReadAllText($rejected) -eq 'existing output') 'Strict failure overwrote existing output'
+    # The stale layout and ordinary classes must select nothing; this guards against a future rename
+    # silently disabling a tamper mode, and needs no JVM run.
+    Assert (-not (TamperMatch 'META-INF/registration/0.bin' 'registration')) 'Stale /registration/ path must not match the current layout'
+    Assert (-not (TamperMatch 'Arithmetic.class' 'native')) 'Application classes must not be selected as a native library'
+    $control = ZipEntries $protected
     foreach ($mode in @('native','registration')) {
+        # Validate the fixture setup before invoking the JVM: a mode that changed zero intended entries is
+        # a fixture-construction error, not an application result. Report the mode and the match count.
+        $selected = @($control.Keys | Where-Object { TamperMatch $_ $mode })
+        Assert ($selected.Count -gt 0) "Fixture construction error: tamper mode '$mode' selected $($selected.Count) entries (stale layout?)"
         $tampered = Join-Path $work "arithmetic-$release-tampered-$mode.jar"
-        RewriteZip $protected $tampered $mode
+        $matched = RewriteZip $protected $tampered $mode
+        Assert ($matched -eq $selected.Count) "Fixture construction error: tamper mode '$mode' changed $matched of $($selected.Count) intended entries"
+        # Only the intended entries change; every other uncompressed entry still matches the control.
+        $after = ZipEntries $tampered
+        foreach ($name in $control.Keys) {
+            if (TamperMatch $name $mode) {
+                Assert ($control[$name] -ne $after[$name]) "Tamper mode '$mode' left intended entry $name unchanged"
+            } else {
+                Assert ($control[$name] -eq $after[$name]) "Tamper mode '$mode' changed unintended entry $name"
+            }
+        }
         Run $java @('-Xcheck:jni','--enable-native-access=ALL-UNNAMED','-jar',$tampered) "arithmetic-$release-reject-$mode" $true | Out-Null
         $expected = if ($mode -eq 'native') { 'Native library checksum mismatch' } else { 'Native method registration failed' }
         Assert ([IO.File]::ReadAllText((Join-Path $work "arithmetic-$release-reject-$mode.stderr.txt")).Contains($expected)) "Wrong rejection for tampered $mode"

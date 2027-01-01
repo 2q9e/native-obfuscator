@@ -283,17 +283,7 @@ enum NativeTarget {
             var compileFlags = new ArrayList<>(flags);
             compileFlags.addAll(includeFlags);
             if (linux) compileFlags.add("-fPIC");
-            if ((linux && sizes != null) || (mac != null && mac.systemStub() != null)) {
-                // Reuse the object for Linux diagnostics, or pass it to the separate Mach-O linker.
-                Path object = output.resolveSibling("translated.o");
-                var compile = compiler(config, mac);
-                compile.addAll(compileFlags);
-                compile.addAll(List.of("-c", source.toString(), "-o", object.toString()));
-                execute(compile, "Native object compilation for " + key, timeout);
-                link(config, object, output, List.of(), linux, mac, measure);
-            } else {
-                link(config, source, output, compileFlags, linux, mac, measure);
-            }
+            compileAndLink(config, source, output, compileFlags, linux, mac, measure, timeout);
         }
         if (measure != null) {
             var lengthBySymbol = new LinkedHashMap<String, Long>();
@@ -417,14 +407,15 @@ enum NativeTarget {
         // The companion build is the target's second compiler stage and shares the per-target retry budget
         // with the primary build, so a transient timeout here is still eligible for a retry (#22). Each
         // retry targets a fresh output file so a timed-out process's partial artifact is never read; the
-        // returned bytes are packaged directly, so no directory move is needed.
+        // returned bytes are packaged directly, so no directory move is needed. compileAndLink keeps the
+        // standalone Mach-O linker fed an object rather than C source (#23).
         int budget = Math.max(0, remainingRetries);
         for (int retry = 0;; retry++) {
             Path attemptDirectory = retry == 0 ? directory : directory.resolve(".bootstrap-retry-" + retry);
             Files.createDirectories(attemptDirectory);
             Path output = attemptDirectory.resolve(BootstrapStub.binary(this));
             try {
-                link(config, source, output, flags, linux, mac, null);
+                compileAndLink(config, source, output, flags, linux, mac, null, timeout);
                 return readLibrary(output, config.nativeLimits().maxLibraryBytes());
             } catch (CompilationTimeout expired) {
                 try {
@@ -522,10 +513,44 @@ enum NativeTarget {
         link(config, object, output, List.of(), linux, mac, sizes);
     }
 
+    // The standalone Mach-O linker (ld64.lld, used for Zig macOS cross-builds with the analysis profile)
+    // accepts only object files, and Linux size reporting reuses a compiled object. In those cases a single
+    // C source is compiled to an object before linking; otherwise the compiler driver links the source
+    // directly. Both the payload and the companion build share this decision so neither hands C source to a
+    // bare linker (#23).
+    static boolean requiresCompiledObject(boolean linux, boolean sizesRequested, boolean separateMachoLinker) {
+        return (linux && sizesRequested) || separateMachoLinker;
+    }
+
+    // Build a shared library from one C source: compile to an object first when the linker needs one,
+    // otherwise let the compiler driver link the source directly. Shared by the payload and the companion
+    // build so both reach the standalone Mach-O linker with an object, never C source (#23).
+    private void compileAndLink(Protector.Config config, Path source, Path output, List<String> compileFlags,
+                                boolean linux, MacToolchain mac, Consumer<Map<String, ElfFunctionSizes.Body>> sizes,
+                                int timeout) throws IOException, InterruptedException {
+        boolean separateMachoLinker = mac != null && mac.systemStub() != null;
+        if (requiresCompiledObject(linux, sizes != null, separateMachoLinker)) {
+            // Reuse the object for Linux diagnostics, or hand it to the separate Mach-O linker.
+            Path object = output.resolveSibling("translated.o");
+            var compile = compiler(config, mac);
+            compile.addAll(compileFlags);
+            compile.addAll(List.of("-c", source.toString(), "-o", object.toString()));
+            execute(compile, "Native object compilation for " + key, timeout);
+            link(config, object, output, List.of(), linux, mac, sizes);
+        } else {
+            link(config, source, output, compileFlags, linux, mac, sizes);
+        }
+    }
+
     private void link(Protector.Config config, Path input, Path output, List<String> flags, boolean linux,
                       MacToolchain mac, Consumer<Map<String, ElfFunctionSizes.Body>> sizes) throws IOException, InterruptedException {
         int timeout = config.nativeLimits().timeoutSeconds();
         if (mac != null && mac.systemStub() != null) {
+            if (!flags.isEmpty())
+                // The separate Mach-O linker performs no C compilation; a caller with source and compiler
+                // flags must go through compileAndLink. Fail before building rather than feed it source.
+                throw new IOException("Internal error: standalone Mach-O linker for " + key
+                    + " requires a compiled object, not C source");
             linkMacosSections(config.clang(), mac.systemStub(), input, output, timeout);
             return;
         }
