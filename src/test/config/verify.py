@@ -110,6 +110,45 @@ public final class Fixture {
     assert layered_jar.read_bytes() == equivalent_jar.read_bytes()
     run(tool, "verify", *layered, "--staged", layered_jar)
 
+    # Both loaded files are inputs, including when the output is selected by an overlay.
+    jvm_base, jvm_overlay = work / "jvm-base.json", work / "jvm-overlay.json"
+    jvm_base.write_text(json.dumps({"input": str(original), "watermark": "fixture"}), encoding="utf-8")
+    jvm_overlay.write_text(json.dumps({"output": str(jvm_base)}), encoding="utf-8")
+    jvm = [tool, "protect-jvm", "--config", jvm_base, "--config", jvm_overlay]
+    saved = jvm_base.read_bytes(), jvm_overlay.read_bytes()
+    collisions = [[], ["--output", jvm_overlay], ["--output", work / "classes" / ".." / jvm_base.name]]
+    if Path.cwd().drive.casefold() == jvm_base.resolve().drive.casefold():
+        collisions.append(["--output", os.path.relpath(jvm_base)])
+    for args in collisions:
+        assert "configuration file" in run(*jvm, *args, expected=2).stderr
+        assert (jvm_base.read_bytes(), jvm_overlay.read_bytes()) == saved
+    alias = work / "alias.json"
+    try:
+        os.link(jvm_base, alias)
+    except OSError:
+        pass  # Hard links are optional on the test filesystem.
+    else:
+        assert "configuration file" in run(*jvm, "--output", alias, expected=2).stderr
+        assert alias.read_bytes() == saved[0]
+    distinct = work / "jvm-distinct.jar"
+    run(*jvm, "--output", distinct)
+    assert json.loads(run(tool, "read-watermark", "--input", distinct).stdout) == {"watermark": "fixture"}
+    for zone in ("UTC", "America/New_York"):
+        zoned = work / (zone.replace("/", "-") + ".jar")
+        run(java_tool("java"), f"-Duser.timezone={zone}", "-cp", str(tool.parent.parent / "lib" / "*"),
+            "dev.nativeobfuscator.Main", *jvm[1:], "--output", zoned)
+        assert zoned.read_bytes() == distinct.read_bytes()
+        with ZipFile(zoned) as jar:
+            assert all(entry.date_time == (1980, 1, 2, 0, 0, 0) for entry in jar.infolist())
+    assert (jvm_base.read_bytes(), jvm_overlay.read_bytes()) == saved
+    before = base.read_bytes(), overlay.read_bytes()
+    for command in ("protect", "harden", "apply", "restore", "strip-metadata"):
+        # Use valid file-only settings for commands that have no selection fields.
+        settings = ["--config", jvm_overlay] if command in ("restore", "strip-metadata") else layered
+        destination = jvm_overlay if command in ("restore", "strip-metadata") else base
+        assert "configuration file" in run(tool, command, *settings, "--output", destination, expected=2).stderr
+    assert (base.read_bytes(), overlay.read_bytes()) == before
+
     dry_output = work / "dry.jar"
     dry = records(run(tool, "harden", "--config", config, "--output", dry_output, "--dry-run"))[-1]
     assert dry["status"] == "dry-run-complete" and not dry_output.exists(), dry
@@ -162,6 +201,16 @@ class AttestationKeys {
     run(tool, "attest", "--input", stage, "--output", signature, "--private-key", work / "private.pem")
     release, state = work / "release.jar", work / "state"
     apply = (tool, "apply", "--config", config, "--staged", stage, "--output", release, "--state-dir", state)
+    preview, clear_preview = work / "preview.json", work / "clear-preview.json"
+    preview.write_text('{"workflow":{"dryRun":true}}', encoding="utf-8")
+    clear_preview.write_text('{"workflow":{"dryRun":false}}', encoding="utf-8")
+    previews = (("--dry-run",), ("--config", preview))
+    for flags in previews:
+        failure = run(*apply, *flags, expected=2)
+        assert "--dry-run" in failure.stderr and not release.exists() and not state.exists()
+    for command in ("apply", "restore", "verify"):
+        assert "--dry-run" not in run(tool, "--help-config", command).stdout
+    assert "--dry-run" in run(tool, "--help-config", "harden").stdout
     run(*apply, "--attestation", signature, expected=2)
     failure = run(*apply, "--attestation", signature, "--public-key", work / "other.pem", expected=1)
     assert "does not match the trusted public key" in failure.stderr and not release.exists() and not state.exists()
@@ -172,8 +221,19 @@ class AttestationKeys {
     failure = run(tool, "apply", "--config", config, "--staged", changed, "--output", release, "--state-dir", state,
                   "--attestation", signature, "--public-key", work / "public.pem", expected=1)
     assert "does not match its attestation" in failure.stderr and not release.exists() and not state.exists()
-    published = records(run(*apply, "--attestation", signature, "--public-key", work / "public.pem"))[-1]
+    published = records(run(*apply, "--config", preview, "--config", clear_preview,
+                            "--attestation", signature, "--public-key", work / "public.pem"))[-1]
     assert published["attestation"]["sha256"] == published["verification"]["stagedSha256"], published
+
+    def promotion_snapshot():
+        return release.read_bytes(), {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in state.iterdir()}
+
+    active = promotion_snapshot()
+    for flags in previews:
+        assert "--dry-run" in run(*apply, "--confirm-overwrite", *flags, expected=2).stderr
+        assert "--dry-run" in run(tool, "restore", "--output", release, "--state-dir", state,
+                                  *flags, expected=2).stderr
+        assert promotion_snapshot() == active
     result = run(java_tool("java"), "-Xverify:all", "-Xcheck:jni", "--enable-native-access=ALL-UNNAMED", "-jar", release)
     assert result.stdout.strip() == "43" and "WARNING in native method" not in result.stderr
 

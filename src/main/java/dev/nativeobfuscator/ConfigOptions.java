@@ -328,12 +328,29 @@ final class ConfigOptions {
             merged.removeIf(value -> layer.fields.contains(FLAGS.get(value.flag)));
             merged.addAll(layer.values);
         }
+        // The CLI replaces a layered choice even when it uses the opposite spelling.
+        // Keep both explicit CLI flags so the resolver still diagnoses a conflict.
+        for (var pair : NEGATABLE_SWITCHES.entrySet()) {
+            var positive = FLAGS.get(pair.getKey());
+            var negative = FLAGS.get(pair.getValue());
+            if (seen.contains(positive) || seen.contains(negative)) {
+                seen.add(positive);
+                seen.add(negative);
+            }
+        }
         merged.removeIf(value -> seen.contains(FLAGS.get(value.flag)));
         for (Value value : merged) requireScope(FLAGS.get(value.flag), command, true);
         merged.addAll(cli);
         long sources = merged.stream().filter(value -> value.flag.startsWith("--native-key-password")).count();
         if (sources > 1)
             throw new IllegalArgumentException("Choose a single build key source. Supply only one passphrase input.");
+        // Check the final output after applying overlays and CLI overrides. This
+        // also protects release and cleanup commands that do not run a build.
+        if (!configs.isEmpty()) {
+            for (Value value : merged)
+                if (value.flag.equals("--output") || value.flag.equals("--output-directory"))
+                    rejectConfigOverwrite(Path.of(value.value), configs);
+        }
         return new Parsed(command, List.copyOf(merged), List.copyOf(configs));
     }
 
@@ -344,7 +361,7 @@ final class ConfigOptions {
         Path target = output.toAbsolutePath().normalize();
         for (Path config : configs) {
             if (target.equals(config.toAbsolutePath().normalize())
-                    || Files.exists(output) && Files.exists(config) && Files.isSameFile(output, config))
+                    || !Files.notExists(target) && Files.isSameFile(target, config))
                 throw new IllegalArgumentException("Output must not replace the configuration file: " + config);
         }
     }
@@ -449,12 +466,28 @@ final class ConfigOptions {
     private static final Map<Command, Set<String>> INACTIVE_FLAGS = Map.of(
         Command.ANALYZE, Set.of("--output", "--emit-c", "--report-native-sizes",
             "--max-native-bytes", "--native-timeout-seconds", "--native-retries"),
-        Command.HARDEN, Set.of("--emit-c", "--confirm-overwrite"));
+        Command.HARDEN, Set.of("--emit-c", "--confirm-overwrite"),
+        Command.VERIFY, Set.of("--dry-run"));
+
+    private static boolean active(Option option, Command command) {
+        if (command == null) return true;
+        if (!option.scope.accepts(command) || INACTIVE_FLAGS.getOrDefault(command, Set.of()).contains(option.flag()))
+            return false;
+        return switch (command) {
+            case RESTORE -> option.scope == Scope.OUTPUT || option.scope == Scope.STATE;
+            case VERIFY, APPLY -> option.scope != Scope.BUILD;
+            case ANALYZE -> option.scope.coverage() || option.scope == Scope.COMPARE_VM
+                || option.name.equals("native-flow-seed") || option.name.equals("native-anti-debug-seed")
+                || option.name.equals("native-anti-vm-seed") || option.name.equals("native-anti-dump-seed");
+            case STRIP_METADATA, PROTECT_JVM, VERIFY_JVM -> !option.name.equals("minecraft-keep-entrypoints");
+            default -> true;
+        };
+    }
 
     static String help(Command command) {
         var help = new StringBuilder("""
             Use COMMAND --config PATH [--config OVERRIDES] [CLI options].
-            Later files override earlier files per field. An empty array or false clears that field.
+            Later files override earlier files per field. An empty array clears a list. False disables a switch.
             CLI values override file settings. Repeatable CLI options replace their arrays.
             Legacy flat JSON keys still work. Relative paths resolve from the working directory.
 
@@ -462,8 +495,7 @@ final class ConfigOptions {
             """);
         for (var section : SECTIONS.entrySet()) {
             var options = section.getValue().values().stream()
-                .filter(option -> command == null || (option.scope.accepts(command)
-                    && !INACTIVE_FLAGS.getOrDefault(command, Set.of()).contains(option.flag()))).toList();
+                .filter(option -> active(option, command)).toList();
             if (options.isEmpty()) continue;
             help.append('\n').append(section.getKey()).append('\n');
             for (Option option : options)

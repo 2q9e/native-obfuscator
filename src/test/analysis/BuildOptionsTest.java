@@ -32,6 +32,8 @@ public final class BuildOptionsTest {
         diagnostics();
         runtimePolicy();
         archiveModes();
+        layers();
+        commandHelp();
     }
 
     @SuppressWarnings("try")
@@ -196,6 +198,66 @@ public final class BuildOptionsTest {
         }
         String message = buffer.toString(StandardCharsets.UTF_8);
         check(message.contains(LITERAL) && !message.contains(MARKER));
+    }
+
+    private static void commandHelp() throws Exception {
+        String all = ConfigOptions.help(null);
+        String analyze = ConfigOptions.help(ConfigOptions.Command.ANALYZE);
+        String harden = ConfigOptions.help(ConfigOptions.Command.HARDEN);
+        String protect = ConfigOptions.help(ConfigOptions.Command.PROTECT);
+        for (String field : List.of("files.output", "native.reportNativeSizes", "native.retries",
+                "native.timeoutSeconds", "native.maxNativeBytes", "native.emitC", "workflow.confirmOverwrite"))
+            check(all.contains(field) && !analyze.contains(field));
+        check(analyze.contains("selection.include") && analyze.contains("workflow.compareNativeVm"));
+        check(!harden.contains("native.emitC") && !harden.contains("workflow.confirmOverwrite"));
+        check(harden.contains("native.retries") && harden.contains("workflow.dryRun"));
+        check(protect.contains("native.emitC") && protect.contains("native.reportNativeSizes"));
+        check(ConfigOptions.help(ConfigOptions.Command.APPLY).contains("workflow.confirmOverwrite"));
+        check(!ConfigOptions.help(ConfigOptions.Command.RESTORE).contains("selection.include"));
+        check(!ConfigOptions.help(ConfigOptions.Command.VERIFY).contains("native.retries"));
+        for (String command : List.of("apply", "restore"))
+            rejects(() -> ConfigOptions.parse(new String[] {command, "--dry-run"}), "--dry-run");
+    }
+
+    private static void layers() throws Exception {
+        String on = "--native-vm-rotate-dispatch";
+        String off = "--native-vm-no-rotate-dispatch";
+        var base = Files.createTempFile("base-", ".json");
+        var layer = Files.createTempFile("layer-", ".json");
+        try {
+            Files.writeString(base, "{\"native\":{\"vmRotateDispatch\":true}}");
+            Files.writeString(layer, "{\"nativeVmRotateDispatch\":false}");
+            String first = base.toString();
+            String second = layer.toString();
+            check(rotation());
+            check(rotation("--config", first));
+            check(!rotation("--config", second));
+            check(!rotation("--config", first, "--config", second));
+            check(rotation("--config", second, "--config", first));
+            check(!rotation("--config", first, off));
+            check(rotation(on, "--config", second));
+            rejects(() -> rotation(on, off), "cannot be combined");
+            Files.writeString(base, "{\"native\":{\"vmNoRotateDispatch\":true}}");
+            Files.writeString(layer, "{\"native\":{\"vmRotateDispatch\":false}}");
+            check(!rotation("--config", first));
+            check(!rotation("--config", second));
+            check(rotation("--config", first, on));
+            Files.writeString(layer, "{\"native-vm-no-rotate-dispatch\":false}");
+            check(rotation("--config", first, "--config", second));
+            Files.writeString(layer, "{\"native\":{\"vmRotateDispatch\":true,\"vmNoRotateDispatch\":true}}");
+            rejects(() -> rotation("--config", second), "Repeated option");
+        } finally {
+            Files.deleteIfExists(layer);
+            Files.deleteIfExists(base);
+        }
+    }
+
+    private static boolean rotation(String... args) throws IOException {
+        var options = new ArrayList<>(List.of("--native-vm-seed", "42"));
+        options.addAll(List.of(args));
+        try (var config = ProtectionOptions.resolve(parse(options.toArray(String[]::new)))) {
+            return config.nativeVmRotateDispatch();
+        }
     }
 
     private static void archiveModes() throws Exception {

@@ -100,6 +100,10 @@ repeatable option on the CLI, its values replace the corresponding JSON array.
 Pass `--config` more than once to share a base file and supply environment or
 release overrides. Later files replace individual fields. A later empty array
 clears an earlier list, and `false` turns off an earlier boolean option.
+The positive and negative spellings of VM dispatch rotation set the same
+option. Use one spelling per file. With a VM seed, omitting the option
+enables rotation and `native.vmRotateDispatch` set to `false` disables it.
+A later layer or either CLI spelling replaces the earlier choice.
 
 ```sh
 "$tool" harden --config protection.json --config release.json --output staged.jar
@@ -109,7 +113,8 @@ clears an earlier list, and `false` turns off an earlier boolean option.
 Verification accepts build settings in a shared file and uses the settings it
 needs to check the staged artifact. Existing flat keys such as `nativeLayout` and `padding-count` still work. Each setting
 can appear only once in the file, including across flat and grouped keys.
-Relative paths resolve from the working directory. The [standalone protect
+The destination must differ from every configuration layer, including aliases
+for the same file. Relative paths resolve from the working directory. The [standalone protect
 example](../examples/protect.json) also shows how to put the output path in
 the file when you only use it with one command.
 
