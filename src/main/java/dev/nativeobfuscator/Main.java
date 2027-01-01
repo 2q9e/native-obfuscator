@@ -601,7 +601,8 @@ public final class Main {
                 config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(),
                 config.clang(), config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
                 config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
-                config.intrinsicPolicy(), vmMethods, config.pinDefaultSerialUid(), config.applicationProfile());
+                config.intrinsicPolicy(), vmMethods, config.pinDefaultSerialUid(), config.applicationProfile(),
+                config.minecraftKeepEntrypoints());
             if (report.structurallyValid()) Workflow.publishStage(candidate, config.output(), report);
         } finally {
             Files.deleteIfExists(candidate);
@@ -690,7 +691,8 @@ public final class Main {
             config.paddingCount(), config.paddingSeed(), config.markers(), config.markerSeed(), config.analysis(), clang,
             config.hierarchyJars(), config.classPaths(), config.jvmTransforms(), config.nativeBundle(),
             config.nativeStringSeed(), config.customDynamic(), config.vmPolicy(), config.outlineConstructors(),
-            config.intrinsicPolicy(), coverage.vmMethods(), config.pinDefaultSerialUid(), config.applicationProfile());
+            config.intrinsicPolicy(), coverage.vmMethods(), config.pinDefaultSerialUid(), config.applicationProfile(),
+            config.minecraftKeepEntrypoints());
     }
 
     private static int runProtection(Protector.Config config, Gson gson, Consumer<Protector.Decision> collect)

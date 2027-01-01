@@ -146,7 +146,7 @@ final class Workflow {
             throws IOException, InterruptedException {
         return verify(originalJar, stagedJar, expectedNativeMethods, expectedTargets, paddingCount, paddingSeed,
             markers, markerSeed, analysis, clang, hierarchyJars, classPaths, jvmTransforms, nativeBundle,
-            nativeStringSeed, false, null, false, null, Set.of(), false, ApplicationProfile.JAVA);
+            nativeStringSeed, false, null, false, null, Set.of(), false, ApplicationProfile.JAVA, false);
     }
 
     static VerificationReport verify(Path originalJar, Path stagedJar, Set<String> expectedNativeMethods,
@@ -155,7 +155,8 @@ final class Workflow {
                                      List<Path> hierarchyJars, Map<String, String> classPaths,
                                      JvmTransforms jvmTransforms, boolean nativeBundle, Long nativeStringSeed,
                                      boolean customDynamic, byte[] vmPolicy, boolean outlineConstructors, byte[] intrinsicPolicy,
-                                     Set<String> expectedVmMethods, boolean pinDefaultSerialUid, ApplicationProfile applicationProfile)
+                                     Set<String> expectedVmMethods, boolean pinDefaultSerialUid, ApplicationProfile applicationProfile,
+                                     boolean minecraftKeepEntrypoints)
             throws IOException, InterruptedException {
         if (markers < 0 || markers > 1000) throw new IllegalArgumentException("markers must be between 0 and 1000");
         Path original = verificationFile(originalJar, "Original JAR");
@@ -183,7 +184,8 @@ final class Workflow {
             outer = ClassPaths.remap(archive.entries(), classPaths, applicationProfile);
             originalEntries = archiveLayout.application(outer);
             originalLayout = archive.layout();
-            fabric = applicationProfile.nativeKeeps(originalEntries);
+            fabric = FabricExclusions.effectiveNativeKeeps(applicationProfile.nativeKeeps(originalEntries),
+                minecraftKeepEntrypoints);
             jvmCandidates = jvmTransforms.candidates(originalEntries, applicationProfile);
             watermark = JarWatermark.plan(outer, jvmTransforms.watermark());
             metadataDecoys = jvmTransforms.decoyResources(originalEntries.keySet());

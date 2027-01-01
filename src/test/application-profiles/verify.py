@@ -105,6 +105,29 @@ with tempfile.TemporaryDirectory(prefix="native-app-profile-") as directory:
     assert inspection["minecraftNativeKeeps"] == {
         "demo/Entrypoint": "Fabric entrypoint", "demo/LegacyMod": "Forge annotated entrypoint"
     }, inspection
+    assert inspection["minecraftEffectiveNativeExclusions"] == {"demo/LegacyMod": "Forge annotated entrypoint"}
+    for loader in ("fabric", "quilt"):
+        combined = work / f"{loader}-forge.jar"
+        metadata = {"entrypoints": {"main": ["demo.Entrypoint", "demo.LegacyMod"]}}
+        if loader == "quilt":
+            metadata = {"quilt_loader": metadata}
+        with ZipFile(mod) as control, ZipFile(combined, "w") as output:
+            for entry in control.infolist():
+                if entry.filename != "fabric.mod.json":
+                    output.writestr(entry, control.read(entry))
+            output.writestr(loader + ".mod.json", json.dumps(metadata))
+        for keep in (False, True):
+            flags = ["--input", combined, *minecraft]
+            if keep:
+                flags.append("--minecraft-keep-entrypoints")
+            info = report(tool, "inspect-jar", *flags)
+            assert info["minecraftEffectiveNativeExclusions"]["demo/LegacyMod"] == "Forge annotated entrypoint", info
+            assert ("demo/Entrypoint" in info["minecraftEffectiveNativeExclusions"]) == keep
+            assert "demo/Entrypoint" in info["minecraftClassKeeps"]
+            rows = [json.loads(line) for line in run(tool, "analyze", *flags, *selectors).stdout.splitlines()]
+            decisions = {row["method"]: row["result"] for row in rows if row.get("method")}
+            assert decisions["demo/LegacyMod#marker()I"] == "excluded", decisions
+            assert decisions["demo/Entrypoint#text()Ljava/lang/String;"] == ("excluded" if keep else "eligible")
     config = work / "minecraft.json"
     config.write_text('{"application":{"profile":"minecraft"}}', encoding="utf-8")
     protected_mod = work / "mod-native.jar"

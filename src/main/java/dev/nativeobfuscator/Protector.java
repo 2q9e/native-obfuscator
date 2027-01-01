@@ -257,19 +257,9 @@ final class Protector {
         if (files.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find())
                 || archiveLayout.packaged() && outer.keySet().stream().anyMatch(name -> RESOURCE_NAMESPACE.matcher(name).find()))
             throw new IOException("Input already uses the generated runtime resource namespace");
-        var exclusions = new java.util.LinkedHashMap<>(config.applicationProfile.nativeKeeps(files));
+        var exclusions = FabricExclusions.effectiveNativeKeeps(
+            config.applicationProfile.nativeKeeps(files), config.minecraftKeepEntrypoints);
         if (config.applicationProfile == ApplicationProfile.MINECRAFT) {
-            if (!config.minecraftKeepEntrypoints) {
-                // Virtualize Fabric/Quilt entrypoint method bodies. Drop them from the bytecode-keep gate so
-                // their methods are selected and lowered to native, while the class NAME stays protected via
-                // the separate class map (ClassPaths.remap/classKeeps, already applied above). The register
-                // call injected at the head of each rewritten class's <clinit> binds its natives before the
-                // loader can construct the class or call onInitialize, so JNI dispatch is linked in time -
-                // the same guarantee every other virtualized class relies on. Language adapters, mixin
-                // plugins, access transformers, and Forge entrypoints deliberately stay as bytecode (they run
-                // in early/woven contexts); --minecraft-keep-entrypoints restores the whole-class keep.
-                exclusions.values().removeIf(FabricExclusions.OPTIONAL_ENTRYPOINT_REASONS::contains);
-            }
             // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
             // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
             // hid their own code in a nested jar expecting protection, it ships fully readable. Warn once,

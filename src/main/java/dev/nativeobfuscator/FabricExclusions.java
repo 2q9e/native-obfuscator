@@ -49,10 +49,11 @@ final class FabricExclusions {
 
     private static Map<String, String> from(Map<String, byte[]> jar, boolean classMapping) throws IOException {
         var classes = new HashMap<String, String>();
+        var entrypoints = new HashMap<String, String>();
         if (jar.containsKey("fabric.mod.json"))
-            readMod(jar, classes, "fabric.mod.json", "Fabric", classMapping);
+            readMod(jar, classes, entrypoints, "fabric.mod.json", "Fabric", classMapping);
         if (jar.containsKey("quilt.mod.json"))
-            readMod(jar, classes, "quilt.mod.json", "Quilt", classMapping);
+            readMod(jar, classes, entrypoints, "quilt.mod.json", "Quilt", classMapping);
         readManifest(jar, classes, classMapping);
         if (jar.containsKey("META-INF/accesstransformer.cfg"))
             readTransformer(jar, classes, "META-INF/accesstransformer.cfg", classMapping);
@@ -60,6 +61,8 @@ final class FabricExclusions {
             if (jar.containsKey(path)) readTomlMetadata(jar, classes, path, classMapping);
         ForgeEntryPoints.collect(jar, classes);
         MixinTargets.collect(jar, classes, classMapping);
+        // Preserve mandatory loader, adapter, manifest and mixin constraints regardless of order.
+        entrypoints.forEach(classes::putIfAbsent);
         return classes;
     }
 
@@ -133,27 +136,28 @@ final class FabricExclusions {
         }
     }
 
-    private static void readMod(Map<String, byte[]> jar, Map<String, String> classes, String path, String loader,
-                                boolean classMapping) throws IOException {
+    private static void readMod(Map<String, byte[]> jar, Map<String, String> classes, Map<String, String> entrypoints,
+                                String path, String loader, boolean classMapping) throws IOException {
         try {
             JsonObject mod = object(jar, path);
             if (loader.equals("Quilt") && mod.has("quilt_loader"))
-                readJsonMetadata(jar, classes, mod.getAsJsonObject("quilt_loader"), loader, classMapping);
-            readJsonMetadata(jar, classes, mod, loader, classMapping);
+                readJsonMetadata(jar, classes, entrypoints, mod.getAsJsonObject("quilt_loader"), loader, classMapping);
+            readJsonMetadata(jar, classes, entrypoints, mod, loader, classMapping);
         } catch (RuntimeException e) {
             throw new IOException("Invalid " + loader + " metadata in " + path + ": " + e.getMessage(), e);
         }
     }
 
-    private static void readJsonMetadata(Map<String, byte[]> jar, Map<String, String> classes, JsonObject mod,
-                                         String loader, boolean classMapping) throws IOException {
+    private static void readJsonMetadata(Map<String, byte[]> jar, Map<String, String> classes,
+                                         Map<String, String> entrypoints, JsonObject mod, String loader,
+                                         boolean classMapping) throws IOException {
         if (mod.has("entrypoints")) {
             for (var category : mod.getAsJsonObject("entrypoints").entrySet()) {
                 var entries = category.getValue();
                 if (entries.isJsonArray()) {
-                    for (var entry : entries.getAsJsonArray()) readEntrypoint(entry, classes, loader);
+                    for (var entry : entries.getAsJsonArray()) readEntrypoint(entry, entrypoints, loader);
                 } else {
-                    readEntrypoint(entries, classes, loader);
+                    readEntrypoint(entries, entrypoints, loader);
                 }
             }
         }

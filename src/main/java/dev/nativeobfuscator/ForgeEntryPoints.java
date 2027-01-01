@@ -27,7 +27,7 @@ final class ForgeEntryPoints {
     // mandatory reason otherwise (#4).
     private static void putMandatory(Map<String, String> classes, String owner, String reason) {
         String existing = classes.get(owner);
-        if (existing == null || existing.equals("Fabric entrypoint") || existing.equals("Quilt entrypoint"))
+        if (existing == null || FabricExclusions.OPTIONAL_ENTRYPOINT_REASONS.contains(existing))
             classes.put(owner, reason);
     }
 

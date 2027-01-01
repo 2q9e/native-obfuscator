@@ -12,6 +12,7 @@ public final class MinecraftMetadataTest {
     public static void main(String[] args) throws IOException {
         quiltMetadata();
         forgeManifest();
+        overlappingRegistrations();
         forgeAnnotations();
         modernForgeToml();
         mixinTargets();
@@ -45,6 +46,28 @@ public final class MinecraftMetadataTest {
         if (excluded.containsKey("example/mod/Argument"))
             throw new AssertionError("Widener descriptor unnecessarily excludes conversion");
         require(FabricExclusions.forClassMapping(jar), "example/mod/Argument", "Quilt access widener descriptor");
+    }
+
+    private static void overlappingRegistrations() throws IOException {
+        var jar = new LinkedHashMap<String, byte[]>();
+        put(jar, "fabric.mod.json", """
+            {"languageAdapters":{"example":"demo.Adapter"},
+             "entrypoints":{"main":["demo.Core","demo.Transformer"]}}
+            """);
+        put(jar, "quilt.mod.json", """
+            {"quilt_loader":{"entrypoints":{"init":["demo.Adapter","demo.Entry"]}}}
+            """);
+        put(jar, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nFMLCorePlugin: demo.Core\r\n\r\n");
+        put(jar, "META-INF/accesstransformer.cfg", "public demo.Transformer *\n");
+        var detected = FabricExclusions.from(jar);
+        for (boolean keep : new boolean[] {false, true}) {
+            var effective = FabricExclusions.effectiveNativeKeeps(detected, keep);
+            require(effective, "demo/Core", "Forge manifest FMLCorePlugin");
+            require(effective, "demo/Transformer", "Forge access transformer target");
+            require(effective, "demo/Adapter", "Fabric language adapter");
+            if (effective.containsKey("demo/Entry") != keep) throw new AssertionError("entrypoint policy");
+        }
+        require(FabricExclusions.forClassMapping(jar), "demo/Entry", "Quilt entrypoint");
     }
 
     private static void forgeManifest() throws IOException {
