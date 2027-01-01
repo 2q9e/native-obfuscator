@@ -8,7 +8,7 @@ package dev.nativeobfuscator;
  * directly. Both the payload and the companion build share this decision (#23).
  */
 public final class CompanionLinkInputTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         // Separate Mach-O linker (both macOS architectures reach it through this flag): always an object.
         check(NativeTarget.requiresCompiledObject(false, false, true), "macOS separate linker needs an object");
         check(NativeTarget.requiresCompiledObject(false, true, true), "macOS separate linker needs an object (sizes)");
@@ -25,6 +25,15 @@ public final class CompanionLinkInputTest {
         check(NativeTarget.requiresCompiledObject(false, false, true), "companion macOS needs an object");
         check(!NativeTarget.requiresCompiledObject(false, false, false), "companion driver path links source directly");
 
+        for (var target : java.util.List.of(NativeTarget.MACOS_X64, NativeTarget.MACOS_ARM64)) {
+            target.requireMacosObject(java.nio.file.Path.of("unit.o"));
+            try {
+                target.requireMacosObject(java.nio.file.Path.of("unit.c"));
+                throw new AssertionError("source reached the standalone link");
+            } catch (java.io.IOException expected) {
+                check(expected.getMessage().contains("compiled object"), "unexpected link diagnostic");
+            }
+        }
         System.out.println("CompanionLinkInputTest OK");
     }
 

@@ -115,7 +115,9 @@ enum NativeTarget {
         }
     }
 
-    private static final class CompilationTimeout extends IOException {
+    static final class CompilationTimeout extends IOException {
+        private static final long serialVersionUID = 1L;
+
         CompilationTimeout(String stage, int timeout) {
             super(stage + " timed out after " + timeout + (timeout == 1 ? " second" : " seconds"));
         }
@@ -397,36 +399,42 @@ enum NativeTarget {
                 """);
         int timeout = config.nativeLimits().timeoutSeconds();
         boolean linux = key.endsWith("-linux");
-        MacToolchain mac = macos() ? macToolchain(config, directory, timeout) : null;
         var flags = new ArrayList<>(List.of("-std=c11", "-Os", "-ffp-contract=off", "-fno-fast-math",
             "-fvisibility=hidden", "-I", headers.toString(), "-I", directory.toString()));
         if (linux) {
             flags.add("-fPIC");
             flags.add("-ldl");   // the in-memory loader uses dlopen/dlsym (libdl; a no-op stub on glibc 2.34+)
         }
-        // The companion build is the target's second compiler stage and shares the per-target retry budget
-        // with the primary build, so a transient timeout here is still eligible for a retry (#22). Each
-        // retry targets a fresh output file so a timed-out process's partial artifact is never read; the
-        // returned bytes are packaged directly, so no directory move is needed. compileAndLink keeps the
-        // standalone Mach-O linker fed an object rather than C source (#23).
+        return compileCompanion(directory, remainingRetries, output -> {
+            MacToolchain mac = macos() ? macToolchain(config, output.getParent(), timeout) : null;
+            compileAndLink(config, source, output, flags, linux, mac, null, timeout);
+            return readLibrary(output, config.nativeLimits().maxLibraryBytes());
+        });
+    }
+
+    @FunctionalInterface
+    interface CompanionAttempt {
+        byte[] build(Path output) throws IOException, InterruptedException;
+    }
+
+    byte[] compileCompanion(Path directory, int remainingRetries, CompanionAttempt attempt)
+            throws IOException, InterruptedException {
         int budget = Math.max(0, remainingRetries);
         for (int retry = 0;; retry++) {
-            Path attemptDirectory = retry == 0 ? directory : directory.resolve(".bootstrap-retry-" + retry);
-            Files.createDirectories(attemptDirectory);
-            Path output = attemptDirectory.resolve(BootstrapStub.binary(this));
+            // Keep every intermediate, including SDK discovery and object files,
+            // separate from the successful primary build and all previous attempts.
+            Path scratch = Files.createDirectory(directory.resolve(".companion-" + retry));
             try {
-                compileAndLink(config, source, output, flags, linux, mac, null, timeout);
-                return readLibrary(output, config.nativeLimits().maxLibraryBytes());
+                return attempt.build(scratch.resolve(BootstrapStub.binary(this)));
             } catch (CompilationTimeout expired) {
                 try {
-                    if (retry == 0) Files.deleteIfExists(output);
-                    else discardAttempt(attemptDirectory);
+                    discardAttempt(scratch);
                 } catch (IOException | UncheckedIOException cleanup) {
                     expired.addSuppressed(cleanup);
-                    throw new IOException(expired.getMessage()
-                        + "; could not discard the partial companion build", expired);
+                    throw new IOException(expired.getMessage() + "; could not discard the partial companion build", expired);
                 }
-                if (retry == budget) throw expired;
+                if (retry == budget)
+                    throw new IOException("Companion build for " + key + ": " + expired.getMessage(), expired);
                 System.err.printf(Locale.ROOT, "%s; retrying companion for target %s (%d/%d)%n",
                     expired.getMessage(), key, retry + 1, budget);
             }
@@ -531,7 +539,7 @@ enum NativeTarget {
         boolean separateMachoLinker = mac != null && mac.systemStub() != null;
         if (requiresCompiledObject(linux, sizes != null, separateMachoLinker)) {
             // Reuse the object for Linux diagnostics, or hand it to the separate Mach-O linker.
-            Path object = output.resolveSibling("translated.o");
+            Path object = output.resolveSibling(output.getFileName() + ".o");
             var compile = compiler(config, mac);
             compile.addAll(compileFlags);
             compile.addAll(List.of("-c", source.toString(), "-o", object.toString()));
@@ -579,7 +587,7 @@ enum NativeTarget {
 
         // The compiler driver selects the target linker, including for cross-compilation.
         if (mac != null) {
-            command.add("-Wl,-x,-install_name,@rpath/" + file);
+            command.add("-Wl,-x,-install_name,@rpath/" + output.getFileName());
             // Strip debug-map entries carrying temporary source and object paths as well as local symbols.
             command.add(mac.sdk() == null ? "-s" : "-Wl,-S,-adhoc_codesign");
             if (config.analysis().enabled()) command.add("-Wl,-segprot,__NOBIND,r--,r--");
@@ -591,11 +599,17 @@ enum NativeTarget {
         execute(command, "Native release link for " + key, timeout);
     }
 
+    void requireMacosObject(Path object) throws IOException {
+        if (!object.getFileName().toString().endsWith(".o"))
+            throw new IOException("A Mach-O link requires a compiled object for " + key);
+    }
+
     void linkMacosSections(String clang, Path systemStub, Path object, Path output, int timeout)
             throws IOException, InterruptedException {
+        requireMacosObject(object);
         // Zig's Mach-O linker folds named code sections into __text. Use ld64.lld to retain them.
         execute(List.of(ld64Lld(clang), "-dylib", "-arch", macosArchitecture(), "-platform_version",
-            "macos", MACOS_MINIMUM, MACOS_MINIMUM, "-x", "-S", "-adhoc_codesign", "-install_name", "@rpath/" + file,
+            "macos", MACOS_MINIMUM, MACOS_MINIMUM, "-x", "-S", "-adhoc_codesign", "-install_name", "@rpath/" + output.getFileName(),
             "-segprot", "__NOBIND", "r--", "r--", "-o", output.toString(), object.toString(), systemStub.toString()),
             "Mach-O release link for " + key + " (requires ld64.lld or LD64_LLD)", timeout);
     }
