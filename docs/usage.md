@@ -951,7 +951,17 @@ A dry run measures eligibility. A staged result also passes archive verification
       --include 'my/mod/Math#mix(II)I' --confirm-overwrite
     "$tool" restore --output release.jar
 
-When replacing an existing release, apply saves a backup under `~/.native-obfuscator/state` by default and restricts its permissions on POSIX systems. Use `--state-dir PATH` to choose another location. Restore checks the promoted file hash before replacing or removing it. Repeat target, selection, analysis, padding, and marker options from harden during verify and apply. The default target is the host. Run application checks separately to verify runtime equivalence.
+When replacing an existing release, apply saves a backup under `~/.native-obfuscator/state` by default and restricts its permissions on POSIX systems. Use `--state-dir PATH` to choose another location. Restore checks the promoted file hash before replacing or removing it.
+
+New records keep the nine standard POSIX permission bits separate from the
+private backup. Replacement requires a matching owner and group. Restore
+sets permissions on the verified temporary file before publication. Older
+records with a valid saved mode use the current owner and group. Records
+without a saved mode restore with owner-only permissions on POSIX. Extended
+ACLs and special mode bits are outside this contract. Other filesystems use
+their native access rules.
+
+Repeat target, selection, analysis, padding, and marker options from harden during verify and apply. The default target is the host. Run application checks separately to verify runtime equivalence.
 
 ### Check for known plaintext
 

@@ -29,7 +29,6 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
@@ -454,7 +453,7 @@ final class Workflow {
                 errors.add("Generated runtime class is missing: " + runtimePath);
             } else {
                 verifyRuntimeClass(runtimeBytes, loader, analysis.enabled(), errors);
-                // Staging accepts only self-contained components. Keep the byte comparison strict.
+                // Staging accepts only self-contained components. Keep the trusted byte comparison strict.
                 byte[] trustedRuntime = analysis.enabled() ? AnalysisRuntime.loader(loader) : Protector.runtime(loader, null);
                 if (!sameClass(DebugMetadata.stripClass(runtimePath, trustedRuntime, fabric), runtimeBytes))
                     errors.add("Generated runtime class does not match trusted implementation");
@@ -568,15 +567,25 @@ final class Workflow {
         atomicMove(candidate, staged);
     }
 
+    @FunctionalInterface
+    interface TemporaryFile {
+        Path create(Path directory, String prefix, String suffix) throws IOException;
+    }
+
+    static PromotionResult apply(Path stagedJar, Path releaseJar, Path stateRoot,
+                                 boolean confirmed, String verifiedSha256) throws IOException {
+        return apply(stagedJar, releaseJar, stateRoot, confirmed, verifiedSha256, Files::createTempFile);
+    }
+
     // Within this JVM, use only one channel at a time for a promotion lock file.
     static synchronized PromotionResult apply(Path stagedJar, Path releaseJar, Path stateRoot,
-                                              boolean confirmed, String verifiedSha256) throws IOException {
+            boolean confirmed, String verifiedSha256, TemporaryFile temporaryFile) throws IOException {
         Path staged = regularFile(stagedJar, "Staged JAR");
         Path release = releaseJar.toAbsolutePath().normalize();
-        if (staged.equals(release)) throw new IOException("Staged and release JAR must be different files");
-        Path parent = release.getParent();
-        if (parent == null || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
+        if (release.getParent() == null || !Files.isDirectory(release.getParent(), LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Release directory must already exist");
+        if (staged.equals(release) || Files.exists(release) && Files.isSameFile(staged, release))
+            throw new IOException("Staged and release JAR must be different files");
 
         Path state = stateRoot.toAbsolutePath().normalize();
         Files.createDirectories(state);
@@ -585,12 +594,12 @@ final class Workflow {
         restrictPermissions(state, true);
         Path stateFile = resolveStateFile(state, release);
         try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
-            return applyLocked(staged, release, state, stateFile, confirmed, verifiedSha256);
+            return applyLocked(staged, release, state, stateFile, confirmed, verifiedSha256, temporaryFile);
         }
     }
 
     private static PromotionResult applyLocked(Path staged, Path release, Path state, Path stateFile,
-                                               boolean confirmed, String verifiedSha256) throws IOException {
+            boolean confirmed, String verifiedSha256, TemporaryFile temporaryFile) throws IOException {
         boolean existed = Files.exists(release, LinkOption.NOFOLLOW_LINKS);
         if (existed && (Files.isSymbolicLink(release)
             || !Files.isRegularFile(release, LinkOption.NOFOLLOW_LINKS)))
@@ -598,15 +607,19 @@ final class Workflow {
         if (existed && !confirmed)
             return new PromotionResult("confirmation-required", release.toString(), null, null);
 
+        Properties prior = null;
         if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             if (Files.isSymbolicLink(stateFile) || !Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Promotion state is not a regular file");
-            Properties prior = loadState(stateFile);
+            prior = loadState(stateFile);
+            validateRecord(prior, release);
             String status = prior.getProperty("status", "");
             if (!status.equals("restored"))
                 throw new IOException("A previous promotion is still active; restore it first");
-            deleteBackup(state, prior.getProperty("backup", ""));
-            Files.delete(stateFile);
+            if (Boolean.parseBoolean(prior.getProperty("previousExists"))) {
+                if ("2".equals(prior.getProperty("version"))) ReleaseAccess.read(prior, release);
+                backupPath(state, prior.getProperty("backup"));
+            }
         }
 
         String stagedHash = sha256(staged);
@@ -614,75 +627,85 @@ final class Workflow {
             || !stagedHash.equals(verifiedSha256))
             throw new IOException("Staged JAR changed after verification");
         String priorHash = existed ? sha256(release) : "";
-        // Record the previous release's access policy separately from the backup's restricted storage (P10):
-        // a restore copies the owner-only backup into place, so without this the restored file would inherit
-        // the backup's narrow mode and a service running as a different identity could lose read access.
-        String priorPosix = existed ? capturePosix(release) : "";
-        String backupName = existed ? "backup-" + UUID.randomUUID() + ".jar" : "";
-        if (existed) {
-            Path backup = state.resolve(backupName);
-            Files.copy(release, backup);
-            restrictPermissions(backup, false);
-            if (!sha256(backup).equals(priorHash)) {
-                Files.deleteIfExists(backup);
-                throw new IOException("Could not create a consistent release backup");
-            }
-        }
-
+        ReleaseAccess access = existed ? ReleaseAccess.capture(release) : null;
         Properties record = new Properties();
-        record.setProperty("version", "1");
+        String backupName = existed ? access.store(record) : "";
+        record.setProperty("version", "2");
         record.setProperty("release", release.toString());
         record.setProperty("releaseKey", releaseKey(release));
         record.setProperty("stagedSha256", stagedHash);
         record.setProperty("previousExists", Boolean.toString(existed));
         record.setProperty("previousSha256", priorHash);
-        record.setProperty("previousPosix", priorPosix);
         record.setProperty("backup", backupName);
         record.setProperty("status", "prepared");
         boolean prepared = false;
         boolean promoted = false;
-        // Create the temporary release copy inside the cleanup scope: if it fails (for example the release
-        // volume is full), the backup made just above must still be removed rather than left as an
-        // unrecorded orphan that accumulates one copy per failed attempt (#20).
+        Path backup = null;
         Path temporary = null;
         try {
-            temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
-            Files.copy(staged, temporary, StandardCopyOption.REPLACE_EXISTING);
+            if (existed) {
+                // Record ownership only after exclusive creation. Never clean up another attempt's file.
+                backup = Files.createFile(state.resolve(backupName));
+                restrictPermissions(backup, false);
+                copyIntoPrivateFile(release, backup);
+                if (!sha256(backup).equals(priorHash))
+                    throw new IOException("Could not create a consistent release backup");
+            }
+            temporary = temporaryFile.create(release.getParent(), ".native-obfuscator-apply-", ".tmp");
+            if (existed) {
+                access.requireCompatible(temporary);
+                copyIntoPrivateFile(staged, temporary);
+            } else {
+                Files.copy(staged, temporary, StandardCopyOption.REPLACE_EXISTING);
+            }
             if (!sha256(temporary).equals(stagedHash))
                 throw new IOException("Staged JAR changed while it was being copied");
-            writeState(state, stateFile, record);
+            // Retire the completed transaction only after the new copies are ready.
+            // If the old backup is in use, its record and the release are still intact.
+            if (prior != null) {
+                deleteBackup(state, prior.getProperty("backup", ""));
+                Files.delete(stateFile);
+            }
+            writeState(state, stateFile, record, temporaryFile);
             prepared = true;
 
             if (existed) {
                 if (!Files.isRegularFile(release, LinkOption.NOFOLLOW_LINKS)
-                    || !sha256(release).equals(priorHash))
+                    || !sha256(release).equals(priorHash) || !access.matches(release))
                     throw new IOException("Release JAR changed while preparing promotion");
+                access.applyTo(temporary, stateFile, backup);
             } else if (Files.exists(release, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Release JAR appeared while preparing promotion");
             }
             atomicMove(temporary, release);
             promoted = true;
             record.setProperty("status", "applied");
-            writeState(state, stateFile, record);
+            writeState(state, stateFile, record, temporaryFile);
             return new PromotionResult("applied", release.toString(), stagedHash, backupName);
-        } catch (IOException failure) {
+        } catch (IOException | RuntimeException | Error failure) {
+            // After the move, even a "prepared" record and its backup are needed for recovery.
             if (!promoted) {
-                try {
-                    if (prepared) Files.deleteIfExists(stateFile);
-                    if (!backupName.isEmpty()) Files.deleteIfExists(state.resolve(backupName));
-                } catch (IOException cleanup) {
-                    failure.addSuppressed(cleanup);
+                deleteOnFailure(temporary, failure);
+                if (prepared) {
+                    try {
+                        Files.deleteIfExists(stateFile);
+                    } catch (IOException | RuntimeException cleanup) {
+                        failure.addSuppressed(cleanup);
+                        throw failure; // A prepared record may still refer to the backup.
+                    }
                 }
+                deleteOnFailure(backup, failure);
             }
             throw failure;
-        } finally {
-            if (temporary != null) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException ignored) {
-                    // Best-effort removal of the staging copy; the release and record are already settled.
-                }
-            }
+        }
+    }
+
+    private static void deleteOnFailure(Path path, Throwable failure) {
+        if (path == null) return;
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException | RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
         }
     }
 
@@ -708,6 +731,7 @@ final class Workflow {
             throw new IOException("The last promotion has already been restored");
 
         boolean previousExists = Boolean.parseBoolean(record.getProperty("previousExists", "false"));
+        ReleaseAccess access = previousExists ? ReleaseAccess.read(record, release) : null;
         String appliedHash = record.getProperty("stagedSha256", "");
         String previousHash = record.getProperty("previousSha256", "");
         boolean releaseExists = Files.exists(release, LinkOption.NOFOLLOW_LINKS);
@@ -717,7 +741,7 @@ final class Workflow {
 
         if (status.equals("restoring")) {
             boolean alreadyRestored = previousExists
-                ? releaseExists && sha256(release).equals(previousHash)
+                ? releaseExists && sha256(release).equals(previousHash) && access.matches(release)
                 : !releaseExists;
             if (alreadyRestored) {
                 record.setProperty("status", "restored");
@@ -731,7 +755,7 @@ final class Workflow {
 
         if (status.equals("prepared")) {
             boolean promotionNeverStarted = previousExists
-                ? releaseExists && !previousHash.isEmpty() && sha256(release).equals(previousHash)
+                ? releaseExists && !previousHash.isEmpty() && sha256(release).equals(previousHash) && access.matches(release)
                 : !releaseExists;
             if (promotionNeverStarted) {
                 record.setProperty("status", "restored");
@@ -742,26 +766,28 @@ final class Workflow {
         }
         if (!releaseExists || !sha256(release).equals(appliedHash))
             throw new IOException("Release JAR changed after promotion; refusing to overwrite it");
+        Path backup = null;
+        if (previousExists) {
+            backup = backupPath(state, record.getProperty("backup", ""));
+            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(backup) || !sha256(backup).equals(previousHash))
+                throw new IOException("Promotion backup is missing or changed");
+            access.checkState(stateFile, backup);
+        }
         record.setProperty("status", "restoring");
         writeState(state, stateFile, record);
 
         if (previousExists) {
-            Path backup = backupPath(state, record.getProperty("backup", ""));
-            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)
-                || Files.isSymbolicLink(backup) || !sha256(backup).equals(previousHash))
-                throw new IOException("Promotion backup is missing or changed");
             Path temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-restore-", ".tmp");
             try {
-                Files.copy(backup, temporary, StandardCopyOption.REPLACE_EXISTING);
+                copyIntoPrivateFile(backup, temporary);
                 if (!sha256(temporary).equals(previousHash))
                     throw new IOException("Promotion backup changed while restoring");
+                access.applyTo(temporary, stateFile, backup);
                 atomicMove(temporary, release);
-                // Reapply the previous release's recorded access policy; the bytes came from the owner-only
-                // backup, so its mode must not become the restored file's mode (P10). Older records without
-                // this field and non-POSIX filesystems are left untouched rather than broadened.
-                reapplyPosix(release, record.getProperty("previousPosix", ""));
-            } finally {
-                Files.deleteIfExists(temporary);
+            } catch (IOException | RuntimeException | Error failure) {
+                deleteOnFailure(temporary, failure);
+                throw failure;
             }
         } else {
             Files.delete(release);
@@ -929,34 +955,20 @@ final class Workflow {
         return instruction;
     }
 
+    private static void copyIntoPrivateFile(Path source, Path destination) throws IOException {
+        try (var in = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS);
+             var out = Files.newOutputStream(destination, StandardOpenOption.WRITE,
+                 StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
+            in.transferTo(out);
+        }
+    }
+
     private static void restrictPermissions(Path path, boolean directory) throws IOException {
         try {
             Files.setPosixFilePermissions(path,
                 PosixFilePermissions.fromString(directory ? "rwx------" : "rw-------"));
         } catch (UnsupportedOperationException ignored) {
             // Non-POSIX filesystems enforce their native permission model.
-        }
-    }
-
-    // Capture the POSIX access policy of an existing release as an "rwxrwxrwx"-style string, or "" when the
-    // filesystem has no POSIX model (e.g. Windows), so a later restore can reproduce it independently of the
-    // backup's restricted storage mode (P10).
-    private static String capturePosix(Path path) {
-        try {
-            return PosixFilePermissions.toString(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS));
-        } catch (UnsupportedOperationException | IOException noPosix) {
-            return "";
-        }
-    }
-
-    // Reapply a recorded POSIX access policy to the restored release. A missing record (older promotions) or a
-    // non-POSIX filesystem leaves the file untouched; access is never broadened on malformed or absent metadata.
-    private static void reapplyPosix(Path path, String spec) {
-        if (spec == null || spec.isEmpty()) return;
-        try {
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(spec));
-        } catch (IllegalArgumentException | UnsupportedOperationException | IOException ignored) {
-            // Malformed metadata, a non-POSIX filesystem, or a vanished target: leave the native model in charge.
         }
     }
 
@@ -1074,21 +1086,27 @@ final class Workflow {
     }
 
     private static void writeState(Path state, Path stateFile, Properties record) throws IOException {
-        Path temporary = Files.createTempFile(state, ".promotion-state-", ".tmp");
+        writeState(state, stateFile, record, Files::createTempFile);
+    }
+
+    private static void writeState(Path state, Path stateFile, Properties record, TemporaryFile temporaryFile)
+            throws IOException {
+        Path temporary = temporaryFile.create(state, ".promotion-state-", ".tmp");
         try {
             restrictPermissions(temporary, false);
             try (OutputStream output = Files.newOutputStream(temporary)) {
                 record.store(output, "Native Obfuscator artifact promotion");
             }
             atomicMove(temporary, stateFile);
-        } finally {
-            Files.deleteIfExists(temporary);
+        } catch (IOException | RuntimeException | Error failure) {
+            deleteOnFailure(temporary, failure);
+            throw failure;
         }
     }
 
     private static Properties loadState(Path stateFile) throws IOException {
         var record = new Properties();
-        try (InputStream input = Files.newInputStream(stateFile)) {
+        try (InputStream input = Files.newInputStream(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             record.load(input);
         }
         return record;
@@ -1099,8 +1117,15 @@ final class Workflow {
         boolean matches = storedKey != null
             ? storedKey.equals(releaseKey(release))                       // filesystem-aware record
             : record.getProperty("release", "").equals(release.toString()); // record from an older version
-        if (!record.getProperty("version", "").equals("1") || !matches)
+        if (!Set.of("1", "2").contains(record.getProperty("version", "")) || !matches)
             throw new IOException("Promotion record does not match the requested release path");
+        String existed = record.getProperty("previousExists", "");
+        String hash = record.getProperty("previousSha256", "");
+        String backup = record.getProperty("backup", "");
+        if (!record.getProperty("stagedSha256", "").matches("[0-9a-f]{64}")
+                || !(existed.equals("true") && hash.matches("[0-9a-f]{64}") && !backup.isEmpty()
+                || existed.equals("false") && hash.isEmpty() && backup.isEmpty()))
+            throw new IOException("Invalid promotion record");
     }
 
     private static Path backupPath(Path state, String name) throws IOException {
@@ -1112,7 +1137,12 @@ final class Workflow {
     }
 
     private static void deleteBackup(Path state, String name) throws IOException {
-        if (!name.isEmpty()) Files.deleteIfExists(backupPath(state, name));
+        if (name.isEmpty()) return;
+        Path backup = backupPath(state, name);
+        if (Files.notExists(backup, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Previous backup is not a regular file");
+        Files.delete(backup);
     }
 
     private static void atomicMove(Path source, Path target) throws IOException {
