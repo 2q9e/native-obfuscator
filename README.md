@@ -1,25 +1,101 @@
+<div align="center">
+
 # Native Obfuscator
 
-Native Obfuscator protects Java and Kotlin applications with seeded JVM transformations and optional JNI conversion. It bundles native libraries in the output archive and can apply LLVM passes for arithmetic and control flow. The [native numeric VM](docs/usage.md#native-numeric-vm) can virtualize selected methods with arithmetic, arrays, member calls, exceptions, and supported dynamic linkage. The optional [Minecraft profile](docs/usage.md#minecraft-mods) reads mod loader metadata and preserves entry points and Mixin targets.
+**Protect Java and Kotlin applications with seeded JVM transformations and optional JNI conversion to native code.**
 
-The [usage guide](docs/usage.md) covers JAR inspection, JVM and native protection, Minecraft loader compatibility, release audits, and signed attestations.
-For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key and checks its integrity throughout execution. A signed release inventory can bind the complete manifest classpath.
+[![Verify](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml/badge.svg)](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Java](https://img.shields.io/badge/Java-21%20%7C%2025-orange.svg)](docs/usage.md#quick-start)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-lightgrey.svg)](#supported-targets)
+[![Arch](https://img.shields.io/badge/arch-x64%20%7C%20ARM64-lightgrey.svg)](#supported-targets)
 
-[Install from a release](docs/releases.md) · [Java quick start](docs/usage.md#quick-start) · [Spring Boot JARs and WARs](docs/usage.md#spring-boot-jars-and-wars) · [Modular and multi-release JARs](docs/usage.md#modular-and-multi-release-jars) · [JNI coverage](docs/native-coverage.md) · [GitHub Actions](https://github.com/2q9e/native-obfuscator/actions/workflows/verify.yml) · [Apache License 2.0](LICENSE)
+[Install](docs/releases.md) ·
+[Quick start](#quick-start) ·
+[Features](#features) ·
+[Benchmarks](#benchmarks) ·
+[Docs](docs/usage.md)
 
-## License and attribution
+</div>
 
-Original project-owned material is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the attribution to retain in applicable redistributed products, including commercial products. Third-party components retain their own licenses, and earlier valid license grants remain unaffected.
+---
 
-Please give clear, visible credit to 2q9e in your documentation, acknowledgments, or product credits when you use Native Obfuscator or draw on it as a reference. Suggested wording:
+Native Obfuscator rewrites selected methods into bundled native libraries inside the output archive and can apply LLVM passes for arithmetic and control flow. The [native numeric VM](docs/usage.md#native-numeric-vm) virtualizes selected methods with arithmetic, arrays, member calls, exceptions, and supported dynamic linkage. For executable JARs, [verified launch](docs/usage.md#launch-an-authenticated-release) authenticates a private snapshot against a separately trusted publisher key and checks its integrity throughout execution.
 
-> Built with or inspired by [Native Obfuscator](https://github.com/2q9e/native-obfuscator) by 2q9e.
+## Features
 
-The additional acknowledgment for reference or inspiration is a request, not a condition beyond Apache 2.0.
+- 🔒 **Seeded JVM transformations** — reproducible protection for ordinary Java and Kotlin bytecode.
+- ⚙️ **JNI conversion** — selected methods become native code, compiled and bundled per target in the output archive.
+- 🧮 **Native numeric VM** — virtualizes methods using arithmetic, arrays, member calls, exceptions, and supported dynamic linkage.
+- 🛠️ **LLVM passes** — extra arithmetic and control-flow transformations when an LLVM plugin is available.
+- 🎮 **Minecraft profile** — reads mod-loader metadata and preserves entry points and Mixin targets (Fabric, Quilt, Forge).
+- 📦 **Packaging aware** — [Spring Boot JARs and WARs](docs/usage.md#spring-boot-jars-and-wars) and [modular and multi-release JARs](docs/usage.md#modular-and-multi-release-jars).
+- 🔑 **Authenticated releases** — payload encryption, Ed25519 attestation, and a signed release inventory that can bind the complete manifest classpath.
+- 🖥️ **Cross-platform** — Linux, Windows, and macOS on x64 and ARM64.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Input JAR / WAR<br/>Java or Kotlin] --> B[Seeded JVM<br/>transformations]
+    B --> C{Selected<br/>methods}
+    C -->|virtualize / compile| D[Native numeric VM<br/>+ optional LLVM passes]
+    C -->|keep on JVM| E[Protected bytecode]
+    D --> F[Per-target native libraries<br/>Linux · Windows · macOS · x64 · ARM64]
+    E --> G[Protected archive]
+    F --> G
+    G -->|optional| H[Encrypted payload ·<br/>attestation · verified launch]
+```
+
+## Quick start
+
+JDK 21 or 25, an installed Gradle 9.3.1, and a C11 compiler on `PATH`.
+
+```sh
+git clone https://github.com/2q9e/native-obfuscator.git
+cd native-obfuscator
+./gradlew installDist
+```
+
+Build the bundled arithmetic fixture, check one method, and run the protected JAR:
+
+```sh
+tool=build/install/native-obfuscator/bin/native-obfuscator
+mkdir -p build/quickstart
+javac --release 21 -d build/quickstart src/test/fixtures/Arithmetic.java
+jar --create --file build/quickstart.jar --main-class Arithmetic -C build/quickstart .
+
+"$tool" analyze --input build/quickstart.jar --include 'Arithmetic#calcInt(III)I'
+"$tool" protect --input build/quickstart.jar --output build/quickstart-protected.jar \
+  --include 'Arithmetic#calcInt(III)I'
+
+java --enable-native-access=ALL-UNNAMED -jar build/quickstart-protected.jar
+```
+
+The protected fixture prints `55cfd63f18498e67`, the same checksum as the original. See the [quick start guide](docs/usage.md#quick-start) for protecting your own JAR.
 
 ## Supported targets
 
-The CLI packages native libraries for Linux, Windows, and macOS on x64 and ARM64. CI runs differential tests on Java 21 and 25, builds the LLVM plugin against LLVM 22 and 23, and executes protected JARs across the target matrix. See the [verification report](docs/verification.md) for test scope and results.
+The CLI packages native libraries for the following matrix:
+
+| Platform | x64 | ARM64 |
+| --- | :---: | :---: |
+| Linux | ✓ | ✓ |
+| Windows | ✓ | ✓ |
+| macOS | ✓ | ✓ |
+
+CI runs differential tests on Java 21 and 25, builds the LLVM plugin against LLVM 22 and 23, and executes protected JARs across the target matrix. See the [verification report](docs/verification.md) for test scope and results.
+
+## Documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Usage guide](docs/usage.md) | JAR inspection, JVM and native protection, release audits, signed attestations |
+| [Install from a release](docs/releases.md) | Downloading and running a published build |
+| [Spring Boot JARs and WARs](docs/usage.md#spring-boot-jars-and-wars) | Protecting packaged application archives |
+| [Modular and multi-release JARs](docs/usage.md#modular-and-multi-release-jars) | Module path and versioned classes |
+| [JNI coverage](docs/native-coverage.md) | Which bytecode the native converter supports |
+| [Comparative evaluation](docs/competitive-evaluation.md) | Setup, limitations, and pending competitors |
 
 ## Minecraft profile
 
@@ -30,9 +106,16 @@ Set `--application-profile minecraft` for mod builds. The default `java` profile
 
 ## Benchmarks
 
-In comparison tables, bold numbers mark wins against the specified tool or previous build. Times, memory and size are lower-is-better. Coverage is higher-is-better. JVM and C compiler controls show baseline cost. A dash means the metric was unavailable or did not apply.
+In the comparison tables below, bold numbers mark wins against the specified tool or previous build. Times, memory, and size are lower-is-better; coverage is higher-is-better. JVM and C compiler controls show baseline cost, and a dash means the metric was unavailable or did not apply. Every run records checksums, build hashes, and raw samples — the links under each table reproduce the measurement.
 
-### Build throughput with dependency JARs
+**A few results:**
+
+- A sparse-mask `long` bit-permutation update took **95.9% less time** than ordinary JNI after optimization.
+- The large C-emission fixture (2,304 methods, 12.3 MB source) reproduced **byte-identical** output, with paired median wall time down **4.6%**.
+- Against Radioegor146 3.5.4r: **323.55 ms** build vs 1,706.64 ms, and a **16,159-byte** JAR vs 21,313 bytes.
+
+<details>
+<summary><b>Build throughput with dependency JARs</b></summary>
 
 Compared with `0105714`, a staged build with 96 MiB of dependency resources
 took **12.1% less wall time** by paired median and used **78.0% less peak RSS**.
@@ -47,7 +130,10 @@ check.
 
 [Paired samples](benchmarks/results/hierarchy-throughput-linux-arm64-2026-12-12.json) · [Reproduce the benchmark](benchmarks/README.md#dependency-jar-throughput)
 
-### Optimization comparison against `ffa2add`
+</details>
+
+<details>
+<summary><b>Optimization comparison against <code>ffa2add</code></b></summary>
 
 The large C emission fixture selected 2,304 methods and generated byte-identical
 12.3 MB source files. The paired median wall time fell **4.6%**, and median
@@ -115,14 +201,20 @@ kernels that changed relative to the Clang control.
 
 [Broad comparison samples and settings](benchmarks/results/optimization-comparison-linux-arm64-2026-12-12.json)
 
-### Compiler throughput
+</details>
+
+<details>
+<summary><b>Compiler throughput</b></summary>
 
 Compared with `9364646`, the exception-handler fixture took **8.0% less wall
 time** by paired median. The arithmetic fixture used **12.1% less peak RSS**
 with similar wall time. Both generated byte-identical C.
 [Compiler benchmark setup and samples](benchmarks/README.md#bytecode-analysis-and-c-emission)
 
-### JNI call and batch throughput
+</details>
+
+<details>
+<summary><b>JNI call and batch throughput</b></summary>
 
 The same arithmetic recurrence ran in the JVM and through ordinary JNI on Linux ARM64 with Java 25. Each row is the median of seven JVM fork medians, in ns/update. Every checksum matched and all seven selected methods were native. At 32 updates per JNI call, the native path measured 1.397 ns/update against 1.363 on the JVM, roughly 2.5% overhead in this fixture.
 
@@ -140,7 +232,10 @@ The same arithmetic recurrence ran in the JVM and through ordinary JNI on Linux 
 
 [Fork samples and dispersion](benchmarks/results/jni-batch-sweep-linux-arm64-2026-12-12.json) · [Reproduce the sweep](benchmarks/README.md#java-batch-sweep)
 
-### Integer VM benchmark
+</details>
+
+<details>
+<summary><b>Integer VM benchmark</b></summary>
 
 The December 12 run measured all three VM modes on Linux ARM64 using
 Temurin 21.0.13.1 and GCC 16.2.1, pinned to CPUs 4–7. Each mode used
@@ -159,7 +254,10 @@ for register, and **4.14–7.62×** for dual. The run used the default VM
 encryption and dispatch settings. [Raw samples, checksums, and build hashes](benchmarks/results/integer-vm-linux-arm64-2026-12-12.json) ·
 [Reproduce the comparison](benchmarks/README.md#integer-vm-comparison)
 
-### December 12 tool comparison
+</details>
+
+<details>
+<summary><b>December 12 tool comparison</b></summary>
 
 The Linux ARM64 comparison used Native Obfuscator with the compiler changes
 through `f432db5`, Temurin 25.0.5.1, GCC 16.2.1, and Clang/LLVM 22.1.8.
@@ -211,7 +309,10 @@ Clang 22 compiled the matched C workload to LLVM IR at `-O2` and lowered it at `
 Hikari changed the linked per-call and batch kernels. Native Obfuscator
 changed all three measured kernels relative to the Clang control.
 
-### Analysis profile cost
+</details>
+
+<details>
+<summary><b>Analysis profile cost and footprint</b></summary>
 
 These matched ARM64 runs used GCC with LLVM transformations disabled. The table shows seed 42. The checked-in report includes seed 0, separate startup and first-invocation timings, and steady-state samples. All variants matched the checksums.
 
@@ -222,9 +323,7 @@ These matched ARM64 runs used GCC with LLVM transformations disabled. The table 
 | Balanced | 29.045 | 3.398 | 1.386 | 25,511 |
 | Maximum | 31.042 | 4.697 | 1.387 | 40,400 |
 
-### Linked code and resource footprint
-
-This uses the same seed-42 artifacts as the profile cost table. Helper edges were verified in the linked native library. Literal counts show how many of six known fixture constants appeared in scanned Java bytecode or ARM64 instructions.
+**Linked code and resource footprint.** Helper edges were verified in the linked native library. Literal counts show how many of six known fixture constants appeared in scanned Java bytecode or ARM64 instructions.
 
 | Profile | Verified native helper edges | Analysis data, bytes | Java literals present | ARM64 literals present |
 | --- | ---: | ---: | ---: | ---: |
@@ -235,7 +334,10 @@ This uses the same seed-42 artifacts as the profile cost table. Helper edges wer
 
 [Raw profile timings, linked evidence, and checksums](benchmarks/results/analysis-profiles-linux-arm64-2026-12-12.json) · [Reproduce the profile matrix](benchmarks/README.md#published-linux-arm64-runs)
 
-### O-MVLL 1.11.1
+</details>
+
+<details>
+<summary><b>O-MVLL 1.11.1 (Android)</b></summary>
 
 The separate December 12 Android run used NDK r29 under QEMU 11.1.3,
 with static Android ARM64 executables running directly on the Linux
@@ -249,4 +351,16 @@ workload checksums. Build timing includes emulation.
 
 [Android run samples and hashes](benchmarks/results/omvll-android-arm64-2026-12-12.json)
 
+</details>
+
 See the [comparative evaluation](docs/competitive-evaluation.md) for setup, limitations, and pending competitors, or the [benchmark runner](benchmarks/README.md) to reproduce the measurements. The benchmarks measure conversion, correctness, performance, size, and linked instruction changes. Independent reconstruction difficulty remains unmeasured.
+
+## License and attribution
+
+Original project-owned material is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the attribution to retain in applicable redistributed products, including commercial products. Third-party components retain their own licenses, and earlier valid license grants remain unaffected.
+
+Please give clear, visible credit to 2q9e in your documentation, acknowledgments, or product credits when you use Native Obfuscator or draw on it as a reference. Suggested wording:
+
+> Built with or inspired by [Native Obfuscator](https://github.com/2q9e/native-obfuscator) by 2q9e.
+
+The additional acknowledgment for reference or inspiration is a request, not a condition beyond Apache 2.0.
