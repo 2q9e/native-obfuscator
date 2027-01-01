@@ -20,6 +20,7 @@ public final class PromotionTest {
             Path state = work.resolve("state");
             String digest = HexFormat.of().formatHex(Archive.sha256().digest(Files.readAllBytes(staged)));
             preparationFailures(work, staged, digest);
+            caseHandling(work, staged, digest);
             Workflow.apply(staged, release, state, false, digest);
             Workflow.restore(release, state);
             check(!Files.exists(release));
@@ -143,6 +144,55 @@ public final class PromotionTest {
         check(Files.readString(state.resolve(prepared.getProperty("backup"))).equals("original"));
         Workflow.restore(release, state);
         check(Files.readString(release).equals("original") && Files.readString(unrelated).equals("leave alone"));
+    }
+
+    private static void caseHandling(Path work, Path staged, String digest) throws IOException {
+        Path dir = Files.createDirectory(work.resolve("ReleaseFolder"));
+        Path first = dir.resolve("Application.jar");
+        Path second = dir.resolve("application.jar");
+        Path state = work.resolve("case-state");
+        Workflow.apply(staged, first, state, false, digest);
+        if (Files.exists(second)) {
+            Workflow.restore(second, state);
+            check(!Files.exists(first));
+            Files.writeString(first, "prior");
+            Workflow.apply(staged, second, state, true, digest);
+            Path alias = work.resolve("releasefolder").resolve("Application.jar");
+            Workflow.restore(Files.exists(alias) ? alias : first, state);
+            check(Files.readString(first).equals("prior"));
+            // A previous version hashed the caller's original spelling.
+            Workflow.apply(staged, first, state, true, digest);
+            Path file = record(state);
+            var properties = load(file);
+            String spelling = second.toAbsolutePath().normalize().toString();
+            properties.remove("releaseKey");
+            properties.setProperty("release", spelling);
+            save(file, properties);
+            String name = HexFormat.of().formatHex(Archive.sha256().digest(
+                spelling.getBytes(java.nio.charset.StandardCharsets.UTF_8))) + ".properties";
+            Path aliasFile = state.resolve(name);
+            Files.move(file, aliasFile);
+            var duplicate = load(aliasFile);
+            duplicate.setProperty("release", first.toRealPath().toString());
+            save(file, duplicate);
+            try {
+                Workflow.restore(first, state);
+                throw new AssertionError();
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("Multiple active"));
+                check(Files.readString(first).equals("candidate"));
+            }
+            duplicate.setProperty("status", "restored");
+            save(file, duplicate);
+            Workflow.restore(first, state);
+            check(Files.readString(second).equals("prior"));
+        } else {
+            Workflow.apply(staged, second, state, false, digest);
+            Workflow.restore(first, state);
+            check(!Files.exists(first) && Files.exists(second));
+            Workflow.restore(second, state);
+            check(!Files.exists(second));
+        }
     }
 
     private static Path record(Path state) throws IOException {

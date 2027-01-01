@@ -581,9 +581,7 @@ final class Workflow {
     static synchronized PromotionResult apply(Path stagedJar, Path releaseJar, Path stateRoot,
             boolean confirmed, String verifiedSha256, TemporaryFile temporaryFile) throws IOException {
         Path staged = regularFile(stagedJar, "Staged JAR");
-        Path release = releaseJar.toAbsolutePath().normalize();
-        if (release.getParent() == null || !Files.isDirectory(release.getParent(), LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("Release directory must already exist");
+        Path release = releaseLocation(releaseJar);
         if (staged.equals(release) || Files.exists(release) && Files.isSameFile(staged, release))
             throw new IOException("Staged and release JAR must be different files");
 
@@ -592,10 +590,8 @@ final class Workflow {
         if (Files.isSymbolicLink(state) || !Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("State directory must be a regular, non-symlink directory");
         restrictPermissions(state, true);
-        Path stateFile = resolveStateFile(state, release);
-        try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
-            return applyLocked(staged, release, state, stateFile, confirmed, verifiedSha256, temporaryFile);
-        }
+        return withPromotionLock(state, release, (current, file) ->
+            applyLocked(staged, current, state, file, confirmed, verifiedSha256, temporaryFile));
     }
 
     private static PromotionResult applyLocked(Path staged, Path release, Path state, Path stateFile,
@@ -632,7 +628,8 @@ final class Workflow {
         String backupName = existed ? access.store(record) : "";
         record.setProperty("version", "2");
         record.setProperty("release", release.toString());
-        record.setProperty("releaseKey", releaseKey(release));
+        // Keep the original spelling of a reused legacy record's slot.
+        record.setProperty("releaseKey", prior == null ? release.toString() : recordedKey(prior));
         record.setProperty("stagedSha256", stagedHash);
         record.setProperty("previousExists", Boolean.toString(existed));
         record.setProperty("previousSha256", priorHash);
@@ -710,15 +707,12 @@ final class Workflow {
     }
 
     static synchronized PromotionResult restore(Path releaseJar, Path stateRoot) throws IOException {
-        Path release = releaseJar.toAbsolutePath().normalize();
+        Path release = releaseLocation(releaseJar);
         Path state = stateRoot.toAbsolutePath().normalize();
         if (Files.isSymbolicLink(state) || !Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("No promotion state directory exists");
         restrictPermissions(state, true);
-        Path stateFile = resolveStateFile(state, release);
-        try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
-            return restoreLocked(release, state, stateFile);
-        }
+        return withPromotionLock(state, release, (current, file) -> restoreLocked(current, state, file));
     }
 
     private static PromotionResult restoreLocked(Path release, Path state, Path stateFile) throws IOException {
@@ -1031,42 +1025,94 @@ final class Workflow {
         return HexFormat.of().formatHex(Archive.sha256().digest(bytes));
     }
 
-    // A filesystem-aware key for the release location. toRealPath canonicalizes the on-disk casing of the
-    // path components, so two spellings of one file on a case-insensitive directory (Release.jar and
-    // release.jar) map to the same record, while distinct files on a case-sensitive directory stay
-    // independent. This never lowercases unconditionally (#21).
-    private static String releaseKey(Path release) throws IOException {
-        Path normalized = release.toAbsolutePath().normalize();
-        try {
-            return normalized.toRealPath().toString();
-        } catch (IOException missing) {
-            // A first promotion: the release does not exist yet. Canonicalize the parent, which must
-            // exist, and keep the requested file name. The apply creates the file with this spelling, so a
-            // later restore resolves the same real path to the same key.
-            Path parent = normalized.getParent();
-            if (parent == null) return normalized.toString();
-            try {
-                return parent.toRealPath().resolve(normalized.getFileName()).toString();
-            } catch (IOException noParent) {
-                return normalized.toString();
+    private static Path releaseLocation(Path input) throws IOException {
+        Path release = input.toAbsolutePath().normalize();
+        Path parent = release.getParent();
+        if (parent == null || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Release directory must already exist");
+        if (Files.isSymbolicLink(release))
+            throw new IOException("Release target must be a regular, non-symlink file");
+        // Resolve actual names, including parent components, without following a leaf symlink.
+        if (Files.notExists(release, LinkOption.NOFOLLOW_LINKS))
+            return parent.toRealPath().resolve(release.getFileName());
+        return release.toRealPath();
+    }
+
+    private static boolean matchesRelease(String recorded, Path release) throws IOException {
+        String actual = release.toString();
+        if (actual.equals(recorded)) return true;
+        if (!actual.equalsIgnoreCase(recorded)) return false;
+        Path candidate = release.getFileSystem().getPath(recorded);
+        // Path.equals itself can fold case even inside a case-sensitive Windows directory.
+        return Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)
+            && !Files.isSymbolicLink(candidate)
+            && candidate.toRealPath().toString().equals(actual);
+    }
+
+    private static String recordedKey(Properties record) {
+        return record.getProperty("releaseKey", record.getProperty("release", ""));
+    }
+
+    private static String recordName(String spelling) {
+        return sha256(spelling.getBytes(StandardCharsets.UTF_8)) + ".properties";
+    }
+
+    private static Path stateFile(Path state, Path release) throws IOException {
+        Path canonical = state.resolve(recordName(release.toString()));
+        // Older releases hashed the caller's spelling. A restored record under
+        // today's spelling must not shadow another spelling's live transaction.
+        Path live = null;
+        Path retired = null;
+        try (var files = Files.newDirectoryStream(state, "*.properties")) {
+            for (Path file : files) {
+                String name = file.getFileName().toString();
+                if (!name.matches("[0-9a-f]{64}[.]properties")) continue;
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 1024 * 1024) {
+                    if (file.equals(canonical)) throw new IOException("Invalid promotion state file");
+                    continue;
+                }
+                Properties record;
+                try {
+                    record = loadState(file);
+                } catch (IllegalArgumentException malformed) {
+                    if (file.equals(canonical)) throw new IOException("Invalid promotion state file", malformed);
+                    continue;
+                }
+                String recorded = recordedKey(record);
+                if (!name.equals(recordName(recorded)) || !matchesRelease(recorded, release)) {
+                    if (file.equals(canonical)) throw new IOException("Promotion record does not match the requested release path");
+                    continue;
+                }
+                if ("restored".equals(record.getProperty("status"))) {
+                    if (retired == null || file.equals(canonical)) retired = file;
+                } else {
+                    if (live != null) throw new IOException("Multiple active promotion records match the requested release");
+                    live = file;
+                }
             }
         }
+        return live != null ? live : retired != null ? retired : canonical;
     }
 
-    private static Path stateFile(Path state, String key) {
-        String name = HexFormat.of().formatHex(Archive.sha256()
-            .digest(key.getBytes(StandardCharsets.UTF_8)));
-        return state.resolve(name + ".properties");
+    @FunctionalInterface
+    private interface LockedPromotion {
+        PromotionResult run(Path release, Path stateFile) throws IOException;
     }
 
-    // Prefer the filesystem-aware record, but fall back to a record written by an older version keyed on
-    // the raw path text, so existing promotions remain readable (#21).
-    private static Path resolveStateFile(Path state, Path release) throws IOException {
-        Path canonical = stateFile(state, releaseKey(release));
-        if (Files.exists(canonical, LinkOption.NOFOLLOW_LINKS)) return canonical;
-        Path legacy = stateFile(state, release.toString());
-        if (!canonical.equals(legacy) && Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return legacy;
-        return canonical;
+    @SuppressWarnings("try") // Both locks must remain held until publication and record updates finish.
+    private static PromotionResult withPromotionLock(Path state, Path release, LockedPromotion operation)
+            throws IOException {
+        // The leaf may not exist yet. Serialize competing spellings during creation,
+        // but let the filesystem determine identity for records on case-sensitive volumes.
+        String guardName = ".location-" + sha256(release.toString().toUpperCase(java.util.Locale.ROOT)
+            .getBytes(StandardCharsets.UTF_8));
+        try (var guard = openPromotionLock(state.resolve(guardName)); var held = lockPromotion(guard, release)) {
+            Path current = releaseLocation(release);
+            Path file = stateFile(state, current);
+            try (var channel = openPromotionLock(file); var lock = lockPromotion(channel, current)) {
+                return operation.run(current, file);
+            }
+        }
     }
 
     private static FileChannel openPromotionLock(Path stateFile) throws IOException {
@@ -1107,17 +1153,16 @@ final class Workflow {
     private static Properties loadState(Path stateFile) throws IOException {
         var record = new Properties();
         try (InputStream input = Files.newInputStream(stateFile, LinkOption.NOFOLLOW_LINKS)) {
-            record.load(input);
+            byte[] data = input.readNBytes(1024 * 1024 + 1);
+            if (data.length > 1024 * 1024) throw new IOException("Promotion record exceeds the size limit");
+            record.load(new java.io.ByteArrayInputStream(data));
         }
         return record;
     }
 
     private static void validateRecord(Properties record, Path release) throws IOException {
-        String storedKey = record.getProperty("releaseKey");
-        boolean matches = storedKey != null
-            ? storedKey.equals(releaseKey(release))                       // filesystem-aware record
-            : record.getProperty("release", "").equals(release.toString()); // record from an older version
-        if (!Set.of("1", "2").contains(record.getProperty("version", "")) || !matches)
+        if (!Set.of("1", "2").contains(record.getProperty("version", ""))
+                || !matchesRelease(recordedKey(record), release))
             throw new IOException("Promotion record does not match the requested release path");
         String existed = record.getProperty("previousExists", "");
         String hash = record.getProperty("previousSha256", "");
