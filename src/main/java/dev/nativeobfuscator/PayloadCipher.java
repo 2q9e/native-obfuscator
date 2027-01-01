@@ -70,7 +70,11 @@ final class PayloadCipher {
             derivation.update(loaderHash);
             if (passphrase != null) derivation.update(passphrase);
             byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
-            return Arrays.copyOf(digest, BLOCK);
+            try {
+                return Arrays.copyOf(digest, BLOCK);
+            } finally {
+                Arrays.fill(digest, (byte) 0);
+            }
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException("SHA-512 unavailable for payload key derivation", failure);
         }
@@ -88,8 +92,12 @@ final class PayloadCipher {
                 sha.update(key);
                 sha.update(counter);
                 byte[] keystream = sha.digest();
-                int span = Math.min(BLOCK, data.length - offset);
-                for (int i = 0; i < span; i++) output[offset + i] = (byte) (data[offset + i] ^ keystream[i]);
+                try {
+                    int span = Math.min(BLOCK, data.length - offset);
+                    for (int i = 0; i < span; i++) output[offset + i] = (byte) (data[offset + i] ^ keystream[i]);
+                } finally {
+                    Arrays.fill(keystream, (byte) 0);
+                }
             }
             return output;
         } catch (NoSuchAlgorithmException failure) {

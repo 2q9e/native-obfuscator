@@ -24,10 +24,41 @@ public final class BuildOptionsTest {
 
     public static void main(String[] args) throws Exception {
         input();
+        envelopes();
         options();
         diagnostics();
         runtimePolicy();
         archiveModes();
+    }
+
+    private static void envelopes() throws IOException {
+        // Four fixture bytes exercise the PEM envelope only, never a signing provider.
+        class Fixture extends ByteArrayInputStream {
+            private byte[] destination;
+            Fixture(String body) {
+                super(("-----BEGIN TEST-----\r\n" + body + "\r\n-----END TEST-----\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            }
+            @Override public int readNBytes(byte[] b, int off, int len) {
+                destination = b;
+                return super.readNBytes(b, off, len);
+            }
+            boolean cleared() {
+                return destination != null && Arrays.equals(destination, new byte[destination.length]);
+            }
+        }
+        var good = new Fixture("AQID\nBA==");
+        check(Arrays.equals(ArtifactAttestation.readPem(good, "TEST"), new byte[] {1, 2, 3, 4}));
+        check(good.cleared());
+        for (String body : List.of("", "AQID BA==", "AQIDBA", "AQIDBB==", "A".repeat(8193))) {
+            var bad = new Fixture(body);
+            try {
+                ArtifactAttestation.readPem(bad, "TEST");
+                throw new AssertionError();
+            } catch (IOException expected) {
+                check(bad.cleared());
+            }
+        }
     }
 
     private static void input() throws Exception {

@@ -77,10 +77,14 @@ final class BootstrapStub {
             derivation.update(seedBytes);
             derivation.update(loaderHash);
             if (passphrase != null) derivation.update(passphrase);
-            byte[] macKey = Arrays.copyOf(derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8)), 32);
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(macKey, "HmacSHA256"));
-            return mac.doFinal(ciphertext);
+            byte[] digest = derivation.digest(targetKey.getBytes(StandardCharsets.UTF_8));
+            try {
+                Mac mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec(digest, 0, 32, "HmacSHA256"));
+                return mac.doFinal(ciphertext);
+            } finally {
+                Arrays.fill(digest, (byte) 0);
+            }
         } catch (GeneralSecurityException failure) {
             throw new IOException("Cannot compute payload MAC tag: " + failure.getMessage(), failure);
         }

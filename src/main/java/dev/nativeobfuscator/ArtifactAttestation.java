@@ -5,6 +5,7 @@ import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +29,6 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 final class ArtifactAttestation {
     private static final int FORMAT_VERSION = 1;
@@ -193,7 +193,12 @@ final class ArtifactAttestation {
     }
 
     private static PublicKey readPublicKey(Path path) throws IOException, GeneralSecurityException {
-        return KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(readPem(path, "PUBLIC KEY")));
+        byte[] encoded = readPem(path, "PUBLIC KEY");
+        try {
+            return KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(encoded));
+        } finally {
+            Arrays.fill(encoded, (byte) 0);
+        }
     }
 
     private static boolean verifies(PublicKey key, Result artifact, String signature) throws GeneralSecurityException {
@@ -296,22 +301,58 @@ final class ArtifactAttestation {
     }
 
     private static byte[] readPem(Path path, String label) throws IOException {
-        byte[] raw = readSmall(path, PEM_LIMIT);
+        byte[] decoded = null;
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            decoded = readPem(input, label);
+            return decoded;
+        } catch (IOException failure) {
+            // A close failure also prevents the caller from taking ownership.
+            if (decoded != null) Arrays.fill(decoded, (byte) 0);
+            throw failure;
+        }
+    }
+
+    /** Returns a caller-owned buffer. Avoid immutable copies of the PEM body. */
+    static byte[] readPem(InputStream input, String label) throws IOException {
+        byte[] pem = new byte[PEM_LIMIT + 1];
+        byte[] encoded = null;
+        byte[] canonical = null;
+        byte[] decoded = null;
         try {
-            String pem = new String(raw, StandardCharsets.US_ASCII).strip();
-            var envelope = Pattern.compile("-----BEGIN " + label + "-----\\r?\\n"
-                + "([A-Za-z0-9+/=\\r\\n]+)\\r?\\n-----END " + label + "-----").matcher(pem);
-            if (!envelope.matches()) throw new IOException("Expected an unencrypted Ed25519 " + label + " PEM file");
-            try {
-                return decodeBase64(envelope.group(1).replace("\r", "").replace("\n", ""));
-            } catch (IllegalArgumentException failure) {
-                throw new IOException("Invalid Base64 in " + label + " PEM file", failure);
-            }
+            int end = input.readNBytes(pem, 0, pem.length);
+            if (end > PEM_LIMIT) throw new IOException("File exceeds attestation input limit");
+            int start = 0;
+            while (start < end && Character.isWhitespace(pem[start])) start++;
+            while (end > start && Character.isWhitespace(pem[end - 1])) end--;
+            byte[] header = ("-----BEGIN " + label + "-----").getBytes(StandardCharsets.US_ASCII);
+            byte[] footer = ("-----END " + label + "-----").getBytes(StandardCharsets.US_ASCII);
+            if (end - start < header.length + footer.length + 3
+                    || !Arrays.equals(pem, start, start + header.length, header, 0, header.length)
+                    || !Arrays.equals(pem, end - footer.length, end, footer, 0, footer.length))
+                throw new IOException("Expected an unencrypted Ed25519 " + label + " PEM file");
+            start += header.length;
+            end -= footer.length;
+            if (pem[start] == '\r') start++;
+            if (pem[start++] != '\n' || pem[end - 1] != '\n')
+                throw new IOException("Expected a line break around the " + label + " PEM body");
+            int size = 0;
+            for (int i = start; i < end; i++)
+                if (pem[i] != '\r' && pem[i] != '\n') pem[size++] = pem[i];
+            if (size == 0) throw new IOException("Empty " + label + " PEM body");
+            encoded = Arrays.copyOf(pem, size);
+            decoded = Base64.getDecoder().decode(encoded);
+            canonical = Base64.getEncoder().encode(decoded);
+            if (!Arrays.equals(encoded, canonical)) throw new IOException("Noncanonical Base64 in " + label + " PEM file");
+            byte[] result = decoded;
+            decoded = null; // Transferred to the caller.
+            return result;
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid Base64 in " + label + " PEM file");
         } finally {
-            // Clear the owned buffer that held the key bytes. Immutable String copies made while parsing
-            // cannot be wiped and provider-held copies are separate, but the raw buffer is not left around
-            // longer than needed (P6, best-effort).
-            Arrays.fill(raw, (byte) 0);
+            Arrays.fill(pem, (byte) 0);
+            if (encoded != null) Arrays.fill(encoded, (byte) 0);
+            if (canonical != null) Arrays.fill(canonical, (byte) 0);
+            if (decoded != null) Arrays.fill(decoded, (byte) 0);
         }
     }
 
