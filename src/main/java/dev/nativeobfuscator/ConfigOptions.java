@@ -93,7 +93,7 @@ final class ConfigOptions {
 
     record Value(String flag, String value) {}
 
-    record Parsed(Command command, List<Value> values) {
+    record Parsed(Command command, List<Value> values, List<Path> configs) {
         Map<String, String> scalars() {
             var scalars = new HashMap<String, String>();
             for (Value value : values)
@@ -104,12 +104,12 @@ final class ConfigOptions {
 
         Parsed coverage() {
             return new Parsed(Command.ANALYZE, values.stream()
-                .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList());
+                .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList(), configs);
         }
 
         Parsed withoutVm() {
             return new Parsed(command, values.stream()
-                .filter(value -> !value.flag.startsWith("--native-vm-")).toList());
+                .filter(value -> !value.flag.startsWith("--native-vm-")).toList(), configs);
         }
     }
 
@@ -245,7 +245,7 @@ final class ConfigOptions {
             }
         }
 
-        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli));
+        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli), List.of());
         var merged = new ArrayList<Value>();
         for (Path config : configs) {
             var layer = load(config);
@@ -259,7 +259,19 @@ final class ConfigOptions {
                 throw new IllegalArgumentException("Unknown option " + value.flag + " for "
                     + arguments[0] + " (from --config)");
         merged.addAll(cli);
-        return new Parsed(command, List.copyOf(merged));
+        return new Parsed(command, List.copyOf(merged), List.copyOf(configs));
+    }
+
+    // Reject a destination that resolves to one of the configuration files, so a build never overwrites
+    // the settings it just read. Compares normalized paths and existing-file identity, and names the
+    // offending path without printing its contents (#14).
+    static void rejectConfigOverwrite(Path output, List<Path> configs) throws IOException {
+        Path target = output.toAbsolutePath().normalize();
+        for (Path config : configs) {
+            if (target.equals(config.toAbsolutePath().normalize())
+                    || Files.exists(output) && Files.exists(config) && Files.isSameFile(output, config))
+                throw new IllegalArgumentException("Output must not replace the configuration file: " + config);
+        }
     }
 
     private record Layer(Set<Option> fields, List<Value> values) {}
