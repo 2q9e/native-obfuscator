@@ -10,25 +10,25 @@ import static org.objectweb.asm.Opcodes.ACONST_NULL;
 import static org.objectweb.asm.Opcodes.ARETURN;
 
 /**
- * Pins the handling contracts fixed for the private review findings. Every secret used here is an inert
+ * Checks build input handling, diagnostics and helper environments. Every secret used here is an inert
  * synthetic marker; no real key material, process launch or filesystem fixture is required.
  */
-public final class PrivateFindingsTest {
+public final class BuildInputContractTest {
     private static final String MARKER = "SECRET-MARKER-9e3779b9";
 
     public static void main(String[] args) throws Exception {
-        p2RecordRedaction();
-        p3LoaderIgnoresEnvironmentWithoutPassphrase();
-        p8OptionErrorsNeverEchoValues();
-        p9HelpersDropApplicationCredential();
-        p1SingleKeySource();
-        p4RejectUnconsumedKey();
-        p5RejectUnverifiablePayloadFormats();
-        System.out.println("PrivateFindingsTest OK");
+        recordRedaction();
+        loaderIgnoresEnvironmentWithoutPassphrase();
+        optionErrorsNeverEchoValues();
+        helpersDropApplicationCredential();
+        singleKeySource();
+        rejectUnconsumedKey();
+        rejectUnverifiablePayloadFormats();
+        System.out.println("BuildInputContractTest OK");
     }
 
-    // P2: confidential option values must not appear in default record rendering.
-    private static void p2RecordRedaction() {
+    // Confidential option values must not appear in default record rendering.
+    private static void recordRedaction() {
         var confidential = new ConfigOptions.Value("--native-key-password", MARKER);
         check(!confidential.toString().contains(MARKER), "Value.toString leaked the passphrase");
         check(confidential.toString().contains("--native-key-password"), "Value.toString dropped the option name");
@@ -43,9 +43,9 @@ public final class PrivateFindingsTest {
             "Config.toString should report an unset key");
     }
 
-    // P3: a build with no out-of-artifact key produces a loader that does not consult the process-wide
+    // A build with no out-of-artifact key produces a loader that does not consult the process-wide
     // environment variable; a build with one keeps the lookup. Both must stay valid classes.
-    private static void p3LoaderIgnoresEnvironmentWithoutPassphrase() throws Exception {
+    private static void loaderIgnoresEnvironmentWithoutPassphrase() throws Exception {
         String loader = "dev/nativeobfuscator/Runtime0123456789abcdef0123456789abcdef";
         MethodNode keyless = passphraseMaterial(Protector.runtime(loader, null));
         int keylessReal = realInstructions(keyless);
@@ -61,8 +61,8 @@ public final class PrivateFindingsTest {
         check(realInstructions(keyed) > 2, "a passphrase-bound loader must keep its environment lookup");
     }
 
-    // P8: a rejected argument must never carry its value or an untrusted token into the error message.
-    private static void p8OptionErrorsNeverEchoValues() {
+    // A rejected argument must never carry its value or an untrusted token into the error message.
+    private static void optionErrorsNeverEchoValues() {
         String attached = usageError(new String[] {"protect", "--native-key-password=" + MARKER,
             "--input", "in.jar", "--output", "out.jar", "--include", "x"});
         check(!attached.contains(MARKER), "attached-value error leaked the passphrase: " + attached);
@@ -74,8 +74,8 @@ public final class PrivateFindingsTest {
         check(unknown.toLowerCase().contains("position"), "unknown-token error should report the position");
     }
 
-    // P9: measurement/toolchain/runtime helpers must not inherit the application-only credential.
-    private static void p9HelpersDropApplicationCredential() {
+    // Measurement/toolchain/runtime helpers must not inherit the application-only credential.
+    private static void helpersDropApplicationCredential() {
         var builder = new ProcessBuilder("true");
         builder.environment().put("NATIVE_OBFUSCATOR_KEY", MARKER);
         builder.environment().put("PATH_MARKER_KEEP", "keep-me");
@@ -86,8 +86,8 @@ public final class PrivateFindingsTest {
             "helper environment dropped an unrelated required variable");
     }
 
-    // P1: exactly one build-key source is allowed; mixing them is refused without reading the secret.
-    private static void p1SingleKeySource() {
+    // Exactly one build-key source is allowed; mixing them is refused without reading the secret.
+    private static void singleKeySource() {
         String message = resolveError(new String[] {"protect", "--input", "in.jar", "--output", "out.jar",
             "--include", "x", "--native-key-password", MARKER, "--native-key-password-stdin"});
         check(message.toLowerCase().contains("single build key source"),
@@ -95,8 +95,8 @@ public final class PrivateFindingsTest {
         check(!message.contains(MARKER), "ambiguity error leaked the passphrase");
     }
 
-    // P4: a supplied key with no consuming component is rejected during option resolution.
-    private static void p4RejectUnconsumedKey() {
+    // A supplied key with no consuming component is rejected during option resolution.
+    private static void rejectUnconsumedKey() {
         String message = resolveError(new String[] {"analyze", "--input", "in.jar", "--include", "x",
             "--native-key-password", MARKER});
         check(message.toLowerCase().contains("nothing in this build consumes it"),
@@ -104,8 +104,8 @@ public final class PrivateFindingsTest {
         check(!message.contains(MARKER), "no-consumer error leaked the passphrase");
     }
 
-    // P5: build modes whose readers validate the plaintext image reject an encrypted payload early.
-    private static void p5RejectUnverifiablePayloadFormats() {
+    // Build modes whose readers validate the plaintext image reject an encrypted payload early.
+    private static void rejectUnverifiablePayloadFormats() {
         String harden = resolveError(new String[] {"harden", "--input", "in.jar", "--output", "out.jar",
             "--include", "x", "--native-payload-seed", "1"});
         check(harden.toLowerCase().contains("harden"), "harden + payload seed should be rejected early: " + harden);
