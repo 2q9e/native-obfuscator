@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -19,7 +18,7 @@ final class JarWatermark {
 
     static byte[] plan(Map<String, byte[]> entries, String value) throws IOException {
         if (value == null) return null;
-        if (entries.containsKey(ENTRY))
+        if (ApplicationArchives.resourceLocations(ENTRY).stream().anyMatch(entries::containsKey))
             throw new IOException("Input already contains a release watermark");
         return encode(value);
     }
@@ -28,16 +27,16 @@ final class JarWatermark {
         return (HEADER + checkId(value) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
-    // Read the watermark from either the root META-INF (plain and protect-jvm outputs write it there) or
-    // the application class directory of a packaged Spring Boot JAR / WAR (JNI builds write it there). If
-    // both locations carry a value they must agree, so the command cannot silently report a stale label (#3).
-    static String read(Map<String, byte[]> files) throws IOException {
-        byte[] root = files.get(ENTRY);
-        ApplicationArchives.NativeLayout layout = ApplicationArchives.nativeLayout(files.keySet());
-        byte[] scoped = layout.packaged() ? files.get(layout.path(ENTRY)) : null;
-        if (root != null && scoped != null && !Arrays.equals(root, scoped))
-            throw new IOException("Conflicting release watermarks at the root and application locations");
-        return decode(root != null ? root : scoped);
+    static String read(Map<String, byte[]> entries) throws IOException {
+        String id = null;
+        for (String path : ApplicationArchives.resourceLocations(ENTRY)) {
+            if (!entries.containsKey(path)) continue;
+            String candidate = decode(entries.get(path));
+            if (id != null && !id.equals(candidate)) throw new IOException("Conflicting release watermarks");
+            id = candidate;
+        }
+        if (id == null) throw new IOException("Missing release watermark");
+        return id;
     }
 
     static String decode(byte[] bytes) throws IOException {

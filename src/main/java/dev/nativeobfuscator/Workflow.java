@@ -185,7 +185,7 @@ final class Workflow {
             originalLayout = archive.layout();
             fabric = applicationProfile.nativeKeeps(originalEntries);
             jvmCandidates = jvmTransforms.candidates(originalEntries, applicationProfile);
-            watermark = JarWatermark.plan(originalEntries, jvmTransforms.watermark());
+            watermark = JarWatermark.plan(outer, jvmTransforms.watermark());
             metadataDecoys = jvmTransforms.decoyResources(originalEntries.keySet());
             hierarchy = Protector.referenceHierarchy(originalEntries, hierarchyJars);
         } catch (IOException failure) {

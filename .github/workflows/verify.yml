@@ -235,9 +235,9 @@ jobs:
           mkdir -p build/analysis-unit
           libs='build/install/native-obfuscator/lib/*'
           javac --release 21 -cp "$libs" -d build/analysis-unit \
-            src/test/analysis/{AnalysisConfigTest,AnalysisCorpusTest,AnalysisDecoysTest,AnalysisManifestTest,AnalysisNativeTest,ArchiveLimitsTest,BuildOptionsTest,MachOImageTest,NativeBindingTest,PayloadCipherTest,PromotionTest}.java
+            src/test/analysis/{AnalysisConfigTest,AnalysisCorpusTest,AnalysisDecoysTest,AnalysisManifestTest,AnalysisNativeTest,ArchiveContractsTest,ArchiveLimitsTest,BuildOptionsTest,MachOImageTest,NativeBindingTest,PayloadCipherTest,PromotionTest}.java
           classpath="build/analysis-unit:$libs"
-          for test in AnalysisConfigTest AnalysisCorpusTest AnalysisDecoysTest AnalysisNativeTest ArchiveLimitsTest BuildOptionsTest MachOImageTest NativeBindingTest PayloadCipherTest PromotionTest; do
+          for test in AnalysisConfigTest AnalysisCorpusTest AnalysisDecoysTest AnalysisNativeTest ArchiveContractsTest ArchiveLimitsTest BuildOptionsTest MachOImageTest NativeBindingTest PayloadCipherTest PromotionTest; do
             java -Xverify:all -cp "$classpath" "dev.nativeobfuscator.$test"
           done
           java -Xverify:all -cp "$classpath" AnalysisManifestTest

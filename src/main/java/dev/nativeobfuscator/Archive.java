@@ -102,7 +102,9 @@ final class Archive {
                 additionalCheck.accept(name, entry.getSize());
                 try (var input = zip.getInputStream(entry)) {
                     int size = (int) entry.getSize();
-                    boolean discard = classesOnly && !name.endsWith(".class");
+                    // Honor the hierarchy library's own Multi-Release declaration.
+                    boolean discard = classesOnly && !name.endsWith(".class")
+                        && !name.equals(java.util.jar.JarFile.MANIFEST_NAME);
                     crc.reset();
                     byte[] data = null;
                     if (discard) {

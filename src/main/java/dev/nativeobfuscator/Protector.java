@@ -290,7 +290,7 @@ final class Protector {
             }
         }
         var jvmCandidates = config.jvmTransforms.candidates(files, config.applicationProfile);
-        byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
+        byte[] watermark = JarWatermark.plan(outer, config.jvmTransforms.watermark());
         var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()
             : config.jvmTransforms.decoyResources(files.keySet());
         var versioned = versionedClasses(files);

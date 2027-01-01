@@ -129,9 +129,13 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
                              ("BootstrapTarget", launcher)):
             reject(tool, *mapping_args, f"example/{name}", reason=reason)
         reject(tool, *mapping_args, "example/Internal", "--relocate-packages", reason="existing packages")
-        options = ("--input", original, "--jvm-all-seed", "42", "--jvm-keep", keep, "--class-map", aliases)
+        label = "project:build-42"
+        reject(tool, "read-watermark", "--input", original, reason="Missing release watermark")
+        options = ("--input", original, "--jvm-all-seed", "42", "--jvm-keep", keep, "--class-map", aliases,
+                   "--watermark", label)
         run(tool, "protect-jvm", *options, "--output", protected)
         run(tool, "verify-jvm", *options, "--staged", protected)
+        assert json.loads(run(tool, "read-watermark", "--input", protected)) == {"watermark": label}
         with ZipFile(protected) as archive, ZipFile(original) as input_jar:
             assert archive.read(launcher) == (classes / launcher).read_bytes()
             assert archive.read("META-INF/BOOT.SF") == b""
@@ -165,12 +169,19 @@ with tempfile.TemporaryDirectory(prefix="native-app-archives-") as directory:
 
         native = work / f"native-{extension}.{extension}"
         native_options = ["--input", original, "--class-map", aliases, "--include", "example/App#kernel()I",
-                          "--padding", "off", "--native-string-seed", "42"]
+                          "--padding", "off", "--native-string-seed", "42", "--watermark", label]
         if extension == "war":
             native_options.extend(("--native-layout", "bundle"))
         staged = json.loads(run(tool, "harden", *native_options, "--output", native).splitlines()[-1])
         assert staged["verification"]["verifiedMethods"] == ["example/App#kernel()I"], staged
         run(tool, "verify", *native_options, "--staged", native)
+        assert json.loads(run(tool, "read-watermark", "--input", native)) == {"watermark": label}
+        conflict = work / f"conflicting-{extension}.{extension}"
+        with ZipFile(native) as source_jar, ZipFile(conflict, "w") as duplicate:
+            for item in source_jar.infolist():
+                duplicate.writestr(item, source_jar.read(item))
+            duplicate.writestr("META-INF/native-obfuscator-watermark.txt", b"native-obfuscator-watermark-v1\nother\n")
+        reject(tool, "read-watermark", "--input", conflict, reason="Conflicting release watermarks")
         resource_root = f"{root}/classes/META-INF/"
         with ZipFile(native) as output:
             assert output.read(launcher) == (classes / launcher).read_bytes()

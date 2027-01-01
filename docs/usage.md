@@ -172,6 +172,11 @@ configuration keep their names. Annotated classes also keep their names because
 frameworks can derive component names from their class names.
 [Spring component naming](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html#beans-scanning-name-generator)
 
+Packaged class mapping checks JSON keys and string values after decoding
+escapes. It requires valid UTF-8 JSON with at most 128 nesting levels and
+16 MiB per JSON resource. The command stops on malformed input and preserves
+the bytes of accepted resources.
+
 ## Modular and multi-release JARs
 
 Use the ordinary `protect-jvm` or `protect` workflow for a named module. JNI

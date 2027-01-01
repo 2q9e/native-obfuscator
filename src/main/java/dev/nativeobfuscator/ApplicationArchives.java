@@ -18,6 +18,10 @@ final class ApplicationArchives {
 
     private ApplicationArchives() {}
 
+    static List<String> resourceLocations(String name) {
+        return List.of(name, BOOT_CLASSES + name, WEB_CLASSES + name);
+    }
+
     static boolean bootEntry(String entry) {
         return entry.startsWith(BOOT_CLASSES) || entry.startsWith(BOOT_LIB);
     }

@@ -2,13 +2,16 @@ package dev.nativeobfuscator;
 
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -24,7 +27,8 @@ import org.objectweb.asm.Type;
 final class PackagedClassMapping {
     private static final Pattern TOKEN = Pattern.compile("[\\p{javaJavaIdentifierPart}./]+");
     private static final Set<String> PROPERTIES = Set.of("properties", "factories", "components", "handlers", "schemas");
-    private static final Set<String> CONFIGURATION = Set.of("xml", "json", "yaml", "yml", "imports", "jsp", "jspx", "tld");
+    private static final Set<String> CONFIGURATION = Set.of("xml", "yaml", "yml", "imports", "jsp", "jspx", "tld");
+    private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
     private static final int CONSTANT_CLASS = 7;
     private static final int CONSTANT_STRING = 8;
     private static final int CONSTANT_NAME_AND_TYPE = 12;
@@ -47,14 +51,12 @@ final class PackagedClassMapping {
             } else {
                 String extension = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
                 boolean properties = PROPERTIES.contains(extension);
-                if (properties || CONFIGURATION.contains(extension)) {
+                if (extension.equals("json")) {
+                    checkJson(path, entry.getValue(), names);
+                } else if (properties || CONFIGURATION.contains(extension)) {
                     String source = new String(entry.getValue(), StandardCharsets.UTF_8);
                     checkText(path, source, names);
                     if (properties) checkProperties(path, source, names);
-                    // A raw-text scan splits a JSON escape such as \u002e, so a class name spelled with
-                    // valid escapes evades the literal check. Decode JSON keys and string values and check
-                    // their resolved text too (#16).
-                    if (extension.equals("json")) checkJson(path, source, names);
                 }
             }
         }
@@ -74,38 +76,30 @@ final class PackagedClassMapping {
         }
     }
 
-    private static void checkJson(String entry, String source, Set<String> names) throws IOException {
-        var decoded = new ArrayList<String>();
-        JsonReader reader = new JsonReader(new StringReader(source));
-        reader.setStrictness(Strictness.LENIENT);
+    private static void checkJson(String entry, byte[] data, Set<String> names) throws IOException {
+        if (data.length > MAX_JSON_BYTES) throw new IOException("Packaged JSON exceeds 16 MiB: " + entry);
         try {
-            collectJsonStrings(reader, decoded);
-        } catch (IOException | RuntimeException malformed) {
-            // The resource bytes are preserved regardless; a configuration we cannot decode is reported
-            // rather than silently skipped, matching the Java-properties path.
-            throw new IOException("Cannot inspect packaged application configuration " + entry, malformed);
-        } finally {
-            try { reader.close(); } catch (IOException ignored) { }
-        }
-        // Run the name check outside the parse so a genuine class-map collision surfaces as itself.
-        for (String value : decoded) checkText(entry, value, names);
-    }
-
-    private static void collectJsonStrings(JsonReader reader, List<String> out) throws IOException {
-        while (true) {
-            switch (reader.peek()) {
-                case BEGIN_OBJECT -> reader.beginObject();
-                case END_OBJECT -> reader.endObject();
-                case BEGIN_ARRAY -> reader.beginArray();
-                case END_ARRAY -> reader.endArray();
-                case NAME -> out.add(reader.nextName());
-                case STRING -> out.add(reader.nextString());
-                case NUMBER -> reader.nextString();
-                case BOOLEAN -> reader.nextBoolean();
-                case NULL -> reader.nextNull();
-                case END_DOCUMENT -> { return; }
-                default -> reader.skipValue();
+            String source = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
+            checkText(entry, source, names);
+            try (var reader = new JsonReader(new StringReader(source))) {
+                reader.setStrictness(Strictness.STRICT);
+                reader.setNestingLimit(128);
+                if (reader.peek() == JsonToken.END_DOCUMENT) throw new EOFException();
+                while (reader.peek() != JsonToken.END_DOCUMENT) {
+                    switch (reader.peek()) {
+                        case BEGIN_ARRAY -> reader.beginArray();
+                        case END_ARRAY -> reader.endArray();
+                        case BEGIN_OBJECT -> reader.beginObject();
+                        case END_OBJECT -> reader.endObject();
+                        case NAME -> checkText(entry, reader.nextName(), names);
+                        case STRING -> checkText(entry, reader.nextString(), names);
+                        case NUMBER, BOOLEAN, NULL -> reader.skipValue();
+                        default -> throw new MalformedJsonException("Unexpected JSON token");
+                    }
+                }
             }
+        } catch (CharacterCodingException | MalformedJsonException | EOFException | IllegalStateException invalid) {
+            throw new IOException("Cannot inspect packaged application configuration " + entry, invalid);
         }
     }
 
