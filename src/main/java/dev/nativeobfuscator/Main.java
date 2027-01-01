@@ -32,7 +32,7 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator --help-config [COMMAND]
-                  native-obfuscator inspect-jar --input IN.jar [--application-profile java|minecraft]
+                  native-obfuscator inspect-jar --input IN.jar [--application-profile java|minecraft] [--minecraft-keep-entrypoints]
                   native-obfuscator select-release --input IN.jar --java-release N --output OUT.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator extract-native --input PROTECTED.jar --output-directory NEW_DIR
@@ -221,9 +221,11 @@ public final class Main {
                 return 0;
             }
             if (arguments[0].equals("inspect-jar")) {
-                var options = fileOptions(arguments, Set.of("--input", "--application-profile"));
+                var options = fileOptions(arguments, Set.of("--input", "--application-profile"),
+                    Set.of("--minecraft-keep-entrypoints"));
                 var profile = ApplicationProfile.parse(options.get("--application-profile"));
-                System.out.println(gson.toJson(JarInspection.inspect(ConfigOptions.path(options, "--input"), profile)));
+                System.out.println(gson.toJson(JarInspection.inspect(ConfigOptions.path(options, "--input"), profile,
+                    options.containsKey("--minecraft-keep-entrypoints"))));
                 return 0;
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))

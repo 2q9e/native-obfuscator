@@ -1296,8 +1296,19 @@ the top-level jar to have it protected.
 Give Native Obfuscator the mod in its production mappings. For Fabric Loom,
 use the `remapJar` output. Select methods by their final names and use
 `analyze` to see which classes the loader metadata keeps in Java.
-`inspect-jar --application-profile minecraft` reports the reasons in
-`minecraftNativeKeeps` and `minecraftClassKeeps`.
+`inspect-jar --application-profile minecraft` reports three distinct views:
+`minecraftNativeKeeps` is the raw set of detected loader registrations and their
+reasons (kept stable for existing clients); `minecraftClassKeeps` is the set of
+class names the build preserves; and `minecraftEffectiveNativeExclusions` is the
+subset that stays wholly excluded from JNI under the active policy. By default a
+single Fabric or Quilt entrypoint appears in `minecraftNativeKeeps` and
+`minecraftClassKeeps` but **not** in `minecraftEffectiveNativeExclusions`, because
+its method bodies are converted while its class name is preserved — exactly what
+the build does. Pass `--minecraft-keep-entrypoints` to `inspect-jar` to preview the
+whole-class keep policy, which adds those entrypoints to the effective exclusions.
+Forge roles stay in all three. Use `minecraftEffectiveNativeExclusions` to answer
+"which classes stay entirely in Java?"; use `minecraftNativeKeeps` only for the raw
+detected metadata.
 
 The tool reads Fabric and Quilt entrypoints, language adapters, declared Mixin
 configs, and access wideners. For Forge and NeoForge it checks annotated mod
