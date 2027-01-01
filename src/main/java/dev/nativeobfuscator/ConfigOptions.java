@@ -65,8 +65,10 @@ final class ConfigOptions {
                 case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
                 case STATE -> command == Command.APPLY || command == Command.RESTORE;
                 case CLANG -> command.build() || command == Command.VERIFY || command == Command.APPLY;
-                case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY
-                    || command == Command.APPLY || command == Command.RESTORE;
+                // apply and restore always perform their release operation, so a preview request (including a
+                // shared config's workflow.dryRun) must be rejected rather than silently performed (#6).
+                // harden implements a real preview; verify is read-only, so the switch is a harmless no-op there.
+                case DRY_RUN -> command == Command.HARDEN || command == Command.VERIFY;
                 case CONFIRM -> command == Command.HARDEN || command == Command.APPLY;
                 case ATTESTATION -> command == Command.APPLY;
                 case CLEANUP -> command == Command.STRIP_METADATA;
@@ -91,7 +93,7 @@ final class ConfigOptions {
 
     record Value(String flag, String value) {}
 
-    record Parsed(Command command, List<Value> values) {
+    record Parsed(Command command, List<Value> values, List<Path> configs) {
         Map<String, String> scalars() {
             var scalars = new HashMap<String, String>();
             for (Value value : values)
@@ -102,18 +104,24 @@ final class ConfigOptions {
 
         Parsed coverage() {
             return new Parsed(Command.ANALYZE, values.stream()
-                .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList());
+                .filter(value -> FLAGS.get(value.flag).scope.coverage()).toList(), configs);
         }
 
         Parsed withoutVm() {
             return new Parsed(command, values.stream()
-                .filter(value -> !value.flag.startsWith("--native-vm-")).toList());
+                .filter(value -> !value.flag.startsWith("--native-vm-")).toList(), configs);
         }
     }
 
     private static final Map<String, Option> FLAGS = new LinkedHashMap<>();
     private static final Map<String, Option> FLAT_KEYS = new HashMap<>();
     private static final Map<String, Map<String, Option>> SECTIONS = new LinkedHashMap<>();
+    // Switch pairs that are one tri-state setting: a positive spelling mapped to its explicit negation.
+    // A JSON boolean for either spelling resolves to the spelling matching the chosen state, so an
+    // explicit false is preserved through the layer merge and can be reversed by a later layer, instead
+    // of collapsing to the default as a plain false switch would (#10).
+    private static final Map<String, String> NEGATABLE_SWITCHES = Map.of(
+        "--native-vm-rotate-dispatch", "--native-vm-no-rotate-dispatch");
 
     static {
         value("files", Scope.INPUT, "input");
@@ -180,6 +188,15 @@ final class ConfigOptions {
             option(section, kind, scope, name, camelCase(name.startsWith(prefix) ? name.substring(prefix.length()) : name));
     }
 
+    // Returns {positiveFlag, negativeFlag} if the given switch flag is part of a negatable pair, else null.
+    private static String[] negatablePair(String flag) {
+        String negation = NEGATABLE_SWITCHES.get(flag);
+        if (negation != null) return new String[] {flag, negation};
+        for (var entry : NEGATABLE_SWITCHES.entrySet())
+            if (entry.getValue().equals(flag)) return new String[] {entry.getKey(), entry.getValue()};
+        return null;
+    }
+
     private static void option(String section, Kind kind, Scope scope, String name, String key) {
         var option = new Option(name, section, key, kind, scope);
         FLAGS.put(option.flag(), option);
@@ -228,7 +245,7 @@ final class ConfigOptions {
             }
         }
 
-        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli));
+        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli), List.of());
         var merged = new ArrayList<Value>();
         for (Path config : configs) {
             var layer = load(config);
@@ -242,7 +259,19 @@ final class ConfigOptions {
                 throw new IllegalArgumentException("Unknown option " + value.flag + " for "
                     + arguments[0] + " (from --config)");
         merged.addAll(cli);
-        return new Parsed(command, List.copyOf(merged));
+        return new Parsed(command, List.copyOf(merged), List.copyOf(configs));
+    }
+
+    // Reject a destination that resolves to one of the configuration files, so a build never overwrites
+    // the settings it just read. Compares normalized paths and existing-file identity, and names the
+    // offending path without printing its contents (#14).
+    static void rejectConfigOverwrite(Path output, List<Path> configs) throws IOException {
+        Path target = output.toAbsolutePath().normalize();
+        for (Path config : configs) {
+            if (target.equals(config.toAbsolutePath().normalize())
+                    || Files.exists(output) && Files.exists(config) && Files.isSameFile(output, config))
+                throw new IllegalArgumentException("Output must not replace the configuration file: " + config);
+        }
     }
 
     private record Layer(Set<Option> fields, List<Value> values) {}
@@ -314,7 +343,19 @@ final class ConfigOptions {
             case SWITCH -> {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
                     throw new IllegalArgumentException(name + " must be a boolean");
-                if (value.getAsBoolean()) values.add(new Value(option.flag(), "true"));
+                String[] pair = negatablePair(option.flag());
+                if (pair != null) {
+                    Option positive = FLAGS.get(pair[0]);
+                    Option negative = FLAGS.get(pair[1]);
+                    Option partner = option.flag().equals(positive.flag()) ? negative : positive;
+                    // Mark both spellings touched: a later layer then clears either earlier choice, and
+                    // the two spellings together in one layer are rejected as contradictory.
+                    if (!seen.add(partner)) throw new RepeatedOption(partner.flag());
+                    boolean enabled = option.flag().equals(positive.flag()) == value.getAsBoolean();
+                    values.add(new Value((enabled ? positive : negative).flag(), "true"));
+                } else if (value.getAsBoolean()) {
+                    values.add(new Value(option.flag(), "true"));
+                }
             }
             case VALUE -> values.add(new Value(option.flag(), stringValue(value, name)));
         }
@@ -325,6 +366,15 @@ final class ConfigOptions {
             throw new IllegalArgumentException(name + " must be a string or a number");
         return value.getAsString();
     }
+
+    // Fields whose scope admits a command for shared-configuration reuse, but whose value that command
+    // always rejects before any input is processed. They are kept parseable (so a shared configuration
+    // layer still works) but hidden from the command's own help, which should list only usable fields;
+    // the unfiltered help still shows them (#19).
+    private static final Map<Command, Set<String>> INACTIVE_FLAGS = Map.of(
+        Command.ANALYZE, Set.of("--output", "--emit-c", "--report-native-sizes",
+            "--max-native-bytes", "--native-timeout-seconds", "--native-retries"),
+        Command.HARDEN, Set.of("--emit-c", "--confirm-overwrite"));
 
     static String help(Command command) {
         var help = new StringBuilder("""
@@ -337,7 +387,8 @@ final class ConfigOptions {
             """);
         for (var section : SECTIONS.entrySet()) {
             var options = section.getValue().values().stream()
-                .filter(option -> command == null || option.scope.accepts(command)).toList();
+                .filter(option -> command == null || (option.scope.accepts(command)
+                    && !INACTIVE_FLAGS.getOrDefault(command, Set.of()).contains(option.flag()))).toList();
             if (options.isEmpty()) continue;
             help.append('\n').append(section.getKey()).append('\n');
             for (Option option : options)

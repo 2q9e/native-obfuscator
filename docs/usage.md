@@ -65,7 +65,9 @@ Keep the input and protection settings in a shared JSON file. Group settings
 under `files`, `application`, `selection`, `native`, `llvm`, `jvm`, `analysis`, `padding`,
 `metadata`, or `workflow`. Add only the groups you use. Run `native-obfuscator --help-config`
 for all field names and types, or `native-obfuscator --help-config verify` to
-see the options accepted by that command.
+see the options that command can use. The command-specific list omits fields a
+command always rejects even though a shared file may carry them; the unfiltered
+list above shows every field.
 
 ```json
 {

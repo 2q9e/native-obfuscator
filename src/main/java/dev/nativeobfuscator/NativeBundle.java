@@ -26,7 +26,7 @@ final class NativeBundle {
                 byte[] binary = libraries.get(target);
                 if (binary == null) continue;
                 var entry = new ZipEntry(path(target));
-                entry.setTimeLocal(java.time.LocalDateTime.of(1980, 1, 2, 0, 0));
+                entry.setTimeLocal(Archive.FIXED_ENTRY_TIME);
                 // Let the enclosing JAR compress the bundle once.
                 entry.setMethod(ZipEntry.STORED);
                 entry.setSize(binary.length);

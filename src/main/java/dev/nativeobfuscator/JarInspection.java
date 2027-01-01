@@ -59,8 +59,8 @@ final class JarInspection {
         byte[] manifest = files.get("META-INF/MANIFEST.MF");
         var attributes = manifest == null ? new Attributes()
             : new Manifest(new ByteArrayInputStream(manifest)).getMainAttributes();
-        var entryPoints = List.of("Main-Class", "Start-Class", "Premain-Class", "Agent-Class",
-            "Launcher-Agent-Class", "Bundle-Activator").stream().filter(name -> attributes.getValue(name) != null).toList();
+        var entryPoints = ClassPaths.CLASS_VALUED_MANIFEST_HEADERS.stream()
+            .filter(name -> attributes.getValue(name) != null).toList();
         var detected = profile.nativeKeeps(files);
         // minecraftNativeKeeps reports the raw detected registrations (compatible with existing clients).
         // minecraftEffectiveNativeExclusions applies the same policy as method selection, so a single

@@ -32,6 +32,12 @@ final class Archive {
     private static final int ENTRY_COUNT_LIMIT = 30_000;
     private static final int ZIP_NAME_LIMIT = 0xffff;
     private static final int ZIP_BUFFER_SIZE = 64 * 1024;
+    // Fixed local timestamp for every written entry, so output archives are byte-for-byte reproducible.
+    // 1980-01-01 midnight is a special DOS value that OpenJDK (JDK 21, 25) converts through the system
+    // default time zone, writing a zone-dependent extended-timestamp extra field; 1980-01-02 stays inside
+    // the ordinary DOS range and writes no such field, so the bytes no longer vary by build-agent zone.
+    // Shared with NativeBundle's inner writer (#11).
+    static final LocalDateTime FIXED_ENTRY_TIME = LocalDateTime.of(1980, 1, 2, 0, 0);
     private static final Pattern SIGNED_ENTRY = Pattern.compile("META-INF/([^/]+\\.(SF|RSA|DSA|EC)|SIG-[^/]+)");
     // The writer emits each name twice. Allow for DEFLATE expansion, ZIP64 records and timestamps.
     static final long FILE_SIZE_LIMIT = TOTAL_LIMIT + TOTAL_LIMIT / 100
@@ -232,7 +238,7 @@ final class Archive {
                      digest == null ? fileStream : new DigestOutputStream(fileStream, digest), ZIP_BUFFER_SIZE))) {
                 for (var file : files.entrySet()) {
                     ZipEntry entry = new ZipEntry(file.getKey());
-                    entry.setTimeLocal(LocalDateTime.of(1980, 1, 1, 0, 0));
+                    entry.setTimeLocal(FIXED_ENTRY_TIME);
                     byte[] data = file.getValue();
                     if (layout.storedNestedJars().contains(file.getKey())) {
                         var crc = new CRC32();
