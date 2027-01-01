@@ -202,7 +202,10 @@ def main(args):
     compiler = zig or shutil.which(os.environ.get("CC", "cc"))
     require(compiler is not None, "Could not locate the native compiler. Set CC or supply --zig")
     compiler = Path(compiler).resolve()
-    _, compiler_out, compiler_err = checked(runner.run([compiler, "--version"], root / "compiler-version"))
+    # Zig 0.15.2 uses the top-level `version` command and rejects `--version`; ordinary C compilers want
+    # `--version`. Mirror vm-benchmark.py so the probe works for both (issue #24).
+    _, compiler_out, compiler_err = checked(
+        runner.run([compiler, "version" if zig else "--version"], root / "compiler-version"))
     settings = {
         "counts": args.count, "seeds": args.seed, "repeats": args.repeats,
         "profile": "compatibility", "analysisResistance": "off", "timeoutSeconds": args.timeout,
