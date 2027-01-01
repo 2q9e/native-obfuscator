@@ -32,7 +32,7 @@ public final class Main {
                 Usage:
                   native-obfuscator --version
                   native-obfuscator --help-config [COMMAND]
-                  native-obfuscator inspect-jar --input IN.jar [--application-profile java|minecraft]
+                  native-obfuscator inspect-jar --input IN.jar [--application-profile java|minecraft] [--minecraft-keep-entrypoints]
                   native-obfuscator select-release --input IN.jar --java-release N --output OUT.jar
                   native-obfuscator split-native --input PROTECTED.jar --output-directory NEW_DIR
                   native-obfuscator extract-native --input PROTECTED.jar --output-directory NEW_DIR
@@ -217,13 +217,15 @@ public final class Main {
             if (arguments[0].equals("read-watermark")) {
                 var options = fileOptions(arguments, Set.of("--input"));
                 var files = Archive.readLibrary(ConfigOptions.path(options, "--input"));
-                System.out.println(gson.toJson(Map.of("watermark", JarWatermark.decode(files.get(JarWatermark.ENTRY)))));
+                System.out.println(gson.toJson(Map.of("watermark", JarWatermark.read(files))));
                 return 0;
             }
             if (arguments[0].equals("inspect-jar")) {
-                var options = fileOptions(arguments, Set.of("--input", "--application-profile"));
+                var options = fileOptions(arguments, Set.of("--input", "--application-profile"),
+                    Set.of("--minecraft-keep-entrypoints"));
                 var profile = ApplicationProfile.parse(options.get("--application-profile"));
-                System.out.println(gson.toJson(JarInspection.inspect(ConfigOptions.path(options, "--input"), profile)));
+                System.out.println(gson.toJson(JarInspection.inspect(ConfigOptions.path(options, "--input"), profile,
+                    options.containsKey("--minecraft-keep-entrypoints"))));
                 return 0;
             }
             if (arguments[0].equals("attest") || arguments[0].equals("verify-attestation"))
@@ -461,6 +463,7 @@ public final class Main {
         var options = parsed.scalars();
         Path input = ConfigOptions.path(options, "--input");
         Path output = ConfigOptions.path(options, destination);
+        ConfigOptions.rejectConfigOverwrite(output, parsed.configs());
         var aliases = options.containsKey("--class-map") ? ClassPaths.read(ConfigOptions.path(options, "--class-map"))
             : Map.<String, String>of();
         var transforms = ProtectionOptions.jvmTransforms(options, aliases);

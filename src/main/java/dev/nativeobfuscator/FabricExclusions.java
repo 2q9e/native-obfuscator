@@ -7,8 +7,10 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.Manifest;
 import java.util.regex.Pattern;
 import org.tomlj.Toml;
@@ -19,8 +21,26 @@ final class FabricExclusions {
 
     private FabricExclusions() {}
 
+    // Optional entrypoint registrations that the Minecraft default lowers to native (the class NAME still
+    // stays, via the class map). Every other reason -- language adapters, mixin plugins, access
+    // transformers, Forge roles -- remains a whole-class bytecode keep. The single source of this policy,
+    // shared by Protector's method selection and JarInspection's effective-exclusion report (#4, #8).
+    static final Set<String> OPTIONAL_ENTRYPOINT_REASONS = Set.of("Fabric entrypoint", "Quilt entrypoint");
+
     static Map<String, String> from(Map<String, byte[]> jar) throws IOException {
         return from(jar, false);
+    }
+
+    /**
+     * The detected registrations that remain a whole-class JNI exclusion under the active policy.
+     * With keepEntrypoints the whole map is kept; otherwise the optional Fabric/Quilt entrypoint
+     * reasons are dropped, matching what Protector actually converts.
+     */
+    static Map<String, String> effectiveNativeKeeps(Map<String, String> detected, boolean keepEntrypoints) {
+        if (keepEntrypoints) return new LinkedHashMap<>(detected);
+        var effective = new LinkedHashMap<>(detected);
+        effective.values().removeIf(OPTIONAL_ENTRYPOINT_REASONS::contains);
+        return effective;
     }
 
     static Map<String, String> forClassMapping(Map<String, byte[]> jar) throws IOException {

@@ -255,7 +255,7 @@ final class Protector {
                 // the same guarantee every other virtualized class relies on. Language adapters, mixin
                 // plugins, access transformers, and Forge entrypoints deliberately stay as bytecode (they run
                 // in early/woven contexts); --minecraft-keep-entrypoints restores the whole-class keep.
-                exclusions.values().removeIf(r -> r.equals("Fabric entrypoint") || r.equals("Quilt entrypoint"));
+                exclusions.values().removeIf(FabricExclusions.OPTIONAL_ENTRYPOINT_REASONS::contains);
             }
             // Fabric jar-in-jar (META-INF/jars) and Forge JarJar (META-INF/jarjar) nested mod jars are
             // preserved byte-for-byte, but their classes are NOT translated or obfuscated. If an author
@@ -280,7 +280,7 @@ final class Protector {
         byte[] watermark = JarWatermark.plan(files, config.jvmTransforms.watermark());
         var metadataDecoys = config.analyze || config.emitC ? Map.<String, byte[]>of()
             : config.jvmTransforms.decoyResources(files.keySet());
-        var versioned = versionedClasses(files.keySet());
+        var versioned = versionedClasses(files);
         var hierarchy = referenceHierarchy(files, versioned, config.hierarchyJars);
         var vmSelection = vmSelection(config, files, exclusions, versioned);
         var paddingPlan = config.paddingCount == 0 ? new PaddingPlan(Set.of(), Set.of())
@@ -894,7 +894,7 @@ final class Protector {
     }
 
     static ReferenceHierarchy referenceHierarchy(Map<String, byte[]> files, List<Path> libraries) throws IOException {
-        return referenceHierarchy(files, versionedClasses(files.keySet()), libraries);
+        return referenceHierarchy(files, versionedClasses(files), libraries);
     }
 
     private static ReferenceHierarchy referenceHierarchy(Map<String, byte[]> files, Set<String> versioned,
@@ -906,7 +906,7 @@ final class Protector {
         for (Path library : libraries) {
             try {
                 var entries = Archive.readLibraryClasses(library);
-                var variants = versionedClasses(entries.keySet());
+                var variants = versionedClasses(entries);
                 ambiguous.addAll(variants);
                 classParents(entries, variants).forEach((name, supers) -> {
                     var previous = dependencyParents.putIfAbsent(name, supers);
@@ -960,13 +960,23 @@ final class Protector {
         return originalMethods + addedSoFar + addedNow + (addsInitializer ? 1 : 0) > MAX_METHODS;
     }
 
-    static Set<String> versionedClasses(Set<String> paths) {
+    // Classes that a *base* entry should defer to because an active versioned override exists. Only an
+    // archive that declares Multi-Release: true has overrides, and only a well-formed version directory
+    // (>= 9, no leading zero, not META-INF) names one -- the JVM ignores the rest. Using the shared parser
+    // and the manifest avoids excluding a base class for an inactive or invalid versioned entry (#5).
+    static Set<String> versionedClasses(Map<String, byte[]> files) {
         var versioned = new HashSet<String>();
-        String prefix = "META-INF/versions/";
-        for (String path : paths) {
-            if (!path.startsWith(prefix) || !path.endsWith(".class")) continue;
-            int separator = path.indexOf('/', prefix.length());
-            if (separator >= 0) versioned.add(path.substring(separator + 1, path.length() - 6));
+        java.util.jar.Manifest manifest;
+        try {
+            manifest = MultiReleaseArchive.manifest(files);
+        } catch (IOException malformed) {
+            return versioned;  // A malformed manifest is not a valid multi-release declaration.
+        }
+        if (!MultiReleaseArchive.enabled(manifest)) return versioned;
+        for (String path : files.keySet()) {
+            var entry = MultiReleaseArchive.versioned(path);
+            if (entry != null && entry.path().endsWith(".class"))
+                versioned.add(entry.path().substring(0, entry.path().length() - ".class".length()));
         }
         return versioned;
     }

@@ -342,8 +342,12 @@ final class Workflow {
             Matcher runtime = ModuleArchives.RUNTIME_CLASS.matcher(entry.getKey());
             if (runtime.matches()) {
                 String id = runtime.group(1);
-                if (entry.getKey().equals(module.loader(id) + ".class")) runtimeIds.add(id);
-                else errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
+                if (module.isGeneratedLoader(entry.getKey(), id)) runtimeIds.add(id);
+                // A class that merely shares the Runtime<hash> simple name in another package is an
+                // application class, not the generated loader. Only flag one the tool did not carry over
+                // from the original input, so an ordinary app class with such a name is preserved (#15).
+                else if (!originalEntries.containsKey(entry.getKey()))
+                    errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
             }
 
             Matcher registration = REGISTRATION.matcher(entry.getKey());
@@ -581,7 +585,7 @@ final class Workflow {
         if (Files.isSymbolicLink(state) || !Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("State directory must be a regular, non-symlink directory");
         restrictPermissions(state, true);
-        Path stateFile = stateFile(state, release);
+        Path stateFile = resolveStateFile(state, release);
         try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
             return applyLocked(staged, release, state, stateFile, confirmed, verifiedSha256);
         }
@@ -623,10 +627,10 @@ final class Workflow {
             }
         }
 
-        Path temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
         Properties record = new Properties();
         record.setProperty("version", "1");
         record.setProperty("release", release.toString());
+        record.setProperty("releaseKey", releaseKey(release));
         record.setProperty("stagedSha256", stagedHash);
         record.setProperty("previousExists", Boolean.toString(existed));
         record.setProperty("previousSha256", priorHash);
@@ -634,7 +638,12 @@ final class Workflow {
         record.setProperty("status", "prepared");
         boolean prepared = false;
         boolean promoted = false;
+        // Create the temporary release copy inside the cleanup scope: if it fails (for example the release
+        // volume is full), the backup made just above must still be removed rather than left as an
+        // unrecorded orphan that accumulates one copy per failed attempt (#20).
+        Path temporary = null;
         try {
+            temporary = Files.createTempFile(release.getParent(), ".native-obfuscator-apply-", ".tmp");
             Files.copy(staged, temporary, StandardCopyOption.REPLACE_EXISTING);
             if (!sha256(temporary).equals(stagedHash))
                 throw new IOException("Staged JAR changed while it was being copied");
@@ -655,12 +664,22 @@ final class Workflow {
             return new PromotionResult("applied", release.toString(), stagedHash, backupName);
         } catch (IOException failure) {
             if (!promoted) {
-                if (prepared) Files.deleteIfExists(stateFile);
-                if (!backupName.isEmpty()) Files.deleteIfExists(state.resolve(backupName));
+                try {
+                    if (prepared) Files.deleteIfExists(stateFile);
+                    if (!backupName.isEmpty()) Files.deleteIfExists(state.resolve(backupName));
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
             }
             throw failure;
         } finally {
-            Files.deleteIfExists(temporary);
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ignored) {
+                    // Best-effort removal of the staging copy; the release and record are already settled.
+                }
+            }
         }
     }
 
@@ -670,7 +689,7 @@ final class Workflow {
         if (Files.isSymbolicLink(state) || !Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("No promotion state directory exists");
         restrictPermissions(state, true);
-        Path stateFile = stateFile(state, release);
+        Path stateFile = resolveStateFile(state, release);
         try (var channel = openPromotionLock(stateFile); var lock = lockPromotion(channel, release)) {
             return restoreLocked(release, state, stateFile);
         }
@@ -971,10 +990,42 @@ final class Workflow {
         return HexFormat.of().formatHex(Archive.sha256().digest(bytes));
     }
 
-    private static Path stateFile(Path state, Path release) {
+    // A filesystem-aware key for the release location. toRealPath canonicalizes the on-disk casing of the
+    // path components, so two spellings of one file on a case-insensitive directory (Release.jar and
+    // release.jar) map to the same record, while distinct files on a case-sensitive directory stay
+    // independent. This never lowercases unconditionally (#21).
+    private static String releaseKey(Path release) throws IOException {
+        Path normalized = release.toAbsolutePath().normalize();
+        try {
+            return normalized.toRealPath().toString();
+        } catch (IOException missing) {
+            // A first promotion: the release does not exist yet. Canonicalize the parent, which must
+            // exist, and keep the requested file name. The apply creates the file with this spelling, so a
+            // later restore resolves the same real path to the same key.
+            Path parent = normalized.getParent();
+            if (parent == null) return normalized.toString();
+            try {
+                return parent.toRealPath().resolve(normalized.getFileName()).toString();
+            } catch (IOException noParent) {
+                return normalized.toString();
+            }
+        }
+    }
+
+    private static Path stateFile(Path state, String key) {
         String name = HexFormat.of().formatHex(Archive.sha256()
-            .digest(release.toString().getBytes(StandardCharsets.UTF_8)));
+            .digest(key.getBytes(StandardCharsets.UTF_8)));
         return state.resolve(name + ".properties");
+    }
+
+    // Prefer the filesystem-aware record, but fall back to a record written by an older version keyed on
+    // the raw path text, so existing promotions remain readable (#21).
+    private static Path resolveStateFile(Path state, Path release) throws IOException {
+        Path canonical = stateFile(state, releaseKey(release));
+        if (Files.exists(canonical, LinkOption.NOFOLLOW_LINKS)) return canonical;
+        Path legacy = stateFile(state, release.toString());
+        if (!canonical.equals(legacy) && Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return legacy;
+        return canonical;
     }
 
     private static FileChannel openPromotionLock(Path stateFile) throws IOException {
@@ -1015,8 +1066,11 @@ final class Workflow {
     }
 
     private static void validateRecord(Properties record, Path release) throws IOException {
-        if (!record.getProperty("version", "").equals("1")
-            || !record.getProperty("release", "").equals(release.toString()))
+        String storedKey = record.getProperty("releaseKey");
+        boolean matches = storedKey != null
+            ? storedKey.equals(releaseKey(release))                       // filesystem-aware record
+            : record.getProperty("release", "").equals(release.toString()); // record from an older version
+        if (!record.getProperty("version", "").equals("1") || !matches)
             throw new IOException("Promotion record does not match the requested release path");
     }
 
