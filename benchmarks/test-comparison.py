@@ -245,7 +245,24 @@ def run(args, root, name, entries, *options):
     return result, json.loads((output / "summary.json").read_text(encoding="utf-8"))
 
 
+def check_compiler_version():
+    padding = import_module("compare-padding")
+
+    class Probe:
+        def run(self, command, log):
+            self.command = command
+            return {"returnCode": 0, "log": log}, "fixture", ""
+
+    probe = Probe()
+    for name, option in (("zig", "version"), ("cc", "--version")):
+        compiler = Path(name)
+        zig = compiler if name == "zig" else None
+        assert padding.compiler_version(probe, compiler, zig, Path(".")) == "fixture"
+        assert probe.command == [compiler, option]
+
+
 def main():
+    check_compiler_version()
     parent = {"PATH": "fixture", "NATIVE_OBFUSCATOR_KEY": "synthetic", "Native_Obfuscator_Key": "synthetic"}
     assert Runner(parent, 1, None).env == {"PATH": "fixture"}
     assert tool_environment(parent) == {"PATH": "fixture"} and len(parent) == 3

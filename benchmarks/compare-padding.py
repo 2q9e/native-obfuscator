@@ -183,6 +183,12 @@ def arguments():
     return args
 
 
+def compiler_version(runner, compiler, zig, root):
+    flag = "version" if zig else "--version"
+    _, out, err = checked(runner.run([compiler, flag], root / "compiler-version"))
+    return (out + err).strip()
+
+
 def main(args):
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -202,16 +208,13 @@ def main(args):
     compiler = zig or shutil.which(os.environ.get("CC", "cc"))
     require(compiler is not None, "Could not locate the native compiler. Set CC or supply --zig")
     compiler = Path(compiler).resolve()
-    # Zig 0.15.2 uses the top-level `version` command and rejects `--version`; ordinary C compilers want
-    # `--version`. Mirror vm-benchmark.py so the probe works for both (issue #24).
-    _, compiler_out, compiler_err = checked(
-        runner.run([compiler, "version" if zig else "--version"], root / "compiler-version"))
+    version = compiler_version(runner, compiler, zig, root)
     settings = {
         "counts": args.count, "seeds": args.seed, "repeats": args.repeats,
         "profile": "compatibility", "analysisResistance": "off", "timeoutSeconds": args.timeout,
         "javaVersion": (java_out + java_err).strip(),
         "nativeCompiler": {"path": str(compiler), "sha256": digest(compiler),
-                           "version": (compiler_out + compiler_err).strip(), "zig": zig is not None},
+                           "version": version, "zig": zig is not None},
     }
     report = {
         "schema": 1, "settings": settings, "tools": {"baseline": baseline_info, "candidate": candidate_info},
