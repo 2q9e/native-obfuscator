@@ -24,6 +24,7 @@ $summary = [Collections.Generic.List[object]]::new()
 function Run([string]$exe, [string[]]$arguments, [string]$label, [bool]$expectFailure = $false) {
     $p = [Diagnostics.ProcessStartInfo]::new($exe)
     $p.UseShellExecute = $false
+    [void]$p.Environment.Remove("NATIVE_OBFUSCATOR_KEY")
     $p.RedirectStandardOutput = $true
     $p.RedirectStandardError = $true
     foreach ($argument in $arguments) { $p.ArgumentList.Add($argument) }
@@ -61,13 +62,13 @@ function ExecuteJar([string]$file,[string[]]$arguments,[string]$label) {
 # "/registration/" directory, so a stale matcher silently selected nothing (#13).
 function TamperMatch([string]$name,[string]$mode) {
     switch ($mode) {
-        'native'       { return $name -match '^META-INF/Runtime[0-9a-f]{32}/(?:x86_64|aarch64)-(?:linux|windows|macos)/(?:libprotected\.(?:so|dylib)|protected\.dll)$' }
-        'registration' { return $name -match '^META-INF/Runtime[0-9a-f]{32}/[0-9a-f]{16}/(?:0|[1-9][0-9]*)\.bin$' }
+        'native'       { return $name -cmatch '^META-INF/Runtime[0-9a-f]{32}/(?:x86_64|aarch64)-(?:linux|windows|macos)/(?:libprotected\.(?:so|dylib)|protected\.dll)$' }
+        'registration' { return $name -cmatch '^META-INF/Runtime[0-9a-f]{32}/[0-9a-f]{16}/(?:0|[1-9][0-9]*)\.bin$' }
         default        { throw "Unknown tamper mode $mode" }
     }
 }
 function ZipEntries([string]$path) {
-    $map = @{}
+    $map = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $zip = [IO.Compression.ZipFile]::OpenRead($path)
     try {
         foreach ($entry in $zip.Entries) {
@@ -154,17 +155,19 @@ foreach ($release in $Releases) {
         # Validate the fixture setup before invoking the JVM: a mode that changed zero intended entries is
         # a fixture-construction error, not an application result. Report the mode and the match count.
         $selected = @($control.Keys | Where-Object { TamperMatch $_ $mode })
-        Assert ($selected.Count -gt 0) "Fixture construction error: tamper mode '$mode' selected $($selected.Count) entries (stale layout?)"
+        Assert ($selected.Count -eq 1) "Fixture mode '$mode' selected $($selected.Count) entries, expected 1"
         $tampered = Join-Path $work "arithmetic-$release-tampered-$mode.jar"
         $matched = RewriteZip $protected $tampered $mode
         Assert ($matched -eq $selected.Count) "Fixture construction error: tamper mode '$mode' changed $matched of $($selected.Count) intended entries"
         # Only the intended entries change; every other uncompressed entry still matches the control.
         $after = ZipEntries $tampered
+        Assert ($control.Count -eq $after.Count) "Fixture mode $mode changed the ZIP entry count"
         foreach ($name in $control.Keys) {
+            Assert ($after.ContainsKey($name)) "Fixture mode $mode lost $name"
             if (TamperMatch $name $mode) {
-                Assert ($control[$name] -ne $after[$name]) "Tamper mode '$mode' left intended entry $name unchanged"
+                Assert ($control[$name] -cne $after[$name]) "Tamper mode '$mode' left intended entry $name unchanged"
             } else {
-                Assert ($control[$name] -eq $after[$name]) "Tamper mode '$mode' changed unintended entry $name"
+                Assert ($control[$name] -ceq $after[$name]) "Tamper mode '$mode' changed unintended entry $name"
             }
         }
         Run $java @('-Xcheck:jni','--enable-native-access=ALL-UNNAMED','-jar',$tampered) "arithmetic-$release-reject-$mode" $true | Out-Null
