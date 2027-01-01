@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -25,6 +26,18 @@ final class JarWatermark {
 
     static byte[] encode(String value) throws IOException {
         return (HEADER + checkId(value) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    // Read the watermark from either the root META-INF (plain and protect-jvm outputs write it there) or
+    // the application class directory of a packaged Spring Boot JAR / WAR (JNI builds write it there). If
+    // both locations carry a value they must agree, so the command cannot silently report a stale label (#3).
+    static String read(Map<String, byte[]> files) throws IOException {
+        byte[] root = files.get(ENTRY);
+        ApplicationArchives.NativeLayout layout = ApplicationArchives.nativeLayout(files.keySet());
+        byte[] scoped = layout.packaged() ? files.get(layout.path(ENTRY)) : null;
+        if (root != null && scoped != null && !Arrays.equals(root, scoped))
+            throw new IOException("Conflicting release watermarks at the root and application locations");
+        return decode(root != null ? root : scoped);
     }
 
     static String decode(byte[] bytes) throws IOException {
