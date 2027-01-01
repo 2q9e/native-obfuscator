@@ -201,6 +201,7 @@ final class Workflow {
                 : Archive.readWithLayout(staged);
             archiveLayout.verifyOuter(outer, archive.entries(), errors);
             stagedEntries = archiveLayout.application(archive.entries());
+            NativePayloadFormat.requireImages(stagedEntries.keySet());
             stagedLayout = archive.layout();
         } catch (IOException failure) {
             return verification(originalHash, stagedHash, expectedNativeMethods,
@@ -453,10 +454,7 @@ final class Workflow {
                 errors.add("Generated runtime class is missing: " + runtimePath);
             } else {
                 verifyRuntimeClass(runtimeBytes, loader, analysis.enabled(), errors);
-                // No passphrase here: --native-key-password is an out-of-artifact secret that is not
-                // stored, so staged verify of a passphrase-bound build must be given it the same way
-                // the build was (not yet wired through the verify options); without it the loader
-                // bytes differ and verification reports a mismatch, which is correct-but-conservative.
+                // Staging accepts only self-contained components. Keep the byte comparison strict.
                 byte[] trustedRuntime = analysis.enabled() ? AnalysisRuntime.loader(loader) : Protector.runtime(loader, null);
                 if (!sameClass(DebugMetadata.stripClass(runtimePath, trustedRuntime, fabric), runtimeBytes))
                     errors.add("Generated runtime class does not match trusted implementation");

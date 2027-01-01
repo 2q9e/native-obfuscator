@@ -34,8 +34,13 @@ final class AnalysisRuntime {
     }
 
     static byte[] loader(String loader) throws IOException {
+        return loader(loader, false);
+    }
+
+    static byte[] loader(String loader, boolean requiresPassphrase) throws IOException {
         var node = new ClassNode();
         readClass(NativeRuntime.class, RUNTIME, node);
+        LoaderObfuscation.configureInput(node, requiresPassphrase);
         var mappings = new SimpleRemapper(ASM9, Map.of(RUNTIME, loader, MANIFEST, manifestClass(loader)));
         node.fields.add(new FieldNode(ACC_PRIVATE | ACC_STATIC | ACC_FINAL, FIELD, "[B", null, null));
 

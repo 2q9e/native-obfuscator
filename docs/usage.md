@@ -517,61 +517,40 @@ limited to 1 MiB and must omit document type declarations.
   script keyed on a resource name from one build matches no other build whose seeds or
   inputs differ — the names move with the loader identity. This is tied to the loader
   identity (which varies with inputs and seeds), so it is consistent with reproducible
-  builds: identical options still produce a byte-identical JAR, while a different seed
-  yields a different directory *and* different resource names. (The `registration/`,
-  `.sha256` and `.mac` names remain structural, as the staged `verify`/`apply`/`repack`
-  tooling matches them by pattern.)
-- `--native-key-password TEXT` binds both the loader's string keystream and the
-  payload key (`--native-payload-seed`) to a passphrase that is **not stored in the
-  JAR**. This is the one thing that raises either key above obfuscation: every other
-  input to those keys — the loader's per-build class name, its own class bytes, the
-  masked seed resource, the per-target key — ships in the artifact, so a reader
-  who only has the file can recompute the key exactly as the loader does (loader-hash
-  binding stops a *patched* loader, not a read). The passphrase is folded in as
-  `SHA-256` of its UTF-8 bytes — XORed into the string keystream seed and mixed into
-  the payload key's `SHA-512` preimage — so the keys become a function of a secret the
-  file does not contain. At run time the loader reads it from the `NATIVE_OBFUSCATOR_KEY`
-  environment variable (or `-Dnativeobfuscator.key`); hand it to licensed users
-  out-of-band. A missing or wrong phrase derives the wrong key and the build fails
-  closed (the loader cannot resolve its own resource names or decrypt the payload). It
-  needs no server and does not tie the build to one machine, so a single artifact is
-  still distributable. Honest limits: it is not a license check and nothing verifies
-  the phrase — a correct guess simply works; the passphrase lives in the launch
-  environment, so a dynamic attacker who can read that environment, or dump the process
-  after launch, still reaches the plaintext; and it is the operator's job to keep the
-  phrase off the command line and out of logs. Leaving it unset reproduces the earlier
-  self-contained build byte for byte. JSON key is `nativeKeyPassword`.
-
-  Because `verify`/`apply` validate the plaintext native image and cannot reproduce an
-  out-of-artifact secret, `harden` refuses a passphrase-bound or `--native-payload-seed`
-  build up front (and `--output-directory` refuses an encrypted payload); build these with
-  plain `protect` and attest/verify the finished artifact separately.
-
-  **Supplying the build key without putting it in argv or a saved config.** Passing the
-  phrase as `--native-key-password <phrase>` places it in the process command line and in
-  any config file that stores it. Prefer one of these out-of-band channels instead (choose
-  exactly one; mixing sources is refused, and a requested source that yields nothing is an
-  error rather than a silent keyless build):
-  - `--native-key-password-env NAME` (JSON `nativeKeyPasswordEnv`) reads the phrase from the
-    named environment variable.
-  - `--native-key-password-file PATH` (JSON `nativeKeyPasswordFile`) reads the first line of
-    a file (UTF-8, trailing newline stripped).
-  - `--native-key-password-stdin` (JSON `nativeKeyPasswordStdin`) reads the first line from
-    standard input, e.g. `printf '%s' "$PHRASE" | native-obfuscator protect ... --native-key-password-stdin`.
-- **Keyless at-rest encryption warns loudly.** Because `--native-key-password`
-  is the only input that puts a secret outside the artifact, a build that sets
-  `--native-payload-seed` or `--native-string-seed` *without* it has a key fully
-  reproducible from the JAR — obfuscation at rest, not a secret. The build still succeeds with
-  no extra input, but prints a prominent multi-line stderr warning so a "protected" build with
-  no real protection can never go out unnoticed. Pass `--insecure-no-passphrase` (JSON key
-  `insecureNoPassphrase`) to acknowledge an obfuscation-only build and silence the warning.
-- **Passphrase delivery is the new attack surface.** The passphrase itself fully defeats the
-  recompute-the-key-from-the-JAR attack, but it has to reach the runtime somehow —
-  `NATIVE_OBFUSCATOR_KEY` in the environment, a launcher script, a config file. Whatever
-  carries it there becomes the thing an attacker targets instead of the JAR. The passphrase
-  moves the secret out of the artifact; it does not solve secret storage on the deployment
-  host. Pipeline authors should protect that channel (and not bake the phrase into a shipped
-  launcher) with the same care they would any other deployment secret.
+  builds. Identical inputs and settings use the same resource names.
+- `--native-payload-seed` supports one `protect --output` archive with one or more
+  targets in either layout. Both layouts store the checksum of the original native image.
+  Encrypted archives also contain authentication metadata for the stored representation.
+  Staging, promotion, `--output-directory`, `split-native`, `extract-native` and
+  `repack-native` require plain native images. Build without this option for those
+  workflows. The readers reject an unsupported representation before publishing output.
+- For `protect`, use `--native-key-password-stdin` with a pipe from a secret
+  provider. The builder reads one nonempty UTF-8 line through EOF (at most 4096 bytes,
+  excluding an optional final LF or CRLF). It preserves spaces and rejects NUL, extra
+  lines and malformed UTF-8. No padding prompt runs in this mode. The grouped setting
+  is `native.keyPasswordStdin` and the flat setting is `nativeKeyPasswordStdin`.
+  You can also use `--native-key-password-env NAME` (`native.keyPasswordEnv`
+  or `nativeKeyPasswordEnv`) or `--native-key-password-file PATH`
+  (`native.keyPasswordFile` or `nativeKeyPasswordFile`). The dedicated file
+  follows the same single-line size and encoding rules. Only the switch,
+  variable name or file path belongs in settings. The legacy literal `--native-key-password TEXT`
+  and `native.keyPassword` (`nativeKeyPassword` in flat JSON) remain available.
+  Never combine input sources or repeat a literal across layers. Avoid literals in
+  shared configuration, shell history and CI arguments.
+- At launch, provide the same value via `NATIVE_OBFUSCATOR_KEY` or the fallback
+  Java property `nativeobfuscator.key`. A component built without a passphrase
+  ignores both. The ordinary loader uses the input for its strings and, when
+  selected, the native payload. With `--analysis-resistance balanced` or
+  `maximum`, only the payload consumes it, so `--native-payload-seed` is required.
+  `--emit-c`, `analyze`, `harden` (including the Gradle task), `verify`,
+  `apply` and `restore` do not accept passphrase options.
+- A seed alone is reproducible from the artifact. The builder warns when a native
+  string or payload seed is used without a passphrase. `--insecure-no-passphrase`
+  acknowledges that choice and cannot be combined with a passphrase. A passphrase
+  does not provide licensing or a safe place to store application credentials.
+  Protect the launch environment and keep the input out of logs and shipped scripts.
+  The tool clears owned mutable buffers on a best-effort basis. JVM strings,
+  environment entries and provider-managed copies may remain in memory.
 - With `--native-payload-seed`, the key derivation and decryption no longer run in the Java
   loader. The build ships a small, stripped, **unencrypted** native bootstrap stub
   (`bootstrap.dll` / `libbootstrap.so` / `libbootstrap.dylib`) beside the payload; the loader

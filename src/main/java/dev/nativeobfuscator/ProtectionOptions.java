@@ -1,15 +1,11 @@
 package dev.nativeobfuscator;
 
 import dev.nativeobfuscator.translate.CustomIntrinsics;
-import java.io.BufferedReader;
 import java.io.Console;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -126,7 +122,31 @@ final class ProtectionOptions {
         if (reportNativeSizes && (analyze || emitC || targets.stream().noneMatch(t -> t.key.endsWith("-linux"))))
             throw new IllegalArgumentException("--report-native-sizes requires at least one Linux JAR target");
         var limits = nativeLimits(options, analyze || emitC);
-        int paddingCount = parsePadding(options, !emitC, !analyze && !dryRun);
+        boolean stdin = options.containsKey("--native-key-password-stdin");
+        String literal = parsed.literalPassphrase();
+        String variable = options.get("--native-key-password-env");
+        Path keyFile = options.containsKey("--native-key-password-file")
+            ? ConfigOptions.path(options, "--native-key-password-file") : null;
+        boolean requested = stdin || literal != null || variable != null || keyFile != null;
+        Long payloadSeed = ConfigOptions.unsignedOption(options, "--native-payload-seed");
+        if (NativePayloadFormat.forBuild(payloadSeed) == NativePayloadFormat.ENCRYPTED_V1
+                && (outputDirectory || emitC || parsed.command() != ConfigOptions.Command.PROTECT))
+            throw new IllegalArgumentException("--native-payload-seed requires protect with a single --output archive"
+                + " (no --output-directory or --emit-c)");
+        if (requested) {
+            if (parsed.command() != ConfigOptions.Command.PROTECT || emitC)
+                throw new IllegalArgumentException("A native passphrase requires protect with JAR output");
+            if (analysis.enabled() && payloadSeed == null)
+                throw new IllegalArgumentException("A native passphrase with --analysis-resistance requires --native-payload-seed");
+            if (options.containsKey("--insecure-no-passphrase"))
+                throw new IllegalArgumentException("A native passphrase conflicts with --insecure-no-passphrase");
+            if (keyFile != null && output != null && (keyFile.equals(output)
+                    || !Files.notExists(output) && Files.isSameFile(keyFile, output)))
+                throw new IllegalArgumentException("Output must differ from --native-key-password-file");
+            if (stdin && isTerminal(System.console()))
+                throw new IllegalArgumentException("--native-key-password-stdin requires redirected input");
+        }
+        int paddingCount = parsePadding(options, !emitC, !analyze && !dryRun && !stdin);
         long paddingSeed;
         try { paddingSeed = Long.parseLong(options.getOrDefault("--padding-seed", "0")); }
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("--padding-seed must be a signed 64-bit integer"); }
@@ -178,48 +198,11 @@ final class ProtectionOptions {
         if (antiDumpSeed != null && antiDebugSeed == null)
             throw new IllegalArgumentException("--native-anti-dump-seed requires --native-anti-debug-seed");
         Long stringSeed = ConfigOptions.unsignedOption(options, "--native-string-seed");
-        Long payloadSeed = ConfigOptions.unsignedOption(options, "--native-payload-seed");
-        String keyPassword = resolveKeyPassword(options);
-        // P5 and the documented staging limitation: the staged verifier and the per-target archive reader
-        // validate the plaintext native image and cannot reproduce an out-of-artifact key, so an encrypted
-        // payload (ciphertext plus a MAC and bootstrap resources they do not recognize) or a passphrase-bound
-        // loader would make them report a spurious mismatch. Refuse these early, before anything is written.
-        if (parsed.command() == ConfigOptions.Command.HARDEN && (payloadSeed != null || keyPassword != null))
-            throw new IllegalArgumentException("harden stages and re-verifies the build, but it cannot reproduce "
-                + "an out-of-artifact key: --native-payload-seed or a build key would make verification report a "
-                + "spurious mismatch. Build these with protect, then attest and verify the artifact separately.");
-        if (outputDirectory && payloadSeed != null)
-            throw new IllegalArgumentException("--native-payload-seed cannot be combined with --output-directory: "
-                + "the per-target archive reader validates the plaintext native image and does not recognize the "
-                + "encrypted payload, its MAC and bootstrap resources. Use --output for an encrypted-payload build.");
-        // P4: a supplied build key must have a component that consumes it. A real protect build always binds
-        // the loader's own string constants to it, and the payload key consumes it when an encrypted payload is
-        // produced. An analyze build ships the analysis loader (which does not bind the passphrase) and writes no
-        // payload, and analyze/emit-c produce no shippable loader at all, so a key there would be accepted but
-        // never used -- which must never be read as proof that it took effect.
-        boolean keyConsumed = !analyze && !emitC && (!analysis.enabled() || payloadSeed != null);
-        if (keyPassword != null && !keyConsumed)
-            throw new IllegalArgumentException("A build key was supplied but nothing in this build consumes it: it "
-                + "binds a protect loader's string keystream and the --native-payload-seed key, and this "
-                + "configuration produces neither. Remove the key source or produce a payload-bound protect build.");
-        // The payload (and string) key is bound to a run-time passphrase only when one is given.
-        // Without it the key is derived purely from material shipped inside the JAR, so anyone with
-        // the file can recompute it: that is obfuscation at rest, not a secret the shipper controls.
-        // The build still proceeds with no extra input required, but prints a loud, unmissable
-        // warning so a keyless "protected" build can never go out unnoticed. --insecure-no-passphrase
-        // silences the warning for anyone who genuinely wants obfuscation-only and accepts the trade.
-        boolean insecureNoPassphrase = options.containsKey("--insecure-no-passphrase");
-        if (keyPassword == null && (payloadSeed != null || stringSeed != null) && !insecureNoPassphrase) {
-            String which = payloadSeed != null ? "--native-payload-seed" : "--native-string-seed";
+        if (!requested && (payloadSeed != null || stringSeed != null) && !options.containsKey("--insecure-no-passphrase")) {
             System.err.println("========================================================================");
             System.err.println("WARNING: at-rest encryption has NO out-of-artifact key.");
-            System.err.println("  " + which + " was set without --native-key-password. The key is");
-            System.err.println("  derived entirely from material shipped inside the JAR, so anyone with");
-            System.err.println("  the file can recompute it and decrypt the payload. This raises the bar");
-            System.err.println("  to reverse-engineering, but it is obfuscation at rest, not a secret you");
-            System.err.println("  control. For a real key, add --native-key-password <phrase> (supplied");
-            System.err.println("  at run time via the NATIVE_OBFUSCATOR_KEY env var or -Dnativeobfuscator.key).");
-            System.err.println("  Pass --insecure-no-passphrase to acknowledge this and silence the warning.");
+            System.err.println("  Seeds alone do not provide confidentiality. Use a supported protect build");
+            System.err.println("  with --native-key-password-stdin or acknowledge with --insecure-no-passphrase.");
             System.err.println("========================================================================");
         }
         Long vmSeed = ConfigOptions.unsignedOption(options, "--native-vm-seed");
@@ -266,85 +249,28 @@ final class ProtectionOptions {
             throw new IllegalArgumentException("--require-llvm-change needs an LLVM protection profile and toolchain");
         var intrinsics = options.containsKey("--native-intrinsics")
             ? CustomIntrinsics.load(ConfigOptions.path(options, "--native-intrinsics")) : CustomIntrinsics.EMPTY;
-        if (zig == null && !analyze && !dryRun && !emitC) {
-            zig = managedZig ? ZigToolchain.install(ConfigOptions.path(options, "--managed-zig"), null).toString()
-                : NativeTarget.discoverZig(targets);
-        }
-        return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
-            zig, skip || retainUnsupported, analyze || dryRun, emitC, llvm.clang, llvm.opt,
-            llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
-            minInstructions, reportNativeSizes, analysis, hierarchyJars,
-            classPaths,
-            limits, llvmScope, jvmTransforms, selection, jnic, jobs, optimization, targetOptimization, bundle,
-            flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
-            vmLazyDecrypt, vmRotateDispatch,
-            options.containsKey("--allow-custom-invokedynamic"), vmRouting,
-            options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
-            options.containsKey("--minecraft-keep-entrypoints"),
-            applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed, payloadSeed, keyPassword);
-    }
-
-    private static final int MAX_KEY_FILE_BYTES = 4096;
-
-    // Resolve the build key passphrase from exactly one source (P1). The literal --native-key-password
-    // keeps working, but it, like a persisted config field, exposes the secret in argv and saved settings;
-    // the env/file/stdin channels keep it out of both. Exactly one source may be given (ambiguous input is
-    // refused), and a requested source that yields nothing is an error rather than a silent downgrade.
-    private static String resolveKeyPassword(Map<String, String> options) throws IOException {
-        String literal = options.get("--native-key-password");
-        String envName = options.get("--native-key-password-env");
-        String file = options.get("--native-key-password-file");
-        boolean stdin = options.containsKey("--native-key-password-stdin");
-        int sources = (literal != null ? 1 : 0) + (envName != null ? 1 : 0) + (file != null ? 1 : 0) + (stdin ? 1 : 0);
-        if (sources > 1)
-            throw new IllegalArgumentException("Choose a single build key source: --native-key-password, "
-                + "--native-key-password-env, --native-key-password-file or --native-key-password-stdin");
-        if (sources == 0) return null;
-        String phrase;
-        if (literal != null) {
-            phrase = literal;
-        } else if (envName != null) {
-            if (!envName.matches("[A-Za-z_][A-Za-z0-9_]*"))
-                throw new IllegalArgumentException("--native-key-password-env must name an environment variable");
-            phrase = System.getenv(envName);
-            if (phrase == null)
-                throw new IllegalArgumentException("The environment variable named by --native-key-password-env is not set");
-        } else if (file != null) {
-            phrase = readKeyLine(ConfigOptions.path(options, "--native-key-password-file"));
-        } else {
-            phrase = readKeyStdin();
-        }
-        if (phrase == null || phrase.isEmpty())
-            throw new IllegalArgumentException("The build key source produced an empty passphrase");
-        return phrase;
-    }
-
-    // First line of a key file (UTF-8, trailing CR/LF removed) with a small size cap; the owned buffer is
-    // cleared after decoding so the raw bytes do not linger (compare P6).
-    private static String readKeyLine(Path path) throws IOException {
-        byte[] bytes;
-        try (var input = Files.newInputStream(path)) {
-            bytes = input.readNBytes(MAX_KEY_FILE_BYTES + 1);
-        }
+        BuildPassphrase passphrase = BuildPassphrase.resolve(literal, variable, keyFile, stdin ? System.in : null);
         try {
-            if (bytes.length > MAX_KEY_FILE_BYTES)
-                throw new IOException("--native-key-password-file exceeds " + MAX_KEY_FILE_BYTES + " bytes");
-            String text = new String(bytes, StandardCharsets.UTF_8);
-            int newline = text.indexOf('\n');
-            if (newline >= 0) text = text.substring(0, newline);
-            if (text.endsWith("\r")) text = text.substring(0, text.length() - 1);
-            return text;
-        } finally {
-            Arrays.fill(bytes, (byte) 0);
+            if (zig == null && !analyze && !dryRun && !emitC) {
+                zig = managedZig ? ZigToolchain.install(ConfigOptions.path(options, "--managed-zig"), null).toString()
+                    : NativeTarget.discoverZig(targets);
+            }
+            return new Protector.Config(input, output, List.copyOf(includes), List.copyOf(excludes), orderedTargets,
+                zig, skip || retainUnsupported, analyze || dryRun, emitC, llvm.clang, llvm.opt,
+                llvm.plugin, llvm.passes, llvm.maxGrowth, markers, markerSeed, paddingCount, paddingSeed,
+                minInstructions, reportNativeSizes, analysis, hierarchyJars,
+                classPaths,
+                limits, llvmScope, jvmTransforms, selection, jnic, jobs, optimization, targetOptimization, bundle,
+                flowSeed, stringSeed, bridgeLimit, vmSeed, requireLlvmChange, vmMode, vmFallback, vmRatio, vmRegisterRatio,
+                vmLazyDecrypt, vmRotateDispatch,
+                options.containsKey("--allow-custom-invokedynamic"), vmRouting,
+                options.containsKey("--outline-constructors"), options.containsKey("--pin-default-serial-uid"), intrinsics,
+                options.containsKey("--minecraft-keep-entrypoints"),
+                applicationProfile, antiDebugSeed, antiVmSeed, antiDumpSeed, payloadSeed, passphrase);
+        } catch (IOException | RuntimeException | Error failure) {
+            if (passphrase != null) passphrase.close();
+            throw failure;
         }
-    }
-
-    // First line from standard input; never closes System.in so a surrounding pipeline keeps working.
-    private static String readKeyStdin() throws IOException {
-        String line = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).readLine();
-        if (line == null)
-            throw new IOException("--native-key-password-stdin expected a passphrase on standard input");
-        return line;
     }
 
     private record LlvmSettings(String clang, String opt, Path plugin, String passes, int maxGrowth) {}

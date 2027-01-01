@@ -150,17 +150,14 @@ public final class NativeRuntime {
             }
             Path file = directory.resolve(binary);
             try {
-                byte[] decrypted = maskedSeed != null
-                    ? decryptToBuffer(maskedSeed, libraryPath, targetPath, machine + "-" + platform) : null;
                 try (OutputStream output = Files.newOutputStream(file, java.nio.file.StandardOpenOption.CREATE_NEW,
                          java.nio.file.StandardOpenOption.WRITE)) {
-                    if (decrypted != null) {
+                    if (maskedSeed != null) {
+                        byte[] decrypted = decryptToBuffer(maskedSeed, libraryPath, targetPath, machine + "-" + platform);
                         try {
                             if (decrypted.length > MAX_LIBRARY_BYTES) throw new IOException("Native resource exceeds size limit");
                             output.write(decrypted);
                         } finally {
-                            // Zero the plaintext image the instant it is on disk: it must not survive on
-                            // the heap, where a dump of the running JVM could otherwise recover it.
                             Arrays.fill(decrypted, (byte) 0);
                         }
                     } else {
@@ -318,8 +315,7 @@ public final class NativeRuntime {
             throw new IOException("Native kernel integrity requires Linux and an absolute tool path");
         ProcessBuilder builder = new ProcessBuilder(tool, "enable", "--hash-alg=sha256", file.toString())
             .redirectErrorStream(true).redirectOutput(new File("/dev/null"));
-        // The kernel-integrity helper is a child of the application and has no need for the application's
-        // key; a new ProcessBuilder copies this process's environment, so remove it explicitly (P9).
+        // This standalone Java 8 template cannot depend on the CLI's process helpers.
         builder.environment().remove("NATIVE_OBFUSCATOR_KEY");
         Process process = builder.start();
         try {
@@ -377,13 +373,14 @@ public final class NativeRuntime {
     private static boolean loadInMemory(byte[] maskedSeed, String path, String target, String targetKey)
             throws IOException {
         byte[] loaderHash = loaderHash();
-        byte[] passphrase = passphraseMaterial();
         byte[] macTag = payloadMac(path);
         byte[] data;
         try (InputStream stream = library(path, target)) {
             data = drain(stream);
         }
+        byte[] passphrase = null;
         try {
+            passphrase = passphraseMaterial();
             // JNI export prefix of this (renamed) loader class, matching the payload's export names.
             String prefix = "Java_" + NativeRuntime.class.getName().replace("_", "_1").replace('.', '_') + "_";
             return inmemory0(data, maskedSeed, loaderHash, passphrase, macTag, targetKey, NativeRuntime.class, prefix);
@@ -399,14 +396,15 @@ public final class NativeRuntime {
     private static byte[] decryptToBuffer(byte[] maskedSeed, String path, String target, String targetKey)
             throws IOException {
         byte[] loaderHash = loaderHash();
-        byte[] passphrase = passphraseMaterial();
         byte[] macTag = payloadMac(path);
         byte[] data;
         try (InputStream stream = library(path, target)) {
             data = drain(stream);
         }
         java.nio.ByteBuffer out = java.nio.ByteBuffer.allocateDirect(data.length);
+        byte[] passphrase = null;
         try {
+            passphrase = passphraseMaterial();
             bootstrap0(data, maskedSeed, loaderHash, passphrase, macTag, targetKey, out);
             byte[] plaintext = new byte[data.length];
             out.get(plaintext);
@@ -490,22 +488,18 @@ public final class NativeRuntime {
         return hash ^ passphraseFold();                  // external secret, when the build bound one
     }
 
-    // Optional out-of-artifact secret (--native-key-password). Unlike the class name and the loader
-    // bytes, this is never stored in the jar: it is supplied at run time through the environment, so a
-    // reader who only has the artifact cannot reproduce the key. Absent (unset or empty), both the
-    // string keystream and the payload key fall back byte-for-byte to the self-contained derivation, so
-    // builds made without a passphrase are unchanged and nothing here runs for them. Supplied, it is
-    // folded identically on the build side; a wrong or missing phrase simply derives the wrong key and
-    // decryption fails closed. It raises the ceiling from "recoverable from the file" to "needs a secret
-    // the file does not contain"; it is not stored, verified or transmitted anywhere.
+    // The builder replaces this lookup with a null result for self-contained components.
     private static byte[] passphraseMaterial() {
         String phrase = System.getenv("NATIVE_OBFUSCATOR_KEY");
         if (phrase == null || phrase.isEmpty()) phrase = System.getProperty("nativeobfuscator.key", "");
-        if (phrase.isEmpty()) return null;
+        if (phrase.isEmpty()) throw new UnsatisfiedLinkError("Missing native passphrase");
+        byte[] bytes = phrase.getBytes(StandardCharsets.UTF_8);
         try {
-            return MessageDigest.getInstance("SHA-256").digest(phrase.getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.getInstance("SHA-256").digest(bytes);
         } catch (NoSuchAlgorithmException unavailable) {
-            return null;
+            throw new UnsatisfiedLinkError("SHA-256 unavailable for native passphrase");
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
         }
     }
 
@@ -514,9 +508,13 @@ public final class NativeRuntime {
     private static long passphraseFold() {
         byte[] material = passphraseMaterial();
         if (material == null) return 0L;
-        long fold = 0L;
-        for (int i = 0; i < material.length; i++) fold ^= (long) (material[i] & 0xff) << (8 * (i % 8));
-        return fold;
+        try {
+            long fold = 0L;
+            for (int i = 0; i < material.length; i++) fold ^= (long) (material[i] & 0xff) << (8 * (i % 8));
+            return fold;
+        } finally {
+            Arrays.fill(material, (byte) 0);
+        }
     }
 
     private static String decode(String hex) {

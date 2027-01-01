@@ -31,7 +31,7 @@ final class ConfigOptions {
         static Command parse(String name) {
             for (Command command : values())
                 if (command.name().toLowerCase(Locale.ROOT).replace('_', '-').equals(name)) return command;
-            throw new IllegalArgumentException("Unknown command " + name);
+            throw new IllegalArgumentException("Unknown command. See --help for supported commands.");
         }
 
         boolean build() {
@@ -52,7 +52,7 @@ final class ConfigOptions {
 
     private enum Scope {
         COVERAGE, BUILD, JVM, APPLICATION, CLASS_MAP, INPUT, OUTPUT, OUTPUT_DIRECTORY, STAGED, STATE, CLANG, DRY_RUN, CONFIRM,
-        ATTESTATION, CLEANUP, COMPARE_VM;
+        ATTESTATION, CLEANUP, COMPARE_VM, PACKAGE;
 
         boolean accepts(Command command) {
             return switch (this) {
@@ -61,7 +61,7 @@ final class ConfigOptions {
                 case JVM -> command != Command.STRIP_METADATA;
                 case APPLICATION, CLASS_MAP, INPUT -> true;
                 case OUTPUT -> command != Command.VERIFY && command != Command.VERIFY_JVM;
-                case OUTPUT_DIRECTORY -> command == Command.PROTECT;
+                case OUTPUT_DIRECTORY, PACKAGE -> command == Command.PROTECT;
                 case STAGED -> command == Command.VERIFY || command == Command.APPLY || command == Command.VERIFY_JVM;
                 case STATE -> command == Command.APPLY || command == Command.RESTORE;
                 case CLANG -> command.build() || command == Command.VERIFY || command == Command.APPLY;
@@ -91,20 +91,30 @@ final class ConfigOptions {
         }
     }
 
-    // Flags whose value is an out-of-artifact secret and must never appear in a default record rendering,
-    // a diagnostic or a report (P2). The option name itself stays visible so configuration stays legible.
     static final Set<String> CONFIDENTIAL_FLAGS = Set.of("--native-key-password");
 
     static boolean isConfidential(String flag) {
         return CONFIDENTIAL_FLAGS.contains(flag);
     }
 
-    record Value(String flag, String value) {
-        // Java records put every component in the default toString; for a confidential flag that would
-        // copy the passphrase into any log or test that prints the record. Redact the value, keep the name.
-        @Override
-        public String toString() {
-            return "Value[flag=" + flag + ", value=" + (isConfidential(flag) ? "<redacted>" : value) + "]";
+    // Exclude values from diagnostic serialization, including inside nested records.
+    static final class Value {
+        private final String flag;
+        private final transient String value;
+
+        Value(String flag, String value) {
+            this.flag = flag;
+            this.value = value;
+        }
+
+        String flag() { return flag; }
+        String value() { return value; }
+
+        @Override public String toString() {
+            if (isConfidential(flag)) return flag + "=<redacted>";
+            if (flag.equals("--native-optimization") && Set.of("speed", "size").contains(value))
+                return flag + "=" + value;
+            return flag;
         }
     }
 
@@ -112,9 +122,15 @@ final class ConfigOptions {
         Map<String, String> scalars() {
             var scalars = new HashMap<String, String>();
             for (Value value : values)
-                if (FLAGS.get(value.flag).kind != Kind.LIST)
+                if (FLAGS.get(value.flag).kind != Kind.LIST && !isConfidential(value.flag))
                     scalars.put(value.flag, value.value);
             return scalars;
+        }
+
+        String literalPassphrase() {
+            for (Value value : values)
+                if (value.flag.equals("--native-key-password")) return value.value;
+            return null;
         }
 
         Parsed coverage() {
@@ -162,12 +178,13 @@ final class ConfigOptions {
         options("native", Kind.SWITCH, Scope.COVERAGE, "native-vm-lazy-decrypt", "native-vm-rotate-dispatch",
             "native-vm-no-rotate-dispatch");
         value("native", Scope.BUILD, "zig", "managed-zig", "native-jobs", "native-optimization", "native-flow-seed",
-            "native-anti-debug-seed", "native-anti-vm-seed", "native-anti-dump-seed", "native-payload-seed",
-            "native-key-password", "native-key-password-env", "native-key-password-file",
+            "native-anti-debug-seed", "native-anti-vm-seed", "native-anti-dump-seed",
             "max-native-bytes", "native-timeout-seconds", "native-retries");
+        value("native", Scope.PACKAGE, "native-payload-seed", "native-key-password",
+            "native-key-password-env", "native-key-password-file");
+        options("native", Kind.SWITCH, Scope.PACKAGE, "native-key-password-stdin");
         options("native", Kind.LIST, Scope.BUILD, "native-target-optimization");
-        options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes", "insecure-no-passphrase",
-            "native-key-password-stdin");
+        options("native", Kind.SWITCH, Scope.BUILD, "emit-c", "report-native-sizes", "insecure-no-passphrase");
 
         value("llvm", Scope.CLANG, "clang");
         value("llvm", Scope.BUILD, "profile", "seed", "max-growth", "llvm-opt", "llvm-plugin", "llvm-passes");
@@ -194,6 +211,41 @@ final class ConfigOptions {
     }
 
     private ConfigOptions() {}
+
+    static IllegalArgumentException invalidOption(int index, String token, Set<String> allowed) {
+        int equals = token.indexOf('=');
+        String name = equals < 0 ? token : token.substring(0, equals);
+        if (!FLAGS.containsKey(name) && !name.equals("--config") && !allowed.contains(name))
+            return new IllegalArgumentException("Unrecognized argument at position " + index);
+        return new IllegalArgumentException("Invalid argument " + index + " for " + name
+            + (equals < 0 ? "" : " (use separate arguments)"));
+    }
+
+    static IllegalArgumentException missingValue(int index, String token, Set<String> allowed) {
+        return allowed.contains(token) ? new IllegalArgumentException("Missing value for " + token)
+            : invalidOption(index, token, allowed);
+    }
+
+    static void checkArgumentForms(String[] arguments) {
+        for (int i = 1; i < arguments.length; i++) {
+            String token = arguments[i];
+            if (arguments[0].equals("launch-verified") && token.equals("--")) break;
+            // Catch an attached value even when a preceding option would consume it as a path.
+            if (token.startsWith("--native-key-password") && token.indexOf('=') >= 0)
+                throw invalidOption(i, token, Set.of());
+        }
+    }
+
+    private static void requireScope(Option option, Command command, boolean fromFile) {
+        if (option.scope.accepts(command)) return;
+        if (option.scope == Scope.PACKAGE) {
+            String action = command.name().toLowerCase(Locale.ROOT);
+            throw new IllegalArgumentException(option.flag() + " is unsupported by " + action
+                + " because nothing in this build consumes it. Use protect with JAR output.");
+        }
+        throw new IllegalArgumentException("Unknown option " + option.flag() + " for "
+            + command.name().toLowerCase(Locale.ROOT).replace('_', '-') + (fromFile ? " (from --config)" : ""));
+    }
 
     private static void value(String section, Scope scope, String... names) {
         options(section, Kind.VALUE, scope, names);
@@ -238,6 +290,7 @@ final class ConfigOptions {
     }
 
     static Parsed parse(String[] arguments) throws IOException {
+        checkArgumentForms(arguments);
         Command command = Command.parse(arguments[0]);
         var cli = new ArrayList<Value>();
         var seen = new HashSet<Option>();
@@ -250,8 +303,8 @@ final class ConfigOptions {
                 continue;
             }
             Option option = FLAGS.get(flag);
-            if (option == null || !option.scope.accepts(command))
-                throw new IllegalArgumentException(rejected(flag, i));
+            if (option == null) throw invalidOption(i, flag, Set.of());
+            requireScope(option, command, false);
             if (!seen.add(option) && option.kind != Kind.LIST)
                 throw new IllegalArgumentException("Repeated option " + flag);
             if (option.kind == Kind.SWITCH) {
@@ -262,20 +315,25 @@ final class ConfigOptions {
             }
         }
 
-        if (configs.isEmpty()) return new Parsed(command, List.copyOf(cli), List.of());
+        Option literal = FLAGS.get("--native-key-password");
+        boolean hasLiteral = seen.contains(literal);
         var merged = new ArrayList<Value>();
         for (Path config : configs) {
             var layer = load(config);
+            if (layer.fields.contains(literal)) {
+                if (hasLiteral) throw new RepeatedOption(literal.flag());
+                hasLiteral = true;
+            }
             // Track fields that produce no CLI value so false and [] can clear an earlier setting.
             merged.removeIf(value -> layer.fields.contains(FLAGS.get(value.flag)));
             merged.addAll(layer.values);
         }
         merged.removeIf(value -> seen.contains(FLAGS.get(value.flag)));
-        for (Value value : merged)
-            if (!FLAGS.get(value.flag).scope.accepts(command))
-                throw new IllegalArgumentException("Unknown option " + value.flag + " for "
-                    + arguments[0] + " (from --config)");
+        for (Value value : merged) requireScope(FLAGS.get(value.flag), command, true);
         merged.addAll(cli);
+        long sources = merged.stream().filter(value -> value.flag.startsWith("--native-key-password")).count();
+        if (sources > 1)
+            throw new IllegalArgumentException("Choose a single build key source. Supply only one passphrase input.");
         return new Parsed(command, List.copyOf(merged), List.copyOf(configs));
     }
 
@@ -289,22 +347,6 @@ final class ConfigOptions {
                     || Files.exists(output) && Files.exists(config) && Files.isSameFile(output, config))
                 throw new IllegalArgumentException("Output must not replace the configuration file: " + config);
         }
-    }
-
-    // Format a usage error for a rejected command-line token without echoing an attached value or any
-    // untrusted suffix (P8). A value attached with '=' (e.g. --native-key-password=secret) must never
-    // reach the message. When the name part is a recognized option, name it; otherwise report only the
-    // 1-based argument position. Callers keep the exit status for a usage error unchanged.
-    private static String rejected(String token, int position) {
-        int equals = token.indexOf('=');
-        String name = equals < 0 ? token : token.substring(0, equals);
-        Option option = FLAGS.get(name);
-        if (option != null)
-            return equals < 0
-                ? "Unknown option " + option.flag() + " for this command (argument " + position + ")"
-                : "Option " + option.flag() + " takes its value as a separate argument, not with '=' (argument "
-                    + position + ")";
-        return "Unrecognized argument at position " + position;
     }
 
     private record Layer(Set<Option> fields, List<Value> values) {}

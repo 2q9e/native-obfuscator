@@ -35,9 +35,10 @@ public final class PrivateFindingsTest {
         var ordinary = new ConfigOptions.Value("--native-optimization", "speed");
         check(ordinary.toString().contains("speed"), "Value.toString redacted a non-confidential value");
 
-        var config = configWithKey(MARKER);
-        check(!config.toString().contains(MARKER), "Config.toString leaked the passphrase");
-        check(config.toString().contains("<redacted>"), "Config.toString did not mark the passphrase redacted");
+        try (var config = configWithKey(MARKER)) {
+            check(!config.toString().contains(MARKER), "Config.toString leaked the passphrase");
+            check(config.toString().contains("<redacted>"), "Config.toString did not mark the passphrase redacted");
+        }
         check(configWithKey(null).toString().contains("nativeKeyPassword=unset"),
             "Config.toString should report an unset key");
     }
@@ -53,7 +54,10 @@ public final class PrivateFindingsTest {
         check(first.getOpcode() == ACONST_NULL && first.getNext().getOpcode() == ARETURN,
             "neutered passphraseMaterial should return null");
 
-        MethodNode keyed = passphraseMaterial(Protector.runtime(loader, MARKER));
+        MethodNode keyed;
+        try (var input = BuildPassphrase.fromLiteral(MARKER)) {
+            keyed = passphraseMaterial(Protector.runtime(loader, input.material()));
+        }
         check(realInstructions(keyed) > 2, "a passphrase-bound loader must keep its environment lookup");
     }
 
@@ -138,7 +142,7 @@ public final class PrivateFindingsTest {
     private static String usageError(String[] arguments) {
         try {
             ConfigOptions.parse(arguments);
-            throw new AssertionError("expected a usage error for " + String.join(" ", arguments));
+            throw new AssertionError("expected a usage error");
         } catch (IllegalArgumentException expected) {
             return String.valueOf(expected.getMessage());
         } catch (Exception other) {
@@ -149,7 +153,7 @@ public final class PrivateFindingsTest {
     private static String resolveError(String[] arguments) {
         try {
             ProtectionOptions.resolve(ConfigOptions.parse(arguments));
-            throw new AssertionError("expected a rejection for " + String.join(" ", arguments));
+            throw new AssertionError("expected a rejection");
         } catch (IllegalArgumentException expected) {
             return String.valueOf(expected.getMessage());
         } catch (Exception other) {
@@ -165,7 +169,7 @@ public final class PrivateFindingsTest {
             "-O2", Map.of(), false, null, null, null, null, false, dev.nativeobfuscator.translate.IntegerVm.Mode.STACK,
             false, 100, null, false, false, false, VmRouting.ALL, false, false,
             dev.nativeobfuscator.translate.CustomIntrinsics.EMPTY, false, ApplicationProfile.JAVA, null, null, null,
-            777L, key);
+            777L, BuildPassphrase.fromLiteral(key));
     }
 
     private static void check(boolean condition, String message) {

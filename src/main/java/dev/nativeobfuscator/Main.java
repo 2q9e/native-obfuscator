@@ -21,7 +21,7 @@ public final class Main {
         System.exit(run(arguments));
     }
 
-    private static int run(String[] arguments) {
+    static int run(String[] arguments) {
         if (arguments.length == 1 && arguments[0].equals("--version")) {
             String version = Main.class.getPackage().getImplementationVersion();
             System.out.println("native-obfuscator " + (version == null ? "0.0.0-dev" : version));
@@ -93,9 +93,13 @@ public final class Main {
                 --native-anti-debug-seed UINT64  Abort converted method entries when a debugger is attached.
                 --native-anti-vm-seed UINT64  Also abort when running under a virtual machine (requires --native-anti-debug-seed).
                 --native-anti-dump-seed UINT64  Harden the native library against memory dumping (requires --native-anti-debug-seed).
-                --native-payload-seed UINT64  Store the compiled native library encrypted at rest; the loader decrypts it in memory on load.
-                --native-key-password TEXT  Bind the string and payload keys to a passphrase supplied at run time via the NATIVE_OBFUSCATOR_KEY environment variable (or -Dnativeobfuscator.key), never stored in the JAR. The secret lives outside the artifact, so the keys cannot be reproduced from the file alone; the phrase must be present at launch or decryption fails. Without it, at-rest encryption has no out-of-artifact key: the build still proceeds but prints a loud warning.
-                --insecure-no-passphrase  Acknowledge an obfuscation-only build (--native-payload-seed or --native-string-seed with no --native-key-password) and silence the keyless at-rest warning. The at-rest key is reproducible from the JAR. Omit it and the build still succeeds, printing the warning.
+                --native-payload-seed UINT64  Store encrypted native libraries in one protect --output archive. Staging and per-target archive operations require plain images.
+                --native-key-password-stdin  Read a UTF-8 passphrase from a pipe. Choose one input for protect only.
+                --native-key-password-env NAME  Read the passphrase from the named environment variable.
+                --native-key-password-file PATH Read the passphrase from a dedicated UTF-8 file.
+                At launch, supply the value through NATIVE_OBFUSCATOR_KEY or nativeobfuscator.key.
+                --native-key-password TEXT   Legacy literal input for protect. Prefer --native-key-password-stdin to keep values out of arguments and settings.
+                --insecure-no-passphrase  Acknowledge an obfuscation-only build (a native payload or string seed without external input) and silence the keyless at-rest warning. The at-rest key is reproducible from the JAR. Omit it and the build still succeeds, printing the warning.
                 --native-vm-seed UINT64    Virtualize eligible selected methods.
                 --native-vm-mode MODE      stack (default), register, or dual.
                 --native-vm-lazy-decrypt    Encrypt VM words and decode only the current instruction chunk.
@@ -174,6 +178,7 @@ public final class Main {
             return arguments.length == 0 ? 2 : 0;
         }
         try {
+            ConfigOptions.checkArgumentForms(arguments);
             if (arguments[0].equals("--help-config")) {
                 if (arguments.length > 2) throw new IllegalArgumentException("Usage: --help-config [COMMAND]");
                 System.out.print(ConfigOptions.help(arguments.length == 1 ? null : ConfigOptions.Command.parse(arguments[1])));
@@ -253,18 +258,19 @@ public final class Main {
                 System.out.println(gson.toJson(result));
                 return 0;
             }
-            var config = ProtectionOptions.resolve(parsed);
-            if (parsed.scalars().containsKey("--output-directory")) {
-                var archiveSet = TargetArchives.buildSet(config.output(),
-                    combined -> runProtection(config.withOutput(combined), gson, decision -> {}));
-                System.out.println(gson.toJson(Map.of("status", "packaged", "combined", archiveSet.combined().toString(),
-                    "targets", targetPaths(archiveSet.targets()), "generatedMethods", archiveSet.generatedMethods())));
-                System.err.println("Generated methods: " + archiveSet.generatedMethods());
+            try (var config = ProtectionOptions.resolve(parsed)) {
+                if (parsed.scalars().containsKey("--output-directory")) {
+                    var archiveSet = TargetArchives.buildSet(config.output(),
+                        combined -> runProtection(config.withOutput(combined), gson, decision -> {}));
+                    System.out.println(gson.toJson(Map.of("status", "packaged", "combined", archiveSet.combined().toString(),
+                        "targets", targetPaths(archiveSet.targets()), "generatedMethods", archiveSet.generatedMethods())));
+                    System.err.println("Generated methods: " + archiveSet.generatedMethods());
+                    return 0;
+                }
+                int count = runProtection(config, gson, decision -> {});
+                System.err.println((config.analyze() ? "Eligible" : "Generated") + " methods: " + count);
                 return 0;
             }
-            int count = runProtection(config, gson, decision -> {});
-            System.err.println((config.analyze() ? "Eligible" : "Generated") + " methods: " + count);
-            return 0;
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
             return 2;
@@ -297,9 +303,14 @@ public final class Main {
         while (separator < arguments.length && !arguments[separator].equals("--")) separator++;
         var attestations = new ArrayList<Path>();
         var publicKeys = new ArrayList<Path>();
+        var allowed = Set.of("--input", "--manifest", "--expected-sha256", "--integrity-interval-seconds",
+            "--signature-threshold", "--minimum-sequence", "--jar-publisher-sha256", "--integrity-report",
+            "--kernel-integrity-tool", "--snapshot-directory", "--release-state-directory");
         var remaining = new ArrayList<>(List.of(arguments[0]));
         for (int i = 1; i < separator; i += 2) {
             String option = arguments[i];
+            boolean repeatable = option.equals("--attestation") || option.equals("--public-key");
+            if (!repeatable && !allowed.contains(option)) throw ConfigOptions.invalidOption(i, option, allowed);
             if (i + 1 == separator) throw new IllegalArgumentException("Missing value for " + option);
             String value = arguments[i + 1];
             switch (option) {
@@ -308,10 +319,7 @@ public final class Main {
                 default -> remaining.addAll(List.of(option, value));
             }
         }
-        var options = fileOptions(remaining.toArray(String[]::new),
-            Set.of("--input", "--manifest", "--expected-sha256", "--integrity-interval-seconds",
-                "--signature-threshold", "--minimum-sequence", "--jar-publisher-sha256", "--integrity-report",
-                "--kernel-integrity-tool", "--snapshot-directory", "--release-state-directory"));
+        var options = fileOptions(remaining.toArray(String[]::new), allowed);
         if (attestations.isEmpty() || publicKeys.isEmpty())
             throw new IllegalArgumentException("Required options --attestation and --public-key");
         int threshold = 1;
@@ -351,10 +359,12 @@ public final class Main {
 
     private static int runNativeRepack(String[] arguments, Gson gson) throws IOException {
         var libraries = new java.util.EnumMap<NativeTarget, Path>(NativeTarget.class);
+        var allowed = Set.of("--input", "--output", "--library");
         var remaining = new ArrayList<>(List.of(arguments[0]));
         for (int index = 1; index < arguments.length; index += 2) {
             String option = arguments[index];
-            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            if (!allowed.contains(option)) throw ConfigOptions.invalidOption(index, option, allowed);
+            if (index + 1 == arguments.length) throw ConfigOptions.missingValue(index, option, allowed);
             String value = arguments[index + 1];
             if (!option.equals("--library")) {
                 remaining.addAll(List.of(option, value));
@@ -395,18 +405,20 @@ public final class Main {
 
     private static int runReleaseManifest(String[] arguments, Gson gson) throws IOException {
         boolean verify = arguments[0].equals("verify-release-manifest");
+        var allowed = Set.of("--artifact", verify ? "--manifest" : "--sequence");
         var artifacts = new ArrayList<Path>();
         Path manifest = null;
         Long sequence = null;
         for (int index = 1; index < arguments.length; index += 2) {
             String option = arguments[index];
-            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            if (index + 1 == arguments.length) throw ConfigOptions.missingValue(index, option, allowed);
             String value = arguments[index + 1];
             if (option.equals("--artifact")) artifacts.add(Path.of(value).toAbsolutePath().normalize());
             else if (verify && option.equals("--manifest") && manifest == null)
                 manifest = Path.of(value).toAbsolutePath().normalize();
             else if (!verify && option.equals("--sequence") && sequence == null) sequence = ReleaseManifest.sequence(value);
-            else throw new IllegalArgumentException("Unexpected option " + option);
+            else if (allowed.contains(option)) throw new IllegalArgumentException("Repeated option " + option);
+            else throw ConfigOptions.invalidOption(index, option, allowed);
         }
         if (verify) {
             if (manifest == null) throw new IllegalArgumentException("Required option --manifest");
@@ -419,6 +431,7 @@ public final class Main {
     }
 
     private static int runClassMapPlan(String[] arguments) throws IOException {
+        var allowed = Set.of("--include", "--input", "--seed", "--style", "--application-profile");
         var options = new HashMap<String, String>();
         var includes = new ArrayList<Pattern>();
         boolean relocatePackages = false;
@@ -429,7 +442,7 @@ public final class Main {
                 relocatePackages = true;
                 continue;
             }
-            if (index + 1 == arguments.length) throw new IllegalArgumentException("Missing value for " + option);
+            if (index + 1 == arguments.length) throw ConfigOptions.missingValue(index, option, allowed);
             String value = arguments[++index];
             switch (option) {
                 case "--include" -> includes.add(ConfigOptions.glob(value));
@@ -437,7 +450,7 @@ public final class Main {
                     if (options.putIfAbsent(option, value) != null)
                         throw new IllegalArgumentException("Repeated option " + option);
                 }
-                default -> throw new IllegalArgumentException("Unknown option " + option);
+                default -> throw ConfigOptions.invalidOption(index - 1, option, allowed);
             }
         }
         Long seed = ConfigOptions.unsignedOption(options, "--seed");
@@ -492,14 +505,7 @@ public final class Main {
                 if (options.putIfAbsent(key, "true") != null)
                     throw new IllegalArgumentException("Repeated option " + key);
             } else {
-                if (!allowed.contains(key)) {
-                    // Never echo a rejected token or a value attached with '=' into the error (P8).
-                    int equals = key.indexOf('=');
-                    String name = equals < 0 ? key : key.substring(0, equals);
-                    throw new IllegalArgumentException(allowed.contains(name)
-                        ? "Option " + name + " takes its value as a separate argument (argument " + i + ")"
-                        : "Unrecognized argument at position " + i);
-                }
+                if (!allowed.contains(key)) throw ConfigOptions.invalidOption(i, key, allowed);
                 if (++i == arguments.length || options.putIfAbsent(key, arguments[i]) != null)
                     throw new IllegalArgumentException("Expected one value for " + key);
             }

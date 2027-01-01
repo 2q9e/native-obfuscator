@@ -20,7 +20,6 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +69,7 @@ final class TargetArchives {
             changed = true;
             libraries.put(target, binary);
             String path = original.root() + libraryPath(target);
-            outputEntries.put(path + CHECKSUM, checksum(binary));
+            outputEntries.put(path + CHECKSUM, NativePayloadFormat.imageChecksum(binary));
             if (!original.bundled()) outputEntries.put(path, binary);
         }
         if (changed && original.bundled()) outputEntries.put(original.root() + NativeBundle.NAME, NativeBundle.write(libraries));
@@ -251,6 +250,7 @@ final class TargetArchives {
     private static Payloads inspect(Map<String, byte[]> entries) throws IOException {
         var archiveLayout = ApplicationArchives.nativeLayout(entries.keySet());
         entries = archiveLayout.application(entries);
+        NativePayloadFormat.requireImages(entries.keySet());
         var runtime = requireRuntime(entries, ModuleArchives.layout(entries));
         String root = RESOURCE_ROOT + runtime.id() + "/";
         String loader = runtime.loader();
@@ -277,7 +277,8 @@ final class TargetArchives {
             if (library == null && recorded == null) continue;
             if (library == null || recorded == null)
                 throw new IOException("Native library or its SHA-256 sidecar is missing for " + target.key);
-            if (!Arrays.equals(checksum(library), recorded)) throw new IOException("Native library checksum mismatch for " + target.key);
+            if (!Arrays.equals(NativePayloadFormat.imageChecksum(library), recorded))
+                throw new IOException("Native library checksum mismatch for " + target.key);
             libraries.put(target, library);
             if (!bundled) payloadEntries.add(path);
             payloadEntries.add(path + CHECKSUM);
@@ -297,10 +298,6 @@ final class TargetArchives {
         var physicalEntries = new HashSet<String>();
         payloadEntries.forEach(entry -> physicalEntries.add(archiveLayout.path(entry)));
         return new Payloads(archiveLayout.path(root), archiveLayout.suffix(), bundled, libraries, physicalEntries, requirements);
-    }
-
-    private static byte[] checksum(byte[] library) {
-        return HexFormat.of().formatHex(Archive.sha256().digest(library)).getBytes(StandardCharsets.US_ASCII);
     }
 
     private static void verifyLibrary(byte[] library, NativeTarget target, LibraryRequirements requirements) throws IOException {

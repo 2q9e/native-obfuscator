@@ -61,23 +61,20 @@ final class Protector {
                   boolean outlineConstructors, boolean pinDefaultSerialUid, CustomIntrinsics intrinsics,
                   boolean minecraftKeepEntrypoints,
                   ApplicationProfile applicationProfile, Long nativeAntiDebugSeed, Long nativeAntiVmSeed,
-                  Long nativeAntiDumpSeed, Long nativePayloadSeed, String nativeKeyPassword) {
+                  Long nativeAntiDumpSeed, Long nativePayloadSeed, BuildPassphrase passphrase) implements AutoCloseable {
         Config {
             hierarchyJars = List.copyOf(hierarchyJars);
             classPaths = Map.copyOf(classPaths);
             targetOptimization = Map.copyOf(targetOptimization);
         }
 
-        // The default record toString would print every component, including the out-of-artifact
-        // nativeKeyPassword. Render an allowlisted subset of useful, non-confidential option names and
-        // never the passphrase itself, only whether one is bound (P2).
         @Override
         public String toString() {
             return "Config[input=" + input + ", output=" + output + ", targets=" + targets
                 + ", analyze=" + analyze + ", emitC=" + emitC + ", nativeBundle=" + nativeBundle
                 + ", applicationProfile=" + applicationProfile
                 + ", nativePayloadSeed=" + (nativePayloadSeed == null ? "unset" : "set")
-                + ", nativeKeyPassword=" + (nativeKeyPassword == null ? "unset" : "<redacted>") + "]";
+                + ", nativeKeyPassword=" + (passphrase == null ? "unset" : "<redacted>") + "]";
         }
 
         Config(Path input, Path output, List<Pattern> includes, List<Pattern> excludes,
@@ -94,6 +91,10 @@ final class Protector {
                 CustomIntrinsics.EMPTY, false, ApplicationProfile.JAVA, null, null, null, null, null);
         }
 
+        @Override public void close() {
+            if (passphrase != null) passphrase.close();
+        }
+
         Config withOutput(Path replacement) {
             return new Config(input, replacement, includes, excludes, targets, zig, skipUnsupported, analyze,
                 emitC, clang, llvmOpt, llvmPlugin, llvmPasses, maxGrowth, markers, markerSeed, paddingCount,
@@ -103,7 +104,7 @@ final class Protector {
                 maxJvmBridgeInstructions, nativeVmSeed, requireLlvmChange, nativeVmMode, nativeVmFallback, nativeVmRatio,
                 nativeVmRegisterRatio, nativeVmLazyDecrypt, nativeVmRotateDispatch, customDynamic, nativeVmRouting, outlineConstructors,
                 pinDefaultSerialUid, intrinsics, minecraftKeepEntrypoints, applicationProfile, nativeAntiDebugSeed, nativeAntiVmSeed,
-                nativeAntiDumpSeed, nativePayloadSeed, nativeKeyPassword);
+                nativeAntiDumpSeed, nativePayloadSeed, passphrase);
         }
 
         byte[] intrinsicPolicy() {
@@ -547,7 +548,9 @@ final class Protector {
             files.putAll(outputs);
             files.putAll(registrationResources);
             if (maskRegistration) files.put(sharePath, stringShare);
-            files.put(loader + ".class", analysisPlan == null ? runtime(loader, config.nativeKeyPassword) : AnalysisRuntime.loader(loader));
+            byte[] material = config.passphrase == null ? null : config.passphrase.material();
+            files.put(loader + ".class", analysisPlan == null ? runtime(loader, material)
+                : AnalysisRuntime.loader(loader, material != null));
             if (analysisPlan != null) {
                 files.put(manifestClass, AnalysisRuntime.manifest(loader));
                 analysisResources.forEach((path, data) -> files.put(RESOURCE + id + "/" + path, data));
@@ -581,7 +584,8 @@ final class Protector {
             // Bind the payload key to the loader's own (stripped, as-shipped) class bytes: patching the
             // loader to dump the image or skip a check changes this hash, so the key derives wrong and
             // the payload decrypts to garbage rather than the real library.
-            byte[] payloadLoaderHash = config.nativePayloadSeed != null
+            boolean encrypted = NativePayloadFormat.forBuild(config.nativePayloadSeed) == NativePayloadFormat.ENCRYPTED_V1;
+            byte[] payloadLoaderHash = encrypted
                 ? Archive.sha256().digest(packaged.get(loader + ".class")) : null;
             for (var result : buildTargets(workspace, c, config, selectedSymbols)) {
                 var target = result.target();
@@ -625,27 +629,26 @@ final class Protector {
                 }
                 String base = RESOURCE + id + "/" + target.key + "/" + target.file;
                 // The checksum covers the plaintext image; the loader verifies it after decrypting.
-                byte[] checksum = HexFormat.of().formatHex(Archive.sha256().digest(binary))
-                    .getBytes(StandardCharsets.US_ASCII);
-                byte[] stored = config.nativePayloadSeed != null
-                    ? PayloadCipher.encrypt(config.nativePayloadSeed, payloadLoaderHash, target.key,
-                        LoaderObfuscation.passphraseMaterial(config.nativeKeyPassword), binary) : binary;
+                byte[] checksum = NativePayloadFormat.imageChecksum(binary);
+                byte[] stored = encrypted
+                    ? PayloadCipher.encrypt(config.nativePayloadSeed, payloadLoaderHash, target.key, material, binary)
+                    : binary;
                 if (config.nativeBundle) bundled.put(target, stored);
                 else packaged.put(base, stored);
                 packaged.put(base + ".sha256", checksum);
-                if (config.nativePayloadSeed != null) {
+                if (encrypted) {
                     // The unencrypted bootstrap stub derives the key and decrypts the payload in native
                     // code, so that logic has no readable-bytecode form to replay; it authenticates the
                     // ciphertext (encrypt-then-MAC) before decrypting. Shipped in clear beside the payload.
                     packaged.put(base + ".mac", BootstrapStub.macTag(config.nativePayloadSeed, payloadLoaderHash,
-                        target.key, LoaderObfuscation.passphraseMaterial(config.nativeKeyPassword), stored));
+                        target.key, material, stored));
                     packaged.put(RESOURCE + id + "/" + target.key + "/" + BootstrapStub.binary(target),
                         target.compileBootstrap(workspace, config, loader,
                             NativeTarget.remainingBudget(config.nativeLimits().retries(), build.retriesUsed())));
                 }
             }
             if (config.nativeBundle) packaged.put(RESOURCE + id + "/" + NativeBundle.NAME, NativeBundle.write(bundled));
-            if (config.nativePayloadSeed != null)
+            if (encrypted)
                 packaged.put(RESOURCE + id + "/" + PayloadCipher.seedResourceName(id),
                     PayloadCipher.seedResource(config.nativePayloadSeed, payloadLoaderHash));
             if (config.markers > 0) {
@@ -1253,7 +1256,7 @@ final class Protector {
         return rewrite(node, loader, index, bindings, serialization);
     }
 
-    static byte[] runtime(String loader, String passphrase) throws IOException {
+    static byte[] runtime(String loader, byte[] passphrase) throws IOException {
         try (InputStream input = NativeRuntime.class.getResourceAsStream("/" + RUNTIME + ".class")) {
             if (input == null) throw new IOException("Tool JAR is missing its runtime class");
             var writer = new ClassWriter(0);
