@@ -43,6 +43,7 @@ record KernelSnapshot(Path tool) {
             String upper = key.toUpperCase(Locale.ROOT);
             return upper.startsWith("LD_") || upper.startsWith("DYLD_");
         });
+        Subprocesses.withoutApplicationCredentials(builder);
         if (!capture) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         Process process = builder.start();
         try {

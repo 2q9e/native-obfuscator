@@ -616,6 +616,10 @@ final class Workflow {
             || !stagedHash.equals(verifiedSha256))
             throw new IOException("Staged JAR changed after verification");
         String priorHash = existed ? sha256(release) : "";
+        // Record the previous release's access policy separately from the backup's restricted storage (P10):
+        // a restore copies the owner-only backup into place, so without this the restored file would inherit
+        // the backup's narrow mode and a service running as a different identity could lose read access.
+        String priorPosix = existed ? capturePosix(release) : "";
         String backupName = existed ? "backup-" + UUID.randomUUID() + ".jar" : "";
         if (existed) {
             Path backup = state.resolve(backupName);
@@ -634,6 +638,7 @@ final class Workflow {
         record.setProperty("stagedSha256", stagedHash);
         record.setProperty("previousExists", Boolean.toString(existed));
         record.setProperty("previousSha256", priorHash);
+        record.setProperty("previousPosix", priorPosix);
         record.setProperty("backup", backupName);
         record.setProperty("status", "prepared");
         boolean prepared = false;
@@ -753,6 +758,10 @@ final class Workflow {
                 if (!sha256(temporary).equals(previousHash))
                     throw new IOException("Promotion backup changed while restoring");
                 atomicMove(temporary, release);
+                // Reapply the previous release's recorded access policy; the bytes came from the owner-only
+                // backup, so its mode must not become the restored file's mode (P10). Older records without
+                // this field and non-POSIX filesystems are left untouched rather than broadened.
+                reapplyPosix(release, record.getProperty("previousPosix", ""));
             } finally {
                 Files.deleteIfExists(temporary);
             }
@@ -928,6 +937,28 @@ final class Workflow {
                 PosixFilePermissions.fromString(directory ? "rwx------" : "rw-------"));
         } catch (UnsupportedOperationException ignored) {
             // Non-POSIX filesystems enforce their native permission model.
+        }
+    }
+
+    // Capture the POSIX access policy of an existing release as an "rwxrwxrwx"-style string, or "" when the
+    // filesystem has no POSIX model (e.g. Windows), so a later restore can reproduce it independently of the
+    // backup's restricted storage mode (P10).
+    private static String capturePosix(Path path) {
+        try {
+            return PosixFilePermissions.toString(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS));
+        } catch (UnsupportedOperationException | IOException noPosix) {
+            return "";
+        }
+    }
+
+    // Reapply a recorded POSIX access policy to the restored release. A missing record (older promotions) or a
+    // non-POSIX filesystem leaves the file untouched; access is never broadened on malformed or absent metadata.
+    private static void reapplyPosix(Path path, String spec) {
+        if (spec == null || spec.isEmpty()) return;
+        try {
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(spec));
+        } catch (IllegalArgumentException | UnsupportedOperationException | IOException ignored) {
+            // Malformed metadata, a non-POSIX filesystem, or a vanished target: leave the native model in charge.
         }
     }
 

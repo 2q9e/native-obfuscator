@@ -651,6 +651,8 @@ enum NativeTarget {
 
     private static void execute(ProcessBuilder builder, String stage, int timeout)
             throws IOException, InterruptedException {
+        // Toolchain helpers must not inherit the application's key (P9); this is the single start point.
+        Subprocesses.withoutApplicationCredentials(builder);
         Process compiler;
         try {
             compiler = builder.start();

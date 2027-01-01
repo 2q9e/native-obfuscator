@@ -2,3 +2,12 @@
 /build/
 /.references/
 /.tooling/
+/.claude/
+
+# JVM fatal-error reports and dumps must never be committed (they embed VM
+# arguments, environment details and local paths). See the private P7 finding.
+hs_err_pid*.log
+replay_pid*.log
+*.hprof
+core
+core.*

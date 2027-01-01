@@ -296,14 +296,22 @@ final class ArtifactAttestation {
     }
 
     private static byte[] readPem(Path path, String label) throws IOException {
-        String pem = new String(readSmall(path, PEM_LIMIT), StandardCharsets.US_ASCII).strip();
-        var envelope = Pattern.compile("-----BEGIN " + label + "-----\\r?\\n"
-            + "([A-Za-z0-9+/=\\r\\n]+)\\r?\\n-----END " + label + "-----").matcher(pem);
-        if (!envelope.matches()) throw new IOException("Expected an unencrypted Ed25519 " + label + " PEM file");
+        byte[] raw = readSmall(path, PEM_LIMIT);
         try {
-            return decodeBase64(envelope.group(1).replace("\r", "").replace("\n", ""));
-        } catch (IllegalArgumentException failure) {
-            throw new IOException("Invalid Base64 in " + label + " PEM file", failure);
+            String pem = new String(raw, StandardCharsets.US_ASCII).strip();
+            var envelope = Pattern.compile("-----BEGIN " + label + "-----\\r?\\n"
+                + "([A-Za-z0-9+/=\\r\\n]+)\\r?\\n-----END " + label + "-----").matcher(pem);
+            if (!envelope.matches()) throw new IOException("Expected an unencrypted Ed25519 " + label + " PEM file");
+            try {
+                return decodeBase64(envelope.group(1).replace("\r", "").replace("\n", ""));
+            } catch (IllegalArgumentException failure) {
+                throw new IOException("Invalid Base64 in " + label + " PEM file", failure);
+            }
+        } finally {
+            // Clear the owned buffer that held the key bytes. Immutable String copies made while parsing
+            // cannot be wiped and provider-held copies are separate, but the raw buffer is not left around
+            // longer than needed (P6, best-effort).
+            Arrays.fill(raw, (byte) 0);
         }
     }
 

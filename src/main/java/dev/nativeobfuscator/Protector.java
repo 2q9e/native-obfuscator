@@ -68,6 +68,18 @@ final class Protector {
             targetOptimization = Map.copyOf(targetOptimization);
         }
 
+        // The default record toString would print every component, including the out-of-artifact
+        // nativeKeyPassword. Render an allowlisted subset of useful, non-confidential option names and
+        // never the passphrase itself, only whether one is bound (P2).
+        @Override
+        public String toString() {
+            return "Config[input=" + input + ", output=" + output + ", targets=" + targets
+                + ", analyze=" + analyze + ", emitC=" + emitC + ", nativeBundle=" + nativeBundle
+                + ", applicationProfile=" + applicationProfile
+                + ", nativePayloadSeed=" + (nativePayloadSeed == null ? "unset" : "set")
+                + ", nativeKeyPassword=" + (nativeKeyPassword == null ? "unset" : "<redacted>") + "]";
+        }
+
         Config(Path input, Path output, List<Pattern> includes, List<Pattern> excludes,
                List<NativeTarget> targets, String zig, boolean skipUnsupported, boolean analyze,
                boolean emitC, String clang, String llvmOpt, Path llvmPlugin, String llvmPasses,

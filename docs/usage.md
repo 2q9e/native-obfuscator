@@ -540,9 +540,24 @@ limited to 1 MiB and must omit document type declarations.
   environment, so a dynamic attacker who can read that environment, or dump the process
   after launch, still reaches the plaintext; and it is the operator's job to keep the
   phrase off the command line and out of logs. Leaving it unset reproduces the earlier
-  self-contained build byte for byte. The staged `verify`/`apply` path does not yet
-  take the passphrase, so it reports a mismatch on a passphrase-bound build. JSON key is
-  `nativeKeyPassword` (prefer passing it per-invocation over storing it in a config file).
+  self-contained build byte for byte. JSON key is `nativeKeyPassword`.
+
+  Because `verify`/`apply` validate the plaintext native image and cannot reproduce an
+  out-of-artifact secret, `harden` refuses a passphrase-bound or `--native-payload-seed`
+  build up front (and `--output-directory` refuses an encrypted payload); build these with
+  plain `protect` and attest/verify the finished artifact separately.
+
+  **Supplying the build key without putting it in argv or a saved config.** Passing the
+  phrase as `--native-key-password <phrase>` places it in the process command line and in
+  any config file that stores it. Prefer one of these out-of-band channels instead (choose
+  exactly one; mixing sources is refused, and a requested source that yields nothing is an
+  error rather than a silent keyless build):
+  - `--native-key-password-env NAME` (JSON `nativeKeyPasswordEnv`) reads the phrase from the
+    named environment variable.
+  - `--native-key-password-file PATH` (JSON `nativeKeyPasswordFile`) reads the first line of
+    a file (UTF-8, trailing newline stripped).
+  - `--native-key-password-stdin` (JSON `nativeKeyPasswordStdin`) reads the first line from
+    standard input, e.g. `printf '%s' "$PHRASE" | native-obfuscator protect ... --native-key-password-stdin`.
 - **Keyless at-rest encryption warns loudly.** Because `--native-key-password`
   is the only input that puts a secret outside the artifact, a build that sets
   `--native-payload-seed` or `--native-string-seed` *without* it has a key fully

@@ -166,6 +166,7 @@ final class AnalysisNativeEvidence {
         command.add(image.toString());
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("LC_ALL", "C");
+        Subprocesses.withoutApplicationCredentials(builder);  // disassembly helper, not the application (P9)
         Process process;
         try {
             process = builder.start();
