@@ -333,22 +333,13 @@ final class TargetArchives {
     }
 
     private static RuntimeEntry requireRuntime(Map<String, byte[]> entries, ModuleArchives.Layout module) throws IOException {
-        RuntimeEntry runtime = null;
-        for (String name : entries.keySet()) {
-            var match = ModuleArchives.RUNTIME_CLASS.matcher(name);
-            if (!match.matches()) continue;
-            String id = match.group(1);
-            // A class sharing the Runtime<hash> simple name in another package cannot be the generated
-            // loader (which lives in its per-build package), so treat it as an ordinary application class
-            // rather than a second or misplaced runtime (#15).
-            if (!module.isGeneratedLoader(name, id)) continue;
-            if (runtime != null) throw new IOException("Input JAR contains multiple generated native runtimes");
-            String loader = name.substring(0, name.length() - ".class".length());
-            requireClassName(entries.get(name), loader);
-            runtime = new RuntimeEntry(id, loader);
-        }
-        if (runtime == null) throw new IOException("Input JAR has no generated native runtime");
-        return runtime;
+        Set<String> ids = module.runtimeIds(entries.keySet(), Set.of());
+        if (ids.isEmpty()) throw new IOException("Input JAR has no generated native runtime");
+        if (ids.size() != 1) throw new IOException("Input JAR contains multiple generated native runtimes");
+        String id = ids.iterator().next();
+        String loader = module.loader(id);
+        requireClassName(entries.get(loader + ".class"), loader);
+        return new RuntimeEntry(id, loader);
     }
 
     private static void requireClassName(byte[] contents, String name) throws IOException {

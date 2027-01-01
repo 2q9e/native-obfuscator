@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -14,9 +15,30 @@ import org.objectweb.asm.Opcodes;
 public final class ArchiveContractsTest {
     public static void main(String[] args) throws Exception {
         watermarks();
+        runtimeInventory();
         manifestHeaders();
         multiRelease();
         jsonReferences();
+    }
+
+    private static void runtimeInventory() {
+        String one = "Runtime" + "0".repeat(32);
+        String two = "Runtime" + "1".repeat(32);
+        for (boolean named : List.of(false, true)) {
+            var module = new ModuleArchives.Layout(Set.of(), named, false);
+            String real = module.loader(one) + ".class";
+            String similar = "demo/" + one + ".class";
+            String root = "META-INF/" + one + "/libraries.zip";
+            var entries = new java.util.LinkedHashSet<>(List.of(similar, real, root));
+            check(module.runtimeIds(entries, Set.of(similar)).equals(Set.of(one)));
+            check(module.runtimeIds(entries.reversed(), Set.of(similar)).equals(Set.of(one)));
+            check(module.runtimeIds(entries, Set.of(real)).isEmpty());
+            check(module.runtimeIds(Set.of(similar, root), Set.of()).isEmpty());
+            entries.add(module.loader(two) + ".class");
+            check(module.runtimeIds(entries, Set.of()).equals(Set.of(one)));
+            entries.add("META-INF/" + two + "/libraries.zip");
+            check(module.runtimeIds(entries, Set.of()).equals(Set.of(one, two)));
+        }
     }
 
     private static void watermarks() throws IOException {

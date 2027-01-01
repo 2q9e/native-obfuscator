@@ -9,6 +9,9 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime_layout import generated_loader
+
 tool = Path(sys.argv[1]).resolve()
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 
@@ -84,6 +87,10 @@ public class App {
     }
 }""",
     })
+    similar = "Runtime" + "0" * 32
+    app_sources += java_sources(work / "app", {
+        f"demo/app/{similar}.java": f"package demo.app; public class {similar} {{}}"
+    })
     lib_classes, app_classes = work / "lib-classes", work / "app-classes"
     library, app = work / "library.jar", work / "app.jar"
     run(jdk / "javac", "--release", "11", "-d", lib_classes, *library_sources)
@@ -129,10 +136,15 @@ public class App {
     runtime(moved_native, protected_library, "base", "base-resource")
 
     with ZipFile(protected_app) as a, ZipFile(protected_library) as b:
-        packages = [{path.rsplit("/", 1)[0] for path in z.namelist()
-                     if path.endswith(".class") and re.search(r"Runtime[0-9a-f]{32}", path.rsplit("/", 1)[-1])}
-                    for z in (a, b)]
-        assert all(packages) and not packages[0] & packages[1], packages
+        assert f"demo/app/{similar}.class" in a.namelist()
+        packages = set()
+        for z in (a, b):
+            ids = {path.split("/")[1] for path in z.namelist() if re.match(r"META-INF/Runtime[0-9a-f]{32}/", path)}
+            runtime_id, = ids
+            loader = generated_loader(z.namelist(), runtime_id)
+            assert loader.split("/")[-2] == "m" + runtime_id.removeprefix("Runtime")
+            packages.add(loader.rsplit("/", 1)[0])
+        assert len(packages) == 2, packages
     target_dir = work / "targets"
     run(tool, "split-native", "--input", protected_app, "--output-directory", target_dir)
     runtime(next(target_dir.glob("*.jar")), protected_library, "base", "base-resource")
@@ -143,6 +155,32 @@ public class App {
             output.writestr(entry, base.read(entry.filename) if entry.filename == "module-info.class" else staged.read(entry))
     result = run(tool, "verify", *app_options, "--staged", tampered, expected=1)
     assert "Module descriptor does not match trusted build inputs" in result, result
+
+    for declared, version, excluded in ((False, None, False), (False, "21", False),
+                                        (True, "other", False), (True, "21", True), (True, "999", True)):
+        fixture = work / f"selection-{declared}-{version}.jar"
+        extra = f"META-INF/versions/{version}/demo/app/App.class"
+        with ZipFile(app) as source, ZipFile(fixture, "w") as output:
+            for item in source.infolist():
+                data = source.read(item)
+                if declared and item.filename == "META-INF/MANIFEST.MF":
+                    data = data.replace(b"\r\n\r\n", b"\r\nMulti-Release: true\r\n\r\n", 1)
+                output.writestr(item, data)
+            if version:
+                output.writestr(extra, source.read("demo/app/App.class"))
+        options = ["--input", fixture, "--include", "demo/app/App#kernel*", "--padding", "off"]
+        rows = [json.loads(line) for line in run(tool, "analyze", *options).splitlines()]
+        kernel, = [row for row in rows if row.get("method", "").startswith("demo/app/App#kernel")]
+        assert kernel["result"] == ("excluded" if excluded else "eligible"), kernel
+        if excluded:
+            assert kernel["reason"] == "multi-release class"
+        elif version:
+            output = work / ("stage-" + fixture.name)
+            plain = work / ("clean-" + fixture.name)
+            run(tool, "harden", *options, "--output", output)
+            run(tool, "strip-metadata", "--input", fixture, "--output", plain)
+            with ZipFile(output) as staged, ZipFile(plain) as control:
+                assert staged.read(extra) == control.read(extra)
 
     variants = {}
     for target in (21, 25):

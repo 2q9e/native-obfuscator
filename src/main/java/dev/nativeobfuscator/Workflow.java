@@ -263,8 +263,12 @@ final class Workflow {
         for (String name : generatedEntries.keySet()) {
             if (!stagedEntries.containsKey(name)) errors.add("Missing expected generated class " + name);
         }
-        Set<String> originalNative = nativeMethods(originalEntries, errors, "Original");
-        Set<String> stagedNative = nativeMethods(stagedEntries, errors, "Staged");
+        var module = ModuleArchives.layout(originalEntries);
+        var runtimeIds = new TreeSet<>(module.runtimeIds(stagedEntries.keySet(), originalEntries.keySet()));
+        var runtimePaths = new HashSet<String>();
+        for (String id : runtimeIds) runtimePaths.add(module.loader(id) + ".class");
+        Set<String> originalNative = nativeMethods(originalEntries, errors, "Original", Set.of());
+        Set<String> stagedNative = nativeMethods(stagedEntries, errors, "Staged", runtimePaths);
         var addedNative = new TreeSet<>(stagedNative);
         addedNative.removeAll(originalNative);
         var expected = new TreeSet<>(expectedNativeMethods);
@@ -291,7 +295,6 @@ final class Workflow {
         for (String entry : trustedEntries.keySet()) {
             if (expectedByClass.containsKey(entry)) expectedIndices.put(entry, expectedIndices.size());
         }
-        var module = ModuleArchives.layout(originalEntries);
         for (var entry : originalEntries.entrySet()) {
             byte[] updated = stagedEntries.get(entry.getKey());
             if (DebugMetadata.isGradleCache(entry.getKey())) {
@@ -334,7 +337,6 @@ final class Workflow {
                 errors.add("Unexpected method became native: " + method);
         }
 
-        var runtimeIds = new TreeSet<String>();
         var registrationIds = new TreeSet<String>();
         var libraryRuntimeIds = new TreeSet<String>();
         var registrationResources = new LinkedHashMap<String, Map<Integer, byte[]>>();
@@ -342,15 +344,9 @@ final class Workflow {
         int registrationCount = 0;
         for (var entry : stagedEntries.entrySet()) {
             Matcher runtime = ModuleArchives.RUNTIME_CLASS.matcher(entry.getKey());
-            if (runtime.matches()) {
-                String id = runtime.group(1);
-                if (module.isGeneratedLoader(entry.getKey(), id)) runtimeIds.add(id);
-                // A class that merely shares the Runtime<hash> simple name in another package is an
-                // application class, not the generated loader. Only flag one the tool did not carry over
-                // from the original input, so an ordinary app class with such a name is preserved (#15).
-                else if (!originalEntries.containsKey(entry.getKey()))
-                    errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
-            }
+            if (runtime.matches() && !originalEntries.containsKey(entry.getKey())
+                    && !module.isGeneratedLoader(entry.getKey(), runtime.group(1)))
+                errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
 
             Matcher registration = REGISTRATION.matcher(entry.getKey());
             if (registration.matches()) {
@@ -969,12 +965,12 @@ final class Workflow {
     }
 
     private static Set<String> nativeMethods(Map<String, byte[]> entries,
-                                             List<String> errors, String label) {
+                                             List<String> errors, String label, Set<String> runtimePaths) {
         var methods = new TreeSet<String>();
         for (var entry : entries.entrySet()) {
             String name = entry.getKey();
             if (!name.endsWith(".class") || name.startsWith("META-INF/")
-                || name.equals("module-info.class") || ModuleArchives.RUNTIME_CLASS.matcher(name).matches()) continue;
+                || name.equals("module-info.class") || runtimePaths.contains(name)) continue;
             try {
                 var reader = ClassEntry.matching(name, name, entry.getValue());
                 if (reader == null) continue;

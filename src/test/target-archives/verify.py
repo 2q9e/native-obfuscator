@@ -10,8 +10,12 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime_layout import generated_loader, jni_export
 
 
 LIBRARY = re.compile(r"META-INF/Runtime[0-9a-f]{32}/([^/]+)/(libprotected\.(?:so|dylib)|protected\.dll)")
@@ -33,21 +37,6 @@ def host_target():
 def read(path):
     with ZipFile(path) as archive:
         return {entry.filename: archive.read(entry) for entry in archive.infolist()}
-
-
-def jni_mangle(name):
-    return name.replace("_", "_1").replace("/", "_")
-
-
-def loader_class_name(entries, identifier):
-    # The per-build loader class name ends with the runtime identifier, but its package is generated per
-    # build (ModuleArchives.runtimePackage) and includes a module segment for named modules. Derive the
-    # full internal name from the artifact instead of assuming a fixed package, then mangle it the same
-    # way Protector.registrationExport / jniMangle does (#12).
-    classes = [name[: -len(".class")] for name in entries
-               if name.endswith("/" + identifier + ".class") or name == identifier + ".class"]
-    assert len(classes) == 1, ("expected exactly one loader class", identifier, classes)
-    return classes[0]
 
 
 def write_change(source, destination, changes):
@@ -114,8 +103,9 @@ def check_repacked(combined, output, replacements, layout):
 
 def repack_checks(tool, java, combined, original_options, work, host, layout):
     before = combined.read_bytes()
-    target, library = native_contents(read(combined), layout)[host]
-    loader = loader_class_name(read(combined), target.split("/")[1])
+    contents = read(combined)
+    target, library = native_contents(contents, layout)[host]
+    runtime = target.split("/")[1]
     replacement = work / "instrumented-native.bin"
     # ELF ignores appended bytes. Keep bytes unchanged here on platforms whose loaders may reject an overlay.
     added = library + b"external-tool-fixture" if platform.system() == "Linux" else library
@@ -129,7 +119,7 @@ def repack_checks(tool, java, combined, original_options, work, host, layout):
     repack(combined, output)
     check_repacked(combined, output, {host: added}, layout)
     assert before == combined.read_bytes()
-    common_targets = native_contents(read(combined), layout)
+    common_targets = native_contents(contents, layout)
     target_args = [arg for key in common_targets for arg in ("--target", key)]
     verified = run(tool, "verify", *original_options, *target_args, "--staged", output)
     assert json.loads(verified.stdout.splitlines()[-1])["verification"]["structurallyValid"], verified.stdout
@@ -146,12 +136,12 @@ def repack_checks(tool, java, combined, original_options, work, host, layout):
     raw = work / "broken-native.bin"
     raw.write_bytes(b"invalid binary")
     assert "Invalid replacement library for" in repack(combined, rejected, raw, expected=1).stderr
-    export = ("Java_" + jni_mangle(loader) + "_register0").encode("ascii")
-    assert export in library
+    export = jni_export(contents, runtime, "register0")
+    assert library.count(export) == 1, "Expected one JNI registration export"
     raw.write_bytes(library.replace(export, export[:-1] + b"9"))
     assert "export" in repack(combined, rejected, raw, expected=1).stderr
-    share = ("Java_" + jni_mangle(loader) + "_installStringShare0").encode("ascii")
-    assert share in library
+    share = jni_export(contents, runtime, "installStringShare0")
+    assert library.count(share) == 1, "Expected one JNI string share export"
     raw.write_bytes(library.replace(share, share[:-1] + b"9"))
     assert "export" in repack(combined, rejected, raw, expected=1).stderr
     other_target = next((key for key in common_targets if key != host), None)
@@ -204,7 +194,11 @@ final class SplitFixture {
     public static void main(String[] args) { System.out.println(payload(16)); }
 }
 """, encoding="utf-8")
-        run(jdk / "javac", "--release", "21", "-d", work, source)
+        similar = "Runtime" + "0" * 32
+        unrelated = work / f"{similar}.java"
+        unrelated.write_text(f"package demo; public class {similar} {{}}", encoding="utf-8")
+        run(jdk / "javac", "--release", "21", "-d", work, source, unrelated)
+        extra = f"demo/{similar}.class"
         nested = io.BytesIO()
         with ZipFile(nested, "w") as archive:
             archive.writestr("child.txt", b"nested resource")
@@ -212,6 +206,7 @@ final class SplitFixture {
         with ZipFile(original, "w") as archive:
             archive.writestr("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMain-Class: SplitFixture\r\n\r\n")
             archive.write(work / "SplitFixture.class", "SplitFixture.class")
+            archive.write(work / extra, extra)
             archive.writestr("deps/nested.jar", nested.getvalue(), compress_type=ZIP_STORED)
             archive.writestr("deps/compressed.jar", nested.getvalue(), compress_type=ZIP_DEFLATED)
             archive.writestr("optional/native-cache.so", b"unrelated library-shaped resource")
@@ -278,6 +273,15 @@ final class SplitFixture {
             reject(combined, {path + ".sha256": None}, "SHA-256 sidecar is missing")
             reject(combined, {"META-INF/TRUSTED.SF": b"signature"}, "Signed input JAR")
             root = path.rsplit("/", 2)[0] + "/"
+            combined_entries = read(combined)
+            assert extra in combined_entries
+            loader = generated_loader(combined_entries, root.split("/")[1]) + ".class"
+            reject(combined, {loader: None}, "no generated native runtime")
+            reordered = work / f"reordered-{layout}.jar"
+            with ZipFile(reordered, "w") as archive:
+                for name, data in reversed(list(combined_entries.items())):
+                    archive.writestr(name, data)
+            split(reordered, work / f"reordered-{layout}")
             reject(combined, {root + "analysis/manifest.bin": b"bound analysis manifest"}, "Incomplete analysis resources")
             if layout == "bundle":
                 reject(combined, {path: library}, "combines bundled and separate")

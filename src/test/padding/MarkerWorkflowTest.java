@@ -17,18 +17,22 @@ public final class MarkerWorkflowTest {
         var source = Archive.read(original);
         var staged = Archive.read(Path.of(args[1]));
         Path work = Files.createDirectories(Path.of(args[2]));
-        Set<String> expected = natives(staged);
-        expected.removeAll(natives(source));
+        var module = ModuleArchives.layout(source);
+        var runtimeIds = module.runtimeIds(staged.keySet(), source.keySet());
+        require(runtimeIds.size() == 1, "Expected one generated runtime");
+        String runtimeId = runtimeIds.iterator().next();
+        String runtimePath = module.loader(runtimeId) + ".class";
+        Set<String> expected = natives(staged, runtimePath);
+        expected.removeAll(natives(source, null));
         var targets = new TreeSet<String>();
-        String runtimeId = null;
         for (String name : staged.keySet()) {
-            if (name.startsWith("META-INF/Runtime") && (name.endsWith(".dll") || name.endsWith(".so"))) {
+            if (name.startsWith("META-INF/" + runtimeId + "/")
+                    && (name.endsWith(".dll") || name.endsWith(".so") || name.endsWith(".dylib"))) {
                 String[] parts = name.split("/");
-                runtimeId = parts[1];
                 targets.add(parts[2]);
             }
         }
-        require(runtimeId != null, "No generated runtime");
+        require(!targets.isEmpty(), "No generated native targets");
         Path unchanged = Path.of(args[1]);
         require(Workflow.verify(original, unchanged, expected, targets).structurallyValid(), "Base JAR invalid");
         String markerPath = "META-INF/" + runtimeId + "/markers.txt";
@@ -45,7 +49,6 @@ public final class MarkerWorkflowTest {
         Archive.write(marked, candidate);
         reject(Workflow.verify(original, candidate, expected, targets, 0, 0, 7, 123), "Arbitrary marker payload accepted");
         var alteredRuntime = new LinkedHashMap<>(staged);
-        String runtimePath = ModuleArchives.runtimePackage(runtimeId) + runtimeId + ".class";
         var node = new ClassNode();
         new ClassReader(alteredRuntime.get(runtimePath)).accept(node, 0);
         node.fields.add(new org.objectweb.asm.tree.FieldNode(ACC_PUBLIC | ACC_STATIC, "unexpected", "I", null, null));
@@ -59,10 +62,10 @@ public final class MarkerWorkflowTest {
         reject(Workflow.verify(original, candidate, expected, targets), "Malformed runtime accepted");
         System.out.println("Marker/runtime workflow checks passed: " + checks);
     }
-    private static Set<String> natives(Map<String, byte[]> entries) {
+    private static Set<String> natives(Map<String, byte[]> entries, String runtimePath) {
         var result = new TreeSet<String>();
         entries.forEach((name, bytes) -> {
-            if (!name.endsWith(".class") || ModuleArchives.RUNTIME_CLASS.matcher(name).matches()) return;
+            if (!name.endsWith(".class") || name.equals(runtimePath)) return;
             var node = new ClassNode();
             new ClassReader(bytes).accept(node, 0);
             node.methods.stream().filter(m -> (m.access & ACC_NATIVE) != 0)

@@ -9,8 +9,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime_layout import jni_export
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -63,21 +67,6 @@ def analysis_resources(contents):
     assert len(manifests) == 1, manifests
     root = manifests[0].removesuffix(MANIFEST)
     return root, {name[len(root):]: data for name, data in contents.items() if name.startswith(root + "analysis/")}
-
-
-def jni_mangle(name):
-    return name.replace("_", "_1").replace("/", "_")
-
-
-def loader_class_name(entries, identifier):
-    # The per-build loader class name ends with the runtime identifier, but its package is generated per
-    # build (ModuleArchives.runtimePackage) and includes a module segment for named modules. Derive the
-    # full internal name from the artifact instead of assuming a fixed package, then mangle it the same
-    # way Protector.registrationExport / jniMangle does (#12).
-    classes = [name[: -len(".class")] for name in entries
-               if name.endswith("/" + identifier + ".class") or name == identifier + ".class"]
-    assert len(classes) == 1, ("expected exactly one loader class", identifier, classes)
-    return classes[0]
 
 
 def check_invalid_options(cli, work, original, common):
@@ -250,8 +239,7 @@ def check_mutations(cli, execute, work, original, common, protected_jar, protect
     reject_case("missing-utility-section", {**protected, library: missing_utility, library + ".sha256": utility_checksum},
                 "Native utility section")
 
-    loader = loader_class_name(protected, root.rstrip("/").rsplit("/", 1)[1])
-    registration = ("Java_" + jni_mangle(loader) + "_registerBoundV1").encode("ascii")
+    registration = jni_export(protected, root.rstrip("/").rsplit("/", 1)[1], "registerBoundV1")
     assert binary.count(registration) == 1, "Expected one stripped JNI registration export"
     renamed = binary.replace(registration, registration[:-1] + b"2")
     renamed_checksum = hashlib.sha256(renamed).hexdigest().encode("ascii")

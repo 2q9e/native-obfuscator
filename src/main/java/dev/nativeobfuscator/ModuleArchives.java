@@ -18,6 +18,7 @@ final class ModuleArchives {
     // at any depth; callers confirm the full path against module.loader(id).
     static final Pattern RUNTIME_CLASS = Pattern.compile(
         "^(?:[^/]+/)+(Runtime[0-9a-f]{32})\\.class$");
+    private static final Pattern RUNTIME_RESOURCE = Pattern.compile("^META-INF/(Runtime[0-9a-f]{32})/");
     private static final String RUNTIME_PREFIX = "Runtime";
     // Pronounceable CVCVCV segments derived from the build id. Alternating consonant/vowel
     // syllables are never Java keywords, and the package differs for every distinct build.
@@ -52,6 +53,19 @@ final class ModuleArchives {
         // loader by either the staging verifier or the per-target reader (#15).
         boolean isGeneratedLoader(String classEntry, String id) {
             return classEntry.equals(loader(id) + ".class");
+        }
+
+        Set<String> runtimeIds(Set<String> entries, Set<String> originals) {
+            var candidates = new LinkedHashSet<String>();
+            for (String path : entries) {
+                var resource = RUNTIME_RESOURCE.matcher(path);
+                if (resource.find()) candidates.add(resource.group(1));
+            }
+            candidates.removeIf(id -> {
+                String path = loader(id) + ".class";
+                return originals.contains(path) || !entries.contains(path);
+            });
+            return candidates;
         }
 
         byte[] addPackages(String path, byte[] original, Set<String> packages) throws IOException {
