@@ -1,20 +1,38 @@
 package dev.nativeobfuscator;
 
+import java.util.Map;
+
 /** One place that decides which environment variables a helper subprocess of the builder may inherit. */
 final class Subprocesses {
-    // Variables that carry an application-only secret and must never be forwarded to a measurement,
-    // toolchain or runtime-helper subprocess (P9). The protected application receives its key through its
-    // own designated launch, not through tools the builder or loader happens to spawn alongside it. A new
-    // ProcessBuilder starts with a copy of the current process environment, and redirecting its streams does
-    // not restrict that copy, so the removal is explicit here.
-    private static final String[] APPLICATION_CREDENTIALS = { "NATIVE_OBFUSCATOR_KEY" };
+    // Worker threads are created inside one CLI build. Only the variable
+    // name is inherited, never its value. Restore the caller's scope on exit.
+    private static final InheritableThreadLocal<String> BUILD_INPUT = new InheritableThreadLocal<>();
+
+    static final class BuildScope implements AutoCloseable {
+        private final String previous = BUILD_INPUT.get();
+
+        BuildScope(String name) {
+            if (name == null) BUILD_INPUT.remove();
+            else BUILD_INPUT.set(name);
+        }
+
+        @Override public void close() {
+            if (previous == null) BUILD_INPUT.remove();
+            else BUILD_INPUT.set(previous);
+        }
+    }
+
+    static void forTool(Map<String, String> environment) {
+        String input = BUILD_INPUT.get();
+        environment.keySet().removeIf(name -> name.equalsIgnoreCase("NATIVE_OBFUSCATOR_KEY")
+            || input != null && name.equalsIgnoreCase(input));
+    }
 
     private Subprocesses() {}
 
     /** Removes application-only credentials from {@code builder}'s environment and returns it for chaining. */
     static ProcessBuilder withoutApplicationCredentials(ProcessBuilder builder) {
-        var environment = builder.environment();
-        for (String name : APPLICATION_CREDENTIALS) environment.remove(name);
+        forTool(builder.environment());
         return builder;
     }
 }

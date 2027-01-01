@@ -17,6 +17,7 @@ import subprocess
 from time import perf_counter_ns
 import zipfile
 
+from tool_environment import tool_environment
 from workload_output import BATCH_SWEEP_SIZES, BATCH_SWEEP_WORKLOADS, WORKLOADS, read_samples, require
 
 
@@ -106,7 +107,7 @@ def load_adapters(path):
 
 class Runner:
     def __init__(self, env, timeout, time_executable):
-        self.env = env
+        self.env = tool_environment(env)
         self.timeout = timeout
         self.time_executable = time_executable
 

@@ -17,6 +17,7 @@ import tempfile
 from time import perf_counter_ns
 import zipfile
 
+from tool_environment import tool_environment
 from workload_output import WORKLOADS, read_samples, require
 
 
@@ -699,7 +700,7 @@ def main():
     print(f"Writing analysis benchmark artifacts to {work}", flush=True)
     java_tmp = work / "tmp"
     java_tmp.mkdir()
-    env = {**os.environ, "LLVM_OBJDUMP": str(args.llvm_objdump), "LC_ALL": "C"}
+    env = {**tool_environment(), "LLVM_OBJDUMP": str(args.llvm_objdump), "LC_ALL": "C"}
     jvm = [java_tool("java"), f"-Djava.io.tmpdir={java_tmp}", "--enable-native-access=ALL-UNNAMED"]
     distributions = {"": args.distribution}
     if args.baseline_distribution is not None:

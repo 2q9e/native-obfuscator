@@ -3,11 +3,12 @@
 
 import argparse
 import hashlib
-import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+
+from tool_environment import tool_environment
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     parser.add_argument("input", nargs="?", type=Path)
     parser.add_argument("output", nargs="?", type=Path)
     args = parser.parse_args()
+    environment = tool_environment()
     if bool(args.plugin) != bool(args.python_lib):
         parser.error("--plugin and --python-lib must be supplied together")
     if bool(args.qemu) != bool(args.qemu_root):
@@ -29,9 +31,9 @@ def main():
     clang = args.clang.resolve()
     prefix = [args.qemu.resolve(), "-L", args.qemu_root.resolve()] if args.qemu else []
     if args.version:
-        subprocess.run([*prefix, clang, "--version"], check=True)
+        subprocess.run([*prefix, clang, "--version"], env=environment, check=True)
         if args.qemu:
-            subprocess.run([prefix[0], "--version"], check=True)
+            subprocess.run([prefix[0], "--version"], env=environment, check=True)
         if args.plugin:
             with args.plugin.open("rb") as file:
                 print("O-MVLL plugin SHA-256", hashlib.file_digest(file, "sha256").hexdigest())
@@ -39,7 +41,6 @@ def main():
     if args.input is None or args.output is None:
         parser.error("input and output are required for a build")
 
-    environment = dict(os.environ)
     plugin_flags = []
     if args.plugin:
         environment.update(OMVLL_CONFIG=str(Path(__file__).resolve().with_name("omvll-arithmetic.py")),

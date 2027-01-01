@@ -346,6 +346,13 @@ final class VerifiedLaunch {
             throw new IOException("Verified launch requires an owner-only snapshot ACL");
     }
 
+    static void applicationEnvironment(java.util.Map<String, String> environment) {
+        environment.keySet().removeIf(name -> {
+            String upper = name.toUpperCase(Locale.ROOT);
+            return INJECTION_ENV.contains(upper) || upper.startsWith("DYLD_");
+        });
+    }
+
     private static int launch(LaunchSet prepared, Workspace workspace, KernelSnapshot kernel, Policy policy,
             List<String> arguments)
             throws IOException, InterruptedException {
@@ -359,10 +366,7 @@ final class VerifiedLaunch {
         command.addAll(List.of("-jar", prepared.executable().toString()));
         command.addAll(arguments);
         var builder = new ProcessBuilder(command).inheritIO();
-        builder.environment().keySet().removeIf(name -> {
-            String upper = name.toUpperCase(Locale.ROOT);
-            return INJECTION_ENV.contains(upper) || upper.startsWith("DYLD_");
-        });
+        applicationEnvironment(builder.environment());
         Process child;
         Runnable verified = () -> System.err.println(prepared.confirmation());
         if (policy.releaseStateDirectory() == null) {

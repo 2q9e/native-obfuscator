@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from tool_environment import tool_environment
+
 
 MAIN = "by.radioegor146.Main"
 RESOURCE = "comparison-native"
@@ -26,6 +28,7 @@ def main():
     parser.add_argument("output", nargs="?", type=Path)
     parser.add_argument("selection", nargs="?", type=Path)
     args = parser.parse_args()
+    environment = tool_environment()
     os_name = platform.system()
     extension = ".exe" if os_name == "Windows" else ""
     java_home = os.environ.get("JAVA_HOME")
@@ -33,9 +36,9 @@ def main():
     tool = [str(java_bin / ("java" + extension)), "-cp", args.classpath, MAIN]
     if args.version:
         print(f"Radioegor146 source revision {args.revision}", flush=True)
-        subprocess.run([*tool, "--version"], check=True)
-        subprocess.run([args.cmake, "--version"], check=True)
-        subprocess.run([args.cxx, "--version"], check=True)
+        subprocess.run([*tool, "--version"], env=environment, check=True)
+        subprocess.run([args.cmake, "--version"], env=environment, check=True)
+        subprocess.run([args.cxx, "--version"], env=environment, check=True)
         return
     if not all((args.input, args.output, args.selection)):
         parser.error("input, output and selection are required")
@@ -62,16 +65,16 @@ def main():
         whitelist.write_text("\n".join(entries) + "\n", encoding="utf-8")
         generated = scratch / "generated"
         build = scratch / "native"
-        subprocess.run([*tool, "--custom-lib-dir", RESOURCE, "-w", whitelist, args.input, generated], check=True)
+        subprocess.run([*tool, "--custom-lib-dir", RESOURCE, "-w", whitelist, args.input, generated], env=environment, check=True)
         subprocess.run([args.cmake, "-G", "Ninja", "-S", generated / "cpp", "-B", build,
-                        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={args.cxx}"], check=True)
-        subprocess.run([args.cmake, "--build", build], check=True)
+                        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={args.cxx}"], env=environment, check=True)
+        subprocess.run([args.cmake, "--build", build], env=environment, check=True)
         resources = scratch / RESOURCE
         resources.mkdir()
         shutil.copyfile(build / "build/lib" / binary, resources / target)
         shutil.copyfile(generated / args.input.name, args.output)
         subprocess.run([str(java_bin / ("jar" + extension)), "--update", "--date=2020-01-01T00:00:00Z",
-                        "--file", args.output, "-C", scratch, f"{RESOURCE}/{target}"], check=True)
+                        "--file", args.output, "-C", scratch, f"{RESOURCE}/{target}"], env=environment, check=True)
 
 
 if __name__ == "__main__":

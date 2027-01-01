@@ -86,6 +86,7 @@ public abstract class ProtectJar extends DefaultTask {
         Path candidate = workspace.resolve("protected.jar");
         try {
             getExecOperations().javaexec(spec -> {
+                spec.getEnvironment().keySet().removeIf("NATIVE_OBFUSCATOR_KEY"::equalsIgnoreCase);
                 spec.workingDir(getWorkingDirectory().get().getAsFile());
                 spec.classpath(classpath);
                 spec.getMainClass().set("dev.nativeobfuscator.Main");

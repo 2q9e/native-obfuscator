@@ -140,6 +140,7 @@ final class ZigToolchain {
     }
 
     private static void run(ProcessBuilder builder, String stage, int timeout) throws IOException, InterruptedException {
+        Subprocesses.withoutApplicationCredentials(builder);
         Process process = builder.start();
         try {
             if (!process.waitFor(timeout, TimeUnit.SECONDS)) throw new IOException(stage + " timed out");

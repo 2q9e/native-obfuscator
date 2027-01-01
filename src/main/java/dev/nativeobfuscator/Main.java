@@ -21,6 +21,7 @@ public final class Main {
         System.exit(run(arguments));
     }
 
+    @SuppressWarnings("try") // The build input scope includes tool discovery and target workers.
     static int run(String[] arguments) {
         if (arguments.length == 1 && arguments[0].equals("--version")) {
             String version = Main.class.getPackage().getImplementationVersion();
@@ -258,7 +259,8 @@ public final class Main {
                 System.out.println(gson.toJson(result));
                 return 0;
             }
-            try (var config = ProtectionOptions.resolve(parsed)) {
+            try (var scope = new Subprocesses.BuildScope(parsed.scalars().get("--native-key-password-env"));
+                 var config = ProtectionOptions.resolve(parsed)) {
                 if (parsed.scalars().containsKey("--output-directory")) {
                     var archiveSet = TargetArchives.buildSet(config.output(),
                         combined -> runProtection(config.withOutput(combined), gson, decision -> {}));

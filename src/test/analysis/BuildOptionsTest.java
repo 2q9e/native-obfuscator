@@ -10,7 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -25,10 +27,31 @@ public final class BuildOptionsTest {
     public static void main(String[] args) throws Exception {
         input();
         envelopes();
+        childEnvironments();
         options();
         diagnostics();
         runtimePolicy();
         archiveModes();
+    }
+
+    @SuppressWarnings("try")
+    private static void childEnvironments() {
+        var parent = Map.of("PATH", "tool-dir", "NATIVE_OBFUSCATOR_KEY", MARKER,
+            "JDK_JAVA_OPTIONS", "unused", "DYLD_TEST", "unused");
+        var application = new HashMap<>(parent);
+        VerifiedLaunch.applicationEnvironment(application);
+        check(application.equals(Map.of("PATH", "tool-dir", "NATIVE_OBFUSCATOR_KEY", MARKER)));
+        var helper = new HashMap<>(parent);
+        helper.put("Native_Obfuscator_Key", MARKER);
+        helper.put("FIXTURE_INPUT", MARKER);
+        try (var scope = new Subprocesses.BuildScope("FIXTURE_INPUT")) {
+            Subprocesses.forTool(helper);
+            check(!helper.containsValue(MARKER) && helper.get("PATH").equals("tool-dir"));
+        }
+        helper.put("FIXTURE_INPUT", "ordinary");
+        Subprocesses.forTool(helper);
+        check(!helper.containsValue(MARKER) && parent.containsValue(MARKER));
+        check(helper.containsKey("FIXTURE_INPUT"));
     }
 
     private static void envelopes() throws IOException {

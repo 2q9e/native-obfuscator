@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-from compare import METHODS, OWNER, bridge_footprint, budget_errors, compare, java_tool, kernel_encodings, summarize_timings
+from tool_environment import tool_environment
+from compare import METHODS, OWNER, Runner, bridge_footprint, budget_errors, compare, java_tool, kernel_encodings, summarize_timings
 from workload_output import BATCH_SWEEP_SIZES, BATCH_SWEEP_WORKLOADS, COMMON_PROBES, JAVA_PROBES, WORKLOADS, read_samples
 
 
@@ -212,11 +213,11 @@ def check_conditional_probe(root):
         directory.mkdir()
         path = directory / "analysis-workload.java"
         path.write_text(program, encoding="utf-8")
-        subprocess.run([java_tool("javac"), "--release", "21", "-d", str(directory), str(path)], check=True)
+        subprocess.run([java_tool("javac"), "--release", "21", "-d", str(directory), str(path)], env=tool_environment(), check=True)
         programs.append([java_tool("java"), "-Xverify:all", "-cp", str(directory), "AnalysisWorkload"])
 
     def checksums(program, phase, seed, *args):
-        result = subprocess.run([*program, phase, str(seed), *args], check=True, capture_output=True, text=True)
+        result = subprocess.run([*program, phase, str(seed), *args], env=tool_environment(), check=True, capture_output=True, text=True)
         return read_samples(result.stdout, result.stderr, phase, 1, root, lane="java")[0]
 
     for seed in (0, 637, 2309737967, 4294967295):
@@ -239,12 +240,15 @@ def run(args, root, name, entries, *options):
     ]
     if args.zig:
         command += ["--zig", str(args.zig)]
-    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    result = subprocess.run(command, env=tool_environment(), check=False, capture_output=True, text=True)
     assert (output / "summary.json").is_file(), result.stderr
     return result, json.loads((output / "summary.json").read_text(encoding="utf-8"))
 
 
 def main():
+    parent = {"PATH": "fixture", "NATIVE_OBFUSCATOR_KEY": "synthetic", "Native_Obfuscator_Key": "synthetic"}
+    assert Runner(parent, 1, None).env == {"PATH": "fixture"}
+    assert tool_environment(parent) == {"PATH": "fixture"} and len(parent) == 3
     check_timing_dispersion()
     check_workload_budgets()
     check_batch_checksums()

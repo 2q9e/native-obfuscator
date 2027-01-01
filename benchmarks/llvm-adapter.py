@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from tool_environment import tool_environment
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -24,6 +26,7 @@ def main():
     parser.add_argument("input", nargs="?")
     parser.add_argument("output", nargs="?")
     args = parser.parse_args()
+    environment = tool_environment()
     llvm = (args.opt, args.plugin, args.passes)
     if any(llvm) and not all(llvm):
         parser.error("opt, plugin, and passes must be supplied together")
@@ -36,9 +39,9 @@ def main():
         print(f"LLVM adapter backend flags {' '.join(backend_flags)}", flush=True)
         with Path(__file__).open("rb") as stream:
             print(f"LLVM adapter SHA-256 {hashlib.file_digest(stream, 'sha256').hexdigest()}", flush=True)
-        subprocess.run([args.clang, "--version"], check=True)
+        subprocess.run([args.clang, "--version"], env=environment, check=True)
         if args.opt:
-            subprocess.run([args.opt, "--version"], check=True)
+            subprocess.run([args.opt, "--version"], env=environment, check=True)
             with args.plugin.open("rb") as stream:
                 print(f"Pass plugin SHA-256 {hashlib.file_digest(stream, 'sha256').hexdigest()}")
         return
@@ -47,13 +50,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="llvm-benchmark-", dir=Path.cwd()) as work:
         baseline = Path(work) / "baseline.bc"
         subprocess.run([args.clang, "-std=c11", "-O2", *args.clang_arg,
-                        "-emit-llvm", "-c", args.input, "-o", baseline], check=True)
+                        "-emit-llvm", "-c", args.input, "-o", baseline], env=environment, check=True)
         backend = baseline
         if args.opt:
             backend = Path(work) / "protected.bc"
             subprocess.run([args.opt, "-verify-each", f"-load-pass-plugin={args.plugin}", *args.opt_arg,
-                            f"-passes={args.passes},verify", baseline, "-o", backend], check=True)
-        subprocess.run([args.clang, *backend_flags, backend, "-o", args.output], check=True)
+                            f"-passes={args.passes},verify", baseline, "-o", backend], env=environment, check=True)
+        subprocess.run([args.clang, *backend_flags, backend, "-o", args.output], env=environment, check=True)
 
 
 if __name__ == "__main__":
