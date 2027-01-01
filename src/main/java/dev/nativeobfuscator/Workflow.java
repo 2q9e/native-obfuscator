@@ -342,8 +342,12 @@ final class Workflow {
             Matcher runtime = ModuleArchives.RUNTIME_CLASS.matcher(entry.getKey());
             if (runtime.matches()) {
                 String id = runtime.group(1);
-                if (entry.getKey().equals(module.loader(id) + ".class")) runtimeIds.add(id);
-                else errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
+                if (module.isGeneratedLoader(entry.getKey(), id)) runtimeIds.add(id);
+                // A class that merely shares the Runtime<hash> simple name in another package is an
+                // application class, not the generated loader. Only flag one the tool did not carry over
+                // from the original input, so an ordinary app class with such a name is preserved (#15).
+                else if (!originalEntries.containsKey(entry.getKey()))
+                    errors.add("Generated runtime has an unexpected module package: " + entry.getKey());
             }
 
             Matcher registration = REGISTRATION.matcher(entry.getKey());

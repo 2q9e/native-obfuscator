@@ -341,10 +341,12 @@ final class TargetArchives {
             var match = ModuleArchives.RUNTIME_CLASS.matcher(name);
             if (!match.matches()) continue;
             String id = match.group(1);
+            // A class sharing the Runtime<hash> simple name in another package cannot be the generated
+            // loader (which lives in its per-build package), so treat it as an ordinary application class
+            // rather than a second or misplaced runtime (#15).
+            if (!module.isGeneratedLoader(name, id)) continue;
             if (runtime != null) throw new IOException("Input JAR contains multiple generated native runtimes");
             String loader = name.substring(0, name.length() - ".class".length());
-            if (!loader.equals(module.loader(id)))
-                throw new IOException("Generated native runtime has an unexpected module package");
             requireClassName(entries.get(name), loader);
             runtime = new RuntimeEntry(id, loader);
         }
