@@ -75,6 +75,18 @@ with tempfile.TemporaryDirectory(prefix="native-java8-runtime-") as directory:
             for path in templates:
                 assert int.from_bytes(archive.read(path)[6:8], "big") == 52, path
         assert runtime(artifact, jdk / "java", modern) == expected
+        if profile == "plain":
+            configured = work / "java-tmp"
+            configured.mkdir()
+            unavailable = work / "not-a-directory"
+            unavailable.write_text("fixture", encoding="utf-8")
+            assert runtime(artifact, jdk / "java", (*modern, f"-Djava.io.tmpdir={configured}")) == expected
+            refused = subprocess.run([jdk / "java", *modern, f"-Djava.io.tmpdir={unavailable}", "-jar", artifact],
+                                     capture_output=True, text=True, timeout=120)
+            assert refused.returncode != 0 and unavailable.name in refused.stderr, refused.stderr
+            assert runtime(artifact, jdk / "java", (*modern, f"-Djava.io.tmpdir={unavailable}",
+                           f"-Dnativeobfuscator.integrity.directory={configured}")) == expected
+            assert unavailable.read_text(encoding="utf-8") == "fixture"
         if legacy_java is not None:
             assert runtime(artifact, legacy_java, ()) == expected
 

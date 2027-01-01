@@ -930,6 +930,13 @@ constant arguments. The bridge retains the original `ldc` in the calling
 class so the JVM resolves the constant lazily and caches the result or linkage
 failure as usual.
 
+## Native extraction directory
+
+Ordinary launches use the directory selected by `java.io.tmpdir`. A verified
+launch supplies its own private extraction directory, which takes precedence.
+The selected filesystem must permit loading native libraries. A load failure
+reports the directory and stops without retrying elsewhere.
+
 ## Optional file padding
 
 Use `--padding-count N` to add between 0 and 1,000 utility classes. A positive count enables padding. `--padding on` defaults to 12 classes when no count is supplied. `--padding off` and `--padding-count 0` disable it. Conflicting combinations are rejected. Interactive JAR builds prompt when neither option is supplied, and non-interactive builds default to off. JSON accepts `"paddingCount": 12` and `"paddingSeed": 42`, as well as the legacy `"padding": "on"` or `"off"`.
